@@ -1,0 +1,263 @@
+"""What a FuelTech unit can tell us: its live channels and the tables of a map.
+
+The lists are generated from what FT Manager 5.72 ships (tools/gen_*.py write the files in
+data/): channels and their scaling, tables and their scaling, the names FT Manager shows, and
+how its menu groups the parameters of a tune. This module adds what FuelTech's files do not
+carry in a usable form: units, which live channels run along the axes of the main tables,
+and a home for the few tables FT Manager's own list leaves out.
+"""
+import json
+import os
+import re
+
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+# Device.ConfigBroadcast: the channels FT Manager always asks the unit to send, in its order
+STANDARD_BROADCAST = [0, 1, 8, 24, 230, 54, 55, 231, 98, 99, 25, 26, 100, 128, 129, 123, 124, 125, 151, 152, 170, 130,
+                      4, 5, 2, 3, 343, 344, 139, 140, 266, 226, 421, 422, 548, 550, 549, 551, 552, 554, 553, 555, 365,
+                      366, 403, 988, 989]
+
+RPM, MAP, TPS = 24, 1, 0
+
+# what stays in view whatever else is on screen, in this order (all are in the standard set above)
+VITALS = ["RPMIndex", "MAPIndex", "TPSIndex", "LambdaMF_Index", "InjBankAIndex", "InjBankADutyIndex",
+          "IgnAdvanceIndex", "EngineTempIndex", "AirTempIndex", "VBatIndex", "OilPressureIndex", "FuelPressureIndex"]
+
+# key -> name, for the few channels FT Manager's own texts (data/names.json) have no name for
+_CHANNEL_NAMES = {
+    "RPMIndex": "Engine speed", "DisplayRPMIndex": "Engine speed (display)",
+    "MAPIndex": "Manifold pressure", "TPSIndex": "Throttle", "DeltaTPS_Index": "Throttle change",
+    "AirTempIndex": "Air temp", "EngineTempIndex": "Engine temp",
+    "OilPressureIndex": "Oil pressure", "FuelPressureIndex": "Fuel pressure",
+    "WaterPressureIndex": "Water pressure", "VBatIndex": "Battery",
+    "Lambda1Index": "Lambda 1", "Lambda2Index": "Lambda 2",
+    "LambdaMF_Index": "Lambda", "LambdaTargetIndex": "Lambda target",
+    "LambdaCorrectionIndex": "Lambda correction", "Exhaust_O2Index": "Exhaust O2",
+    "InjBankAIndex": "Injection time A", "InjBankBIndex": "Injection time B",
+    "InjBankADutyIndex": "Injector duty A", "InjBankBDutyIndex": "Injector duty B",
+    "IgnAdvanceIndex": "Ignition advance", "IgnDwellIndex": "Dwell",
+    "IdleActuatorPosIndex": "Idle actuator", "ActualGearIndex": "Gear",
+    "WheelSpeed_FrontIndex": "Front wheel speed", "WheelSpeed_RearIndex": "Rear wheel speed",
+    "Fuel_Temperature_Index": "Fuel temp", "Fuel_EthanolPerc_Index": "Ethanol",
+    "CamSyncAngleIndex": "Cam sync angle",
+}
+
+# A channel's unit is the one FT Manager's own screens write beside it (data/measures.json, generated from its code);
+# a channel it writes none beside has none here, whatever its name may suggest. Only FT Manager's spelling is mended:
+# its text -> the usual one. The last is a text FT Manager itself fails to look up, on the ethanol percentage.
+_UNIT_SPELLINGS = {"\u00baC": "\u00b0C", "RPM": "rpm", "uS": "\u00b5s", "us": "\u00b5s", "hz": "Hz", "Amp": "A",
+                   "N.m": "Nm", "Inch": "in", "L/m": "L/min", "etanol_perc": "%"}
+
+# parameter number -> (title, row channel, column channel, column unit, value unit)
+_MAIN_TABLES = {
+    42: ("Main fuel table A (by MAP)", RPM, MAP, "bar", "ms"),
+    43: ("Main fuel table B (by MAP)", RPM, MAP, "bar", "ms"),
+    44: ("Main fuel table A (by TPS)", RPM, TPS, "%", "ms"),
+    45: ("Main fuel table B (by TPS)", RPM, TPS, "%", "ms"),
+    46: ("Main ignition table (by MAP)", RPM, MAP, "bar", "°"),
+    47: ("Main ignition table (by TPS)", RPM, TPS, "%", "°"),
+}
+MAIN_TABLES = sorted(_MAIN_TABLES)
+
+# Units of other tables: parameter number -> (row unit, column unit, value unit). FT Manager keeps no list of these;
+# each of its screens converts and labels its own table. An entry is added here only once that screen's code and the
+# feature's help page have been read, and says where it was read. Every other table is shown without units.
+_TABLE_UNITS = {
+    # AuxPumpTableCtrl converts the axis from Units.AppUnitsEnum.Temp_Celsius; FT Manager's help gives its cells
+    # in seconds, by engine temperature
+    863: ("", "\u00b0C", "s"),
+}
+
+
+def _words(key):
+    """'Inj_Aux_EngineTemp_Table' -> 'Inj Aux Engine Temp'."""
+    text = re.sub(r"_?(Index|Table|Math)$", "", key)
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text.replace("_", " "))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class Channel:
+    """One live value the unit can send."""
+
+    def __init__(self, entry, scaling=None):
+        self.id, self.key = entry["id"], entry["key"]
+        scaling = scaling or entry
+        self.factor, self.floor = scaling["factor"], bool(scaling.get("floor"))
+        self.decimals = entry.get("decimals", 0 if self.factor >= 1 else len(("%g" % self.factor).partition(".")[2]))
+        self.minimum, self.maximum = entry.get("min"), entry.get("max")
+        self.group, self.order = entry.get("group", 99), entry.get("order", 9999)
+        self.shown_by_default = bool(entry.get("visible"))
+        self.label = fueltech_names()["channels"].get(self.key) or _CHANNEL_NAMES.get(self.key) or _words(self.key)
+        self.unit = _UNIT_SPELLINGS.get(entry.get("unit", ""), entry.get("unit", ""))
+        # FT Manager's own list of what to display switches this channel off (or does not have it at all)
+        self.hidden = not entry.get("enabled", False)
+
+    def value(self, raw):
+        """The raw 16-bit number from the unit, in this channel's unit."""
+        if self.floor and raw < 0:
+            return 0.0
+        return raw * self.factor
+
+    def describe(self):
+        return {"id": self.id, "key": self.key, "label": self.label, "unit": self.unit, "decimals": self.decimals,
+                "min": self.minimum, "max": self.maximum, "group": self.group, "order": self.order,
+                "shown_by_default": self.shown_by_default, "hidden": self.hidden}
+
+
+class TableKind:
+    """One table of a map: its parameter number on the wire, its place in a map file, its scaling."""
+
+    def __init__(self, parameter, entry):
+        self.parameter, self.key, self.path = parameter, entry["key"], entry["path"]
+        self.row_scale, self.column_scale, self.value_scale = entry["rows"], entry["columns"], entry["values"]
+        main = _MAIN_TABLES.get(parameter)
+        # the six main tables have plain titles of our own; any other table is called what FT Manager calls the screen
+        # that shows it (data/table_names.json, generated from its code), or by its internal name if it has no screen
+        screen = _load("table_names.json")["tables"].get(str(parameter))
+        self.title = main[0] if main else screen["name"] if screen else _words(self.path.split("/")[-1])
+        self.row_channel, self.column_channel = (main[1], main[2]) if main else (None, None)
+        self.row_unit = "rpm" if main else ""
+        self.column_unit, self.value_unit = (main[3], main[4]) if main else ("", "")
+        if parameter in _TABLE_UNITS:
+            self.row_unit, self.column_unit, self.value_unit = _TABLE_UNITS[parameter]
+        self.section = {"InjTables": "Fuel", "IgnTables": "Ignition", "FuncTables": "Functions"}.get(
+            self.path.split("/")[0], "Other")
+        self.decimals = len(str(self.value_scale)) - 1
+        # where FT Manager's menu puts it: the item (a feature, such as traction control) and that item's menu
+        names = fueltech_names()
+        item = names["parameters"].get(str(parameter))
+        self.placed_by_name = False
+        if item is None or item not in _groups():
+            item = next((home for pattern, home in PLACED_BY_NAME if re.search(pattern, self.key)), None)
+            self.placed_by_name = item is not None
+        self.bundle = item
+        self.bundle_name = names["menu_items"][item] if item else "Not grouped"
+        self.group_name = _groups()[item] if item else "Other"
+
+
+# FT Manager's own list gives these tables no menu item; they are put with the feature their name says they
+# belong to. (pattern on the table's internal name, menu item)
+PLACED_BY_NAME = [
+    (r"^Inj_(Fast|Decay)InjectPulse", "SEC_ITEM_MAPINJ_FASTINJDECAY"),
+    (r"^Inj_Main_(MAP|TPS)_Table[AB]_Legacy$", "SEC_ITEM_MAPINJ_MAIN"),
+    (r"^Inj_(Tps_Lambda|LambdaLimits|Lambda_)", "SEC_ITEM_MAPINJ_LAMBDACLOSEDLOOP"),
+    (r"^Gear_Change_Enrichment", "SEC_ITEM_MAPINJ_GEARCHANGE"),
+    (r"^Gear_Change_Retard", "SEC_ITEM_MAPIGN_GEARCHANGE"),
+    (r"^(Inj_ProN|Ign_ProN|ProN_|ProNitro_)", "SEC_ITEM_ADJCMP_PRONITRO"),
+    (r"^Nitro_PWMBased", "SEC_ITEM_ADJCMP_NOXCTRL"),
+    (r"^Nitro2_PWMBased", "SEC_ITEM_ADJCMP_NOXCTRL2"),
+    (r"^(Time_|CrkShf_|DrvShf_)", "SEC_ITEM_ADJCMP_TMRBASED"),
+    (r"^Two_Step_", "SEC_ITEM_ADJCMP_TWOSTEP"),
+    (r"^Wheelie_", "SEC_ITEM_ADJCMP_WHEELIE"),
+    (r"^LineLock_", "SEC_ITEM_ADJCMP_LINELOCK"),
+    (r"^Ign_MechFuel", "SEC_ITEM_ADJCMP_MECHFUEL"),
+    (r"^(ETC_Slew_Control|MaxThrottlePos)", "SEC_ITEM_CFGENG_ETP"),
+    (r"^EGate[12]Ctrl_", "SEC_ITEM_ADJCMP_EGATE"),
+    (r"^ALS_", "SEC_ITEM_ADJCMP_ALS"),
+    (r"^AuxPump_", "SEC_ITEM_ADJCMP_AUXPUMP"),
+    (r"^Eletro1_", "SEC_ITEM_ADJCMP_FAN1"),
+    (r"^LedBar_", "SEC_ITEM_INTERF_LEDS"),
+    (r"^EV_TorquePWMOut", "SEC_ITEM_ELETRIFICATION_POWERTRAIN"),
+]
+
+_files = {}
+NEWEST = 189                            # the newest map format FT Manager 5.72 knows (the generated files say the same)
+
+
+def _load(name):
+    if name not in _files:
+        with open(os.path.join(DATA, name)) as fh:
+            _files[name] = json.load(fh)
+    return _files[name]
+
+
+def fueltech_names():
+    """FT Manager's names for channels and menu items, its menu groups, and the menu item of each parameter."""
+    return _load("names.json")
+
+
+def fueltech_help(item):
+    """FT Manager's own help page for a feature of its menu, as plain text; None if it has none.
+
+    FuelTech's words, unchecked: show them as such.
+    """
+    found = _load("help_en.json")["features"].get(item)
+    return found["text"] if found else None
+
+
+def _group_title(name):
+    return re.sub(r"\s+menu$", "", name, flags=re.IGNORECASE)
+
+
+def _groups():
+    """{menu item: the name of the menu it is in}"""
+    if "groups" not in _cache:
+        _cache["groups"] = {item: _group_title(group["name"]) for group in fueltech_names()["groups"]
+                            for item in group["items"]}
+    return _cache["groups"]
+
+
+def group_order():
+    """The menus in the order FT Manager lists them."""
+    return [_group_title(group["name"]) for group in fueltech_names()["groups"]] + ["Other"]
+
+
+_cache = {}
+
+
+def channels(compat):
+    """{number: Channel} for a unit or map of the given map format (compatibility version)."""
+    data = _load("measures.json")
+    # "older_formats" lists only the formats that scale some channel differently from the newest one (126 to 128,
+    # which send lambda in hundredths). A format that is not listed scales like the newest. A format older than any
+    # FT Manager has rules for gets the oldest rules there are.
+    older = data["older_formats"]
+    known = data["newest_format"]
+    if str(compat) in older:
+        known = compat
+    elif older and compat < min(int(number) for number in older):
+        known = min(int(number) for number in older)
+    if ("channels", known) not in _cache:
+        different = older.get(str(known), {})
+        _cache[("channels", known)] = {m["id"]: Channel(m, different.get(str(m["id"]))) for m in data["measures"]}
+    return _cache[("channels", known)]
+
+
+def tables(compat):
+    """{parameter number: TableKind} for the given map format."""
+    data = _load("tables.json")
+    newest = data["newest_format"]
+    known = newest if compat >= newest else max(int(min(data["older_formats"])), compat)
+    if ("tables", known) not in _cache:
+        entries = {int(number): entry for number, entry in data["tables"].items()}
+        older = data["older_formats"].get(str(known), {})
+        for number in older.get("absent", []):
+            entries.pop(number, None)
+        for number, entry in older.get("different", {}).items():
+            entries[int(number)] = entry
+        kinds = {number: TableKind(number, entry) for number, entry in sorted(entries.items())}
+        _tell_apart(kinds.values())
+        _cache[("tables", known)] = kinds
+    return _cache[("tables", known)]
+
+
+# what a part of a table's internal name says about it, where two tables of one feature are shown by the same screen
+_TELLS = {"map": "by MAP", "tps": "by TPS", "legacy": "simple mode", "etc": "electronic throttle"}
+
+
+def _tell_apart(kinds):
+    """Where FT Manager shows several tables of one feature on the same screen (the table by MAP or by TPS, the
+    simple or the advanced one), they have the same name; each then says in brackets what its own name has
+    that the others' do not."""
+    shared = {}
+    for kind in kinds:
+        shared.setdefault((kind.bundle, kind.title), []).append(kind)
+    for alike in shared.values():
+        if len(alike) < 2:
+            continue
+        parts = {kind.parameter: [part.lower() for part in kind.key.split("_")] for kind in alike}
+        for kind in alike:
+            others = [parts[other.parameter] for other in alike if other is not kind]
+            own = [part for part in parts[kind.parameter] if not all(part in theirs for theirs in others)]
+            if own:
+                kind.title += " (%s)" % ", ".join(_TELLS.get(part, part) for part in own)
