@@ -1,0 +1,294 @@
+"""A stand-in for the ECU, so that everything can be tried without one.
+
+It speaks the same protocol over the same link interface as the real unit, holds the tables
+of a map file, and "runs an engine": a made-up driving cycle whose live values are consistent
+with those tables (injection time and ignition advance are looked up in them), so the live
+view has something believable to show.
+
+It is not FuelTech's firmware. What it sends unasked and how often is a guess; see the
+flasher's docs/UPDATE-SEQUENCE.md, section 8, for what is and is not known about that.
+
+It also takes writes, so that sending a tune can be rehearsed. ASSUMPTION, all of it: the real
+firmware's side of a write has never been seen. This unit answers the way FT Manager's code
+(Device.WriteRamAndFlash, StartWriteAdjust) expects to be answered: one byte 6 for "done", 21 and
+an error number for "refused" (3: no such parameter). It keeps what it is sent, per map slot, and
+gives the same bytes back when asked; a real unit may tidy up, limit or refuse what this one keeps.
+"""
+import math
+import threading
+import time
+
+from . import catalog, tables
+from .link import (ACK, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, END_WRITE, EP_IN, ERROR_PARAMETER_NOT_FOUND,
+                   NACK, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
+from .unit import ACTIVE_SLOT, SLOT_NAMES, encode_name
+from ftflash import model, packet                                   # noqa: E402
+from ftflash.bootmap import ECU                                     # noqa: E402
+from ftflash.transport import Transport, TransportError             # noqa: E402
+
+BROADCAST_HZ, REALTIME_HZ = 25.0, 4.0
+REALTIME_LAYOUT = 14
+
+
+def _frame(command, payload):
+    """A packet as the unit sends it (reply bit set)."""
+    raw = bytearray(packet.build(ECU, command, payload))
+    raw[3] |= 0x80
+    body = bytes(raw[1:-2])
+    crc = packet.crc_kermit(body)
+    return bytes([packet.SYNC]) + body + bytes([crc & 0xFF, crc >> 8])
+
+
+class Engine:
+    """A driving cycle on a loop: idle, a pull through the revs, lifting off, a cruise."""
+
+    #         seconds, throttle %, what the revs head for
+    CYCLE = [(6.0, 0.0, 900), (1.5, 18.0, 2600), (2.0, 4.0, 1500), (7.0, 100.0, 7600), (2.5, 0.0, 2800),
+             (9.0, 24.0, 3400), (5.0, 55.0, 5200), (3.0, 0.0, 1200)]
+
+    def __init__(self, tune):
+        self.fuel = self._first(tune, (42, 44))
+        self.spark = self._first(tune, (46, 47))
+        self.boosted = bool(self.fuel and self.fuel.kind.column_channel == catalog.MAP and self.fuel.columns[-1] > 0.3)
+        self.top_boost = self.fuel.columns[-1] if self.boosted else 0.0
+        self.redline = (self.fuel.rows[-1] if self.fuel else 7500.0)
+        self.rpm, self.tps, self.map, self.temp = 900.0, 0.0, -0.62, 28.0
+        self.stopped = False                # True: the ignition is on and the engine is not running
+
+    @staticmethod
+    def _first(tune, parameters):
+        for parameter in parameters:
+            table = tune.table(parameter)
+            if table is not None and not table.empty:
+                return table
+        return None
+
+    def at(self, t, dt):
+        """Advance to time ``t`` and return {channel number: value in its unit}."""
+        phase = t % sum(step[0] for step in self.CYCLE)
+        for seconds, throttle, heading in self.CYCLE:
+            if phase < seconds:
+                break
+            phase -= seconds
+        heading = min(heading, self.redline * 0.97)
+        self.tps += (throttle - self.tps) * min(1.0, dt * 9.0)
+        gain = 0.55 + 1.6 * self.tps / 100.0 if heading > self.rpm else 1.3
+        self.rpm += (heading - self.rpm) * min(1.0, dt * gain)
+        self.rpm += 14.0 * math.sin(t * 9.0) * (1.0 if self.rpm < 1400 else 0.3)
+        load = self.tps / 100.0
+        wide_open = -0.03 + self.top_boost * min(1.0, max(0.0, (self.rpm - 2400.0) / 2600.0)) * (load ** 2)
+        target = -0.68 + load ** 0.6 * (wide_open + 0.68) if load > 0.02 else -0.66 - 0.08 * (self.rpm > 2000)
+        self.map += (target - self.map) * min(1.0, dt * 7.0)
+        self.temp += (88.0 - self.temp) * min(1.0, dt * 0.02)
+        column = self.map if self.fuel is None or self.fuel.kind.column_channel == catalog.MAP else self.tps
+        injection = self.fuel.at(self.rpm, column) if self.fuel else 2.0 + 6.0 * load
+        column = self.map if self.spark is None or self.spark.kind.column_channel == catalog.MAP else self.tps
+        advance = self.spark.at(self.rpm, column) if self.spark else 28.0 - 14.0 * load
+        lambda_target = 0.80 if self.map > 0.2 else 0.88 if load > 0.8 else 1.0
+        lam = lambda_target + 0.012 * math.sin(t * 5.3) + 0.006 * math.sin(t * 17.1)
+        if self.tps < 1.0 and self.rpm > 1800:
+            lam = 1.45                                  # fuel cut on the overrun
+        if self.stopped:
+            return {catalog.RPM: 0.0, catalog.MAP: 0.0, catalog.TPS: 0.0, 226: 0.0, 8: 12.4, 2: 24.0, 3: self.temp,
+                    5: 3.0, 231: 1.0, 151: 1.0, 9: 1.0, 10: 1.0, 100: 0.0, 125: 3.0}
+        return {
+            catalog.RPM: self.rpm, catalog.MAP: self.map, catalog.TPS: self.tps, 226: self.rpm,
+            230: (throttle - self.tps) * 0.6, 8: 13.9 + 0.08 * math.sin(t * 0.7), 2: 31.0 + 4.0 * load,
+            3: self.temp, 4: 1.2 + 3.2 * min(1.0, self.rpm / 4000.0), 5: 3.0 + max(0.0, self.map),
+            25: injection, 26: injection if self.boosted else 0.0,
+            98: min(100.0, injection * self.rpm / 1200.0), 99: 0.0, 55: advance, 54: 3.0,
+            231: lam, 151: lambda_target, 152: (lambda_target - lam) * 100.0, 9: lam, 10: lam + 0.01,
+            100: 32.0 if self.rpm < 1100 else 12.0, 125: 3.0, 128: self.rpm * 0.021, 129: self.rpm * 0.0212,
+        }
+
+
+class DemoUnit(Transport):
+    """The link interface of a unit that holds one map and runs the engine above."""
+
+    def __init__(self, tune, active_slot=0, clock=time.monotonic, sleep=time.sleep):
+        self.tune, self.active_slot = tune, active_slot
+        self.tune_slot = active_slot                # the slot the tune is in; the other slots start empty
+        self._clock, self._sleep = clock, sleep
+        self.channels = catalog.channels(tune.compat)
+        self.engine = Engine(tune)
+        self.requests = []                          # (command, payload) of everything it was asked
+        self._lock = threading.Lock()
+        self._incoming = bytearray()
+        self._outgoing = bytearray()
+        self._broadcast = None                      # (ident, [channel numbers]) once asked for
+        self._broadcast_enabled = True
+        self._started = self._last_broadcast = self._last_realtime = self._last_step = clock()
+        self.serial = "550DEMO00000SIM00"
+        self.silent = False                         # True: as if switched off; it neither answers nor sends
+        self.failing_writes = False                 # True: as with a bad cable; what is sent to it gets lost
+        # what was written to it: (map slot, parameter) -> bytes. The names of the slots are kept with the slot in use.
+        self.memory = {(active_slot, SLOT_NAMES[i]): encode_name(tune.name if i == active_slot else "")
+                       for i in range(len(SLOT_NAMES))}
+        # what was written to its working memory alone: read in place of what it keeps, gone when the ignition is cycled
+        self.working = {}
+        self.whole = False                          # whether it holds its blocks of settings too (load)
+        self.unknown = set()                        # parameters this "firmware" does not have: writes of them are refused
+        self.refuse = {}                            # parameter -> error number to refuse a write of it with
+        self.deaf_after = None                      # after this many more writes it stops answering (a pulled cable)
+        self.keeps = {}                             # parameter -> what it keeps in place of what it is sent
+        self.makes = {}                             # parameter -> function: what it makes of the bytes it is sent
+
+    def note(self, text):
+        """What FuelTech's code, when it is the one talking to this unit in a test, wants remembered: nothing."""
+
+    def restart(self):
+        """As after the ignition was switched off and on: it no longer knows which live values were asked for."""
+        with self._lock:
+            self._broadcast = None
+            self._outgoing = bytearray()
+            self.working = {}       # ASSUMPTION: what was only in working memory is lost; the unit starts from its flash
+
+    # ---- requests --------------------------------------------------------------------------------
+
+    def write(self, endpoint, data, timeout_ms=1000):
+        with self._lock:
+            if self.failing_writes:
+                raise TransportError("USB write to endpoint 0x01 failed (simulated)")
+            if self.silent:
+                return
+            self._incoming += data
+            for request in packet.extract(self._incoming):
+                self.requests.append((request.command, request.payload))
+                answer = self._answer(request)
+                if answer is not None:
+                    self._outgoing += _frame(request.command, answer)
+
+    def load(self, held):
+        """Hold these bytes for the parameters of the tune's slot ({parameter: bytes}): the whole tune as FuelTech's
+        own code lays it out, blocks of settings included. Without this the simulated unit holds only tables, and
+        those as fttune encodes them."""
+        with self._lock:
+            for parameter, data in held.items():
+                self.memory[(self.tune_slot, parameter)] = bytes(data)
+            self.whole = True
+
+    def _made(self, parameter, data):
+        data = self.keeps.get(parameter, bytes(data))
+        return self.makes[parameter](data) if parameter in self.makes else data
+
+    def _status(self):
+        tune = self.tune
+        version = tune.firmware_version
+        two = lambda value: int(value).to_bytes(2, "big")
+        return (two(tune.compat) + two(version) * 3 + two(198) * 2 + two(tune.product_id or 550) + two(1) +
+                two(3) * 2 + self.serial.encode("ascii") + two(0) + two(1) + bytes(8) + bytes([0]) + two(version) * 2 +
+                two(0) + two(version))
+
+    def _answer(self, request):
+        command, payload = request.command, request.payload
+        if command == STATUS:
+            return self._status()
+        slot = (request.flags >> 3) & 0x0F
+        if command == READ_RAM and len(payload) == 2:
+            parameter = int.from_bytes(payload, "big")
+            if parameter in SLOT_NAMES:                 # asked through whichever slot: they are kept in one place
+                slot = next((s for s, p in self.memory if p == parameter), slot)
+            if (slot, parameter) in self.working:
+                return bytes([ACK]) + payload + self.working[(slot, parameter)]
+            if (slot, parameter) in self.memory:
+                return bytes([ACK]) + payload + self.memory[(slot, parameter)]
+            # ASSUMPTION: a unit keeps its map slots apart, and of a slot nothing was written to it says
+            # "no such parameter". What a real unit answers for a slot that was never used is not known.
+            table = self.tune.table(parameter) if slot == self.tune_slot else None
+            if table is None or table.empty:
+                return bytes([NACK, ERROR_PARAMETER_NOT_FOUND])
+            return bytes([ACK]) + payload + tables.encode(table)
+        if command == START_WRITE and len(payload) == 2:
+            return bytes([ACK])
+        if command == END_WRITE:
+            return None                                 # FT Manager does not wait for an answer to this
+        # ASSUMPTION: a write to working memory alone (FT Manager's Device.WriteRam) is answered like a write to
+        # flash, is what a read gives from then on, and is not kept through a restart. None of this is known of a real unit.
+        if command in (SEND_RAM, SEND_RAM_EEPROM) and len(payload) >= 4 and payload[2:4] == b"\xff\xff":
+            parameter = int.from_bytes(payload[:2], "big")
+            if self.deaf_after is not None:
+                if self.deaf_after <= 0:
+                    self.silent = True
+                    return None
+                self.deaf_after -= 1
+            if parameter in self.unknown:
+                return bytes([NACK, ERROR_PARAMETER_NOT_FOUND])
+            if parameter in self.refuse:
+                return bytes([NACK, self.refuse[parameter]])
+            if parameter in SLOT_NAMES:
+                slot = next((s for s, p in self.memory if p == parameter), slot)
+            if command == SEND_RAM:
+                self.working[(slot, parameter)] = self._made(parameter, payload[4:])
+                return bytes([ACK])
+            self.working.pop((slot, parameter), None)
+            self.memory[(slot, parameter)] = self._made(parameter, payload[4:])
+            if parameter == ACTIVE_SLOT and len(payload) >= 6:
+                self.active_slot = int.from_bytes(payload[4:6], "big")
+            return bytes([ACK])
+        if command == BROADCAST_CONFIG and len(payload) > 2:
+            wanted = [number for number in range((len(payload) - 2) * 8) if payload[2 + number // 8] >> (number % 8) & 1]
+            self._broadcast = (int.from_bytes(payload[:2], "big"), wanted)
+            return None                             # the broadcast itself is the answer
+        if command == ENABLE_BROADCAST and len(payload) == 2:
+            self._broadcast_enabled = payload != b"\x00\x00"
+            return bytes([ACK])
+        return bytes([NACK, 2])                     # command not found
+
+    # ---- what it sends on its own ------------------------------------------------------------------
+
+    def _realtime_packet(self):
+        body = bytearray(600)
+        body[0:2] = REALTIME_LAYOUT.to_bytes(2, "big")
+        offset = model.ACTIVE_MAP_OFFSET[REALTIME_LAYOUT]
+        body[offset:offset + 4] = self.active_slot.to_bytes(2, "big") + self.tune.compat.to_bytes(2, "big")
+        return _frame(REALTIME, bytes(body))
+
+    def _broadcast_packet(self, now):
+        ident, wanted = self._broadcast
+        values = self.engine.at(now - self._started, max(0.0, min(0.25, now - self._last_step)))
+        self._last_step = now
+        body = bytearray(ident.to_bytes(2, "big"))
+        for number in wanted:
+            channel = self.channels.get(number)
+            raw = int(round(values.get(number, 0.0) / channel.factor)) if channel else 0
+            body += max(-32768, min(32767, raw)).to_bytes(2, "big", signed=True)
+        return _frame(BROADCAST, bytes(body))
+
+    def _emit(self, now):
+        if not self._broadcast_enabled:
+            self._last_broadcast = self._last_realtime = now
+            return
+        if now - self._last_realtime >= 1.0 / REALTIME_HZ:
+            self._last_realtime = now
+            self._outgoing += self._realtime_packet()
+        if self._broadcast is not None and now - self._last_broadcast >= 1.0 / BROADCAST_HZ:
+            self._last_broadcast = now
+            self._outgoing += self._broadcast_packet(now)
+
+    def read(self, endpoint, timeout_ms):
+        if endpoint != EP_IN:
+            self._sleep(timeout_ms / 1000.0)
+            return b""
+        deadline = self._clock() + timeout_ms / 1000.0
+        while True:
+            with self._lock:
+                if not self.silent:
+                    self._emit(self._clock())
+                if self._outgoing and not self.silent:
+                    data, self._outgoing = bytes(self._outgoing), bytearray()
+                    return data
+            if self._clock() >= deadline:
+                return b""
+            self._sleep(0.004)
+
+    def reopen(self):
+        pass
+
+    def recover(self):
+        pass
+
+    def reset_device(self):
+        pass
+
+    def close(self):
+        pass

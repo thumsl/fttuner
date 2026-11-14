@@ -1,0 +1,125 @@
+"""One connection to a unit: requests with their answers, and what the unit sends on its own.
+
+A background thread does all the reading. Answers to requests are handed to whoever asked;
+packets the firmware sends unasked (live values, real-time state) go to whoever subscribed.
+The framing and the USB link itself are the flasher's (ftflash.packet, ftflash.usb), which
+are checked byte for byte against FuelTech's code there.
+"""
+import queue
+import threading
+import time
+
+from . import _paths                                                # noqa: F401  (makes ftflash importable)
+from ftflash import packet                                          # noqa: E402
+from ftflash.transport import TransportError                        # noqa: E402
+
+EP_OUT, EP_IN = 0x01, 0x81
+WRITE_CHUNK = 128                       # FT Manager never writes more per USB transfer
+ACK, NACK = 0x06, 0x15
+ERROR_PARAMETER_NOT_FOUND = 3
+
+# Device.CommandType
+STATUS, REALTIME, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, STARTUP = 0, 262, 267, 268, 271, 272
+READ_RAM, READ_MEMORY = 512, 768
+SEND_RAM_EEPROM, START_WRITE, END_WRITE = 514, 520, 521        # write one parameter to memory and flash; around a whole tune
+SEND_RAM = 513                                                 # write one parameter to working memory alone
+UNSOLICITED = {256, REALTIME, BROADCAST, 270, STARTUP, 1024, 1285}      # never the answer to a request
+
+T_REPLY = 0.2                           # FT Manager's wait for an answer (TIMEOUTDATA)
+
+
+class Link:
+    def __init__(self, transport, poll_ms=50):
+        self.transport = transport
+        self.poll_ms = poll_ms
+        self.error = None               # text of the last link failure, None while the link works
+        self._handlers = {}
+        self._answers = queue.Queue()
+        self._asking = threading.Lock()
+        self._writing = threading.Lock()        # nothing is written while the connection is being reopened
+        self._running = False
+        self._thread = None
+
+    # ---- life cycle --------------------------------------------------------------------------
+
+    def start(self):
+        self._running = True
+        self._thread = threading.Thread(target=self._read_forever, name="fttune-link", daemon=True)
+        self._thread.start()
+        return self
+
+    def close(self):
+        self._running = False
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        try:
+            getattr(self.transport, "shutdown", self.transport.close)()
+        except TransportError:
+            pass
+
+    # ---- what the unit sends on its own --------------------------------------------------------
+
+    def on(self, command, handler):
+        """Call ``handler(packet)`` on the reading thread for every unasked packet of this kind."""
+        self._handlers[command] = handler
+
+    def _read_forever(self):
+        buffer = bytearray()
+        while self._running:
+            try:
+                data = self.transport.read(EP_IN, self.poll_ms)
+            except TransportError as exc:
+                self.error = str(exc)
+                buffer = bytearray()
+                time.sleep(0.5)
+                with self._writing:
+                    try:
+                        self.transport.recover()
+                    except TransportError:
+                        pass
+                continue
+            if not data:
+                continue
+            self.error = None
+            buffer += data
+            for p in packet.extract(buffer):
+                handler = self._handlers.get(p.command)
+                if handler is not None:
+                    handler(p)
+                elif p.command not in UNSOLICITED:
+                    self._answers.put(p)
+
+    # ---- requests ------------------------------------------------------------------------------
+
+    def send(self, raw):
+        with self._writing:
+            for offset in range(0, len(raw), WRITE_CHUNK):
+                self.transport.write(EP_OUT, raw[offset:offset + WRITE_CHUNK], 1000)
+
+    def request(self, raw, command, timeout_s=T_REPLY, attempts=3):
+        """Send one request; return the answering packet, or None after ``attempts`` tries without one."""
+        with self._asking:
+            for _ in range(attempts):
+                while True:                             # an answer nobody is waiting for any more
+                    try:
+                        self._answers.get_nowait()
+                    except queue.Empty:
+                        break
+                try:
+                    self.send(raw)
+                except TransportError as exc:
+                    self.error = str(exc)
+                    time.sleep(timeout_s)
+                    continue
+                deadline = time.monotonic() + timeout_s
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        answer = self._answers.get(timeout=remaining)
+                    except queue.Empty:
+                        break
+                    if answer.command == command:
+                        return answer
+            return None

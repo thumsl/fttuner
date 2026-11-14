@@ -1,0 +1,243 @@
+"""What can be asked of a running unit.
+
+Requests are built the way FT Manager's Device class builds them:
+  status          GetStatusInfo
+  one parameter   ReadRam          one parameter (a table, a block of settings) of one map slot
+  live values     ConfigBroadcast  "send me these channels", then the unit broadcasts them
+  writing         StartWriteAdjust, WriteRamAndFlash, EndWriteAdjust, SetActiveAdjust
+The real-time packets the firmware sends unasked say which map slot is in use.
+
+Nothing in this module decides to write: it only knows how a write is asked for and answered.
+What is written, where to and whether at all is decided in sending.py and session.py.
+"""
+import collections
+import random
+import threading
+import time
+
+from . import catalog, tables
+from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_RAM, REALTIME,
+                   SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, Link)
+from ftflash import model, packet                                   # noqa: E402  (link made it importable)
+from ftflash.bootmap import ECU                                     # noqa: E402
+
+
+ACTIVE_SLOT = 281                       # the parameter that says which map slot is in use
+RECENT_PACKETS = 20 * 60 * 10           # live values are kept for this many packets: ten minutes at twenty a second
+SLOT_NAMES = (113, 114, 116, 118, 165)  # the parameters that hold the names of map slots 1 to 5
+NAME_LENGTH = 26
+
+
+class Protected(Exception):
+    """The unit sent a table encrypted: the map is password-protected."""
+
+
+class Refused(IOError):
+    """The unit answered a request with a refusal; ``code`` is the firmware's error number."""
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
+def write_request(parameter, data, slot=0):
+    """Write one whole parameter of one map slot, to memory and to flash (Device.WriteRamAndFlash)."""
+    return packet.build(ECU, SEND_RAM_EEPROM, int(parameter).to_bytes(2, "big") + b"\xff\xff" + bytes(data), adjust=slot)
+
+
+def ram_write_request(parameter, data, slot=0):
+    """Write one whole parameter of one map slot to the unit's working memory, and not to its flash
+    (Device.WriteRam with x = y = -1): what FT Manager's screens send when a table is changed while connected."""
+    return packet.build(ECU, SEND_RAM, int(parameter).to_bytes(2, "big") + b"\xff\xff" + bytes(data), adjust=slot)
+
+
+def start_write_request(slot, seconds=120):
+    """Tell the unit that a tune is about to be written to this slot (Device.StartWriteAdjust; FT Manager says 120)."""
+    return packet.build(ECU, START_WRITE, int(seconds).to_bytes(2, "big"), adjust=slot)
+
+
+def end_write_request(slot):
+    """Tell the unit that the tune has been written (Device.EndWriteAdjust). The unit does not answer it."""
+    return packet.build(ECU, END_WRITE, adjust=slot)
+
+
+def activate_request(slot, active_slot):
+    """Make ``slot`` the map in use (Device.SetActiveAdjust): a parameter of the slot that is in use now."""
+    return write_request(ACTIVE_SLOT, int(slot).to_bytes(2, "big"), slot=active_slot)
+
+
+def _swap_pairs(data):
+    """ByteArray.InvertBytesToPPC: every two bytes change places; an odd last byte is dropped."""
+    return b"".join(bytes([data[i + 1], data[i]]) for i in range(0, len(data) - 1, 2))
+
+
+def encode_name(name):
+    """A slot's name as it is kept in the unit (Device.WriteAdjustName)."""
+    raw = name.encode("latin-1", "replace")[:NAME_LENGTH]
+    return _swap_pairs(raw + bytes(NAME_LENGTH - len(raw)))
+
+
+def decode_name(raw):
+    """Device.ReadAdjustName: the text up to the first zero byte."""
+    return _swap_pairs(bytes(raw)).split(b"\x00")[0].decode("latin-1")
+
+
+def broadcast_request(ident, channel_ids):
+    """The "send me these channels" request: an identifier, then one bit per channel number.
+
+    The unit then broadcasts that identifier followed by the channels' values in ascending
+    order of their numbers (Device.ConfigBroadcast).
+    """
+    wanted = sorted(set(channel_ids))
+    size = (((wanted[-1] + 1) // 8) + 1)
+    bits = bytearray(size)
+    for number in wanted:
+        bits[number // 8] |= 1 << (number % 8)
+    return packet.build(ECU, BROADCAST_CONFIG, ident.to_bytes(2, "big") + bytes(bits))
+
+
+class Live:
+    """The newest live values, updated by the link's reading thread."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.ident = None
+        self.order = []                 # channel numbers in the order the unit sends them
+        self.raw = {}                   # channel number -> latest raw value
+        self.received_at = None
+        self.packets = 0
+        self.active_slot = None         # map slot in use, counted from 0
+        self._rate_window = []
+        # the live values of the last minutes, each packet as it came: (when, raw values by channel number)
+        self.recent = collections.deque(maxlen=RECENT_PACKETS)
+
+    def expect(self, ident, channel_ids):
+        with self._lock:
+            self.ident, self.order, self.raw = ident, sorted(set(channel_ids)), {}
+            self.recent.clear()         # another selection of channels: what was kept does not line up with it
+
+    def broadcast(self, p):
+        payload = p.payload
+        with self._lock:
+            if self.ident is None or len(payload) < 2 or int.from_bytes(payload[:2], "big") != self.ident:
+                return                  # an older selection's packet, or nobody asked yet
+            count = min(len(self.order), (len(payload) - 2) // 2)
+            for index in range(count):
+                self.raw[self.order[index]] = int.from_bytes(payload[2 + index * 2:4 + index * 2], "big", signed=True)
+            now = time.monotonic()
+            self.received_at = now
+            self.packets += 1
+            self.recent.append((now, dict(self.raw)))
+            self._rate_window = [t for t in self._rate_window if now - t < 2.0] + [now]
+
+    def realtime(self, p):
+        slot = model.active_map_slot(p.payload)
+        with self._lock:
+            self.active_slot = slot if slot is not None and slot < 5 else None
+
+    def history(self, seconds):
+        """The packets of the last ``seconds``, oldest first: [(seconds ago, raw values by channel number)]."""
+        with self._lock:
+            now = time.monotonic()
+            return [(now - when, raw) for when, raw in self.recent if now - when <= seconds]
+
+    def snapshot(self):
+        """(raw values by channel number, seconds since they arrived or None, packets per second, active slot)."""
+        with self._lock:
+            age = None if self.received_at is None else time.monotonic() - self.received_at
+            window = self._rate_window
+            rate = (len(window) - 1) / (window[-1] - window[0]) if len(window) > 2 and window[-1] > window[0] else 0.0
+            return dict(self.raw), age, rate, self.active_slot
+
+
+class Unit:
+    def __init__(self, link):
+        self.link = link
+        self.status_payload = None      # the unit's latest answer to "who are you", as it came
+        self.live = Live()
+        link.on(BROADCAST, self.live.broadcast)
+        link.on(REALTIME, self.live.realtime)
+
+    def status(self, attempts=10):
+        """The firmware's status reply, or None if it does not answer."""
+        raw = packet.build(ECU, STATUS)
+        for _ in range(attempts):
+            answer = self.link.request(raw, STATUS, attempts=1)
+            if answer is not None:
+                info = model.StatusInfo.parse(answer.payload)
+                if info is not None:
+                    self.status_payload = bytes(answer.payload)
+                    return info
+        return None
+
+    def _read(self, parameter, slot, what):
+        """(bytes, encrypted) of one parameter of one map slot; None if the firmware has no such parameter."""
+        raw = packet.build(ECU, READ_RAM, int(parameter).to_bytes(2, "big"), adjust=slot)
+        answer = self.link.request(raw, READ_RAM)
+        if answer is None:
+            raise IOError("the unit did not answer the request for %s" % what)
+        payload = answer.payload
+        if payload[:1] == bytes([NACK]):
+            if payload[1:2] == bytes([ERROR_PARAMETER_NOT_FOUND]):
+                return None
+            raise Refused("the unit refused the request for %s (error %s)" % (what, payload[1:2].hex()),
+                          payload[1] if len(payload) > 1 else None)
+        if payload[:1] != bytes([ACK]) or len(payload) < 3 or int.from_bytes(payload[1:3], "big") != parameter:
+            raise IOError("unexpected answer to the request for %s" % what)
+        return payload[3:], bool((answer.flags >> 10) & 0x07)
+
+    def read_kept(self, parameter, slot=0):
+        """(the bytes of one parameter of one map slot as the unit gives them, whether it keeps them under a
+        tuner's password and so gave them enciphered). None if it has no such parameter."""
+        return self._read(parameter, slot, "parameter %d" % parameter)
+
+    def read_parameter(self, parameter, slot=0):
+        """The bytes of one parameter of one map slot, as the unit keeps them. None if it has no such parameter."""
+        found = self.read_kept(parameter, slot)
+        return None if found is None else found[0]
+
+    def read_table(self, kind, slot=0):
+        """One table of one map slot. None if the firmware has no such table."""
+        found = self._read(kind.parameter, slot, "table %s" % kind.key)
+        if found is None:
+            return None
+        if found[1]:
+            raise Protected("table %s came back encrypted: the map is password-protected" % kind.key)
+        return tables.decode(kind, found[0])
+
+    def acknowledged(self, raw, attempts=3):
+        """Send one prepared write request (or the start of a write) and wait for the unit to acknowledge it.
+
+        True: acknowledged. False: the firmware says it has no such parameter, which FT Manager takes
+        as "nothing to write here" and goes on. Refused: any other refusal. IOError: no answer at all.
+        """
+        command = packet.parse(raw).command
+        answer = self.link.request(raw, command, attempts=attempts)
+        if answer is None:
+            raise IOError("the unit did not answer a write request")
+        payload = answer.payload
+        if payload[:1] == bytes([ACK]):
+            return True
+        if payload[:1] == bytes([NACK]):
+            if payload[1:2] == bytes([ERROR_PARAMETER_NOT_FOUND]):
+                return False
+            raise Refused("the unit refused a write (error %s)" % payload[1:2].hex(), payload[1] if len(payload) > 1 else None)
+        raise IOError("unexpected answer to a write request: %s" % payload[:4].hex())
+
+    def slot_name(self, index, active_slot):
+        """The name of map slot ``index`` (counted from 0), read the way FT Manager reads it: through the slot in use."""
+        raw = self.read_parameter(SLOT_NAMES[index], slot=active_slot)
+        return "" if raw is None else decode_name(raw)
+
+    def watch(self, channel_ids, wait_s=1.5):
+        """Ask the unit to broadcast these channels. True once its broadcast carries the new selection."""
+        wanted = sorted(set(channel_ids))
+        ident = random.randrange(1, 0xFFFF)
+        self.live.expect(ident, wanted)
+        self.link.send(broadcast_request(ident, wanted))
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            if self.live.snapshot()[0]:
+                return True
+            time.sleep(0.02)
+        return False
