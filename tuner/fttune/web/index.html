@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fttune</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="busy" id="busy" hidden></div>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="#tables" title="fttune"><svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><mask id="mark-cut"><rect width="24" height="24" fill="#fff"/><circle cx="15.875" cy="8.125" r="5.900" fill="#000"/></mask><g mask="url(#mark-cut)"><rect x="1.000" y="1.000" width="6.500" height="6.500" rx="1.50" fill="#5598e7"/><rect x="8.750" y="1.000" width="6.500" height="6.500" rx="1.50" fill="#2a78d6"/><rect x="16.500" y="1.000" width="6.500" height="6.500" rx="1.50" fill="#1e5fae"/><rect x="1.000" y="8.750" width="6.500" height="6.500" rx="1.50" fill="#7fb2ee"/><rect x="8.750" y="8.750" width="6.500" height="6.500" rx="1.50" fill="#5598e7"/><rect x="16.500" y="8.750" width="6.500" height="6.500" rx="1.50" fill="#2a78d6"/><rect x="1.000" y="16.500" width="6.500" height="6.500" rx="1.50" fill="#a9ccf5"/><rect x="8.750" y="16.500" width="6.500" height="6.500" rx="1.50" fill="#7fb2ee"/><rect x="16.500" y="16.500" width="6.500" height="6.500" rx="1.50" fill="#5598e7"/></g><circle cx="15.875" cy="8.125" r="3.500" fill="none" stroke="#eb6834" stroke-width="2.20"/></svg><span><span class="ft">ft</span>tune</span></a><!-- the name goes in a narrow window: see the style sheet -->
+    <div class="menu" id="menu">
+      <button class="menu-open" id="menu-open" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-list" aria-label="Menu: open and save files" title="Open and save files">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <div class="menu-list" id="menu-list" role="menu" aria-label="Files and changes" hidden>
+        <button type="button" role="menuitem" data-act="open-tune">Open tune file…<kbd data-keys="O"></kbd></button>
+        <button type="button" role="menuitem" data-act="open-log">Open log file…</button>
+        <hr>
+        <button type="button" role="menuitem" data-act="save">Save tune file…<kbd data-keys="S"></kbd></button>
+        <button type="button" role="menuitem" data-act="keep" title="Write the changes into the unit's flash, so that they outlast the ignition" hidden>Save changes to the unit<kbd data-keys="S"></kbd></button>
+        <button type="button" role="menuitem" data-act="check" title="Have FuelTech's own code read the changed tune and say what it makes of it">Check with FuelTech’s code</button>
+        <button type="button" role="menuitem" data-act="undo">Undo last change<kbd data-keys="Z"></kbd></button>
+        <button type="button" role="menuitem" data-act="discard">Discard all changes</button>
+        <hr>
+        <button type="button" role="menuitem" data-act="send" disabled>Send a tune to the unit…</button>
+        <button type="button" role="menuitemcheckbox" aria-checked="false" data-act="agent" disabled>Let an agent change tables</button>
+        <button type="button" role="menuitem" data-act="agent-level" disabled>Agent limits</button>
+        <button type="button" role="menuitem" data-act="close-tune">Back to the unit’s tune</button>
+      </div>
+      <input type="file" id="tune-file" accept=".ftm" hidden>
+      <input type="file" id="log-file" accept=".ftml" multiple hidden>
+    </div>
+    <div class="connection" id="connection" aria-live="polite">
+      <span class="state" id="conn-state"><span class="icon" aria-hidden="true"></span><span class="label">Connecting</span></span>
+      <span class="facts" id="conn-facts"></span>
+      <button class="ghost" id="tune-close" type="button" title="Put the file away and show the tune that is in the unit" hidden>Back to the unit’s tune</button>
+    </div>
+    <button class="unsaved" id="unsaved" type="button" title="Open the menu to save, check or discard them" hidden></button>
+    <button class="unsaved live" id="agent-on" type="button" title="An agent may change the unit’s tables. Click to switch that off" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v2M4.5 3.5h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2ZM1 7.5v2M15 7.5v2M5.5 12.5v2M10.5 12.5v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="6" cy="7.5" r="1" fill="currentColor"/><circle cx="10" cy="7.5" r="1" fill="currentColor"/></svg><span class="roomy"> Agent on</span></button>
+    <button class="save-unit" id="save-unit" type="button" hidden disabled>Save<span class="roomy"> to unit</span></button>
+    <nav class="views" aria-label="Views">
+      <a href="#tables" data-view="tables">Tables</a>
+      <a href="#live" data-view="live">Live data</a>
+      <a href="#logs" data-view="logs">Logs</a>
+      <a href="#dash" data-view="dash" title="Gauges, to leave running full screen">Dash</a>
+    </nav>
+    <button class="ghost" id="spot-open" type="button" title="Search everything (⌘K, Ctrl+K or /)">Search <span class="quiet">⌘K</span></button>
+    <button class="ghost" id="theme" type="button" title="Switch between light and dark">Theme</button>
+  </div>
+  <div class="vitals" id="vitals" aria-label="Live engine values"></div>
+</header>
+
+<main>
+  <section class="view" id="view-tables" hidden>
+    <aside class="sidebar">
+      <input type="search" id="table-search" placeholder="Find a table or feature" aria-label="Find a table or feature">
+      <div class="table-list" id="table-list"></div>
+      <div class="resizer" title="Drag to make the list wider or narrower"></div>
+    </aside>
+    <div class="stage">
+      <div class="stage-head">
+        <div>
+          <p class="crumb" id="table-crumb"></p>
+          <h1 id="table-title">Tables</h1>
+          <p class="sub" id="table-sub"></p>
+          <p class="note" id="table-note" hidden></p>
+        </div>
+        <div class="stage-tools" id="table-tools" hidden>
+          <div class="switch" id="table-view" role="group" aria-label="Which views of the table are shown, side by side" title="Each of these switches one view on or off; they are shown side by side">
+            <button type="button" data-mode="grid">Grid</button><button type="button" data-mode="lines">Lines</button><button type="button" data-mode="surface">3D</button>
+          </div>
+          <div class="scale" id="table-scale">
+            <span id="scale-low"></span>
+            <span class="scale-ramp" id="scale-ramp"></span>
+            <span id="scale-high"></span>
+          </div>
+          <button class="ghost" id="table-swap" type="button" title="Show the rows across the top instead">Swap axes</button>
+          <button class="ghost" id="table-reload" type="button" title="Read this table from the unit again">Read again</button>
+        </div>
+      </div>
+      <div class="cell-tools" id="cell-tools" role="toolbar" aria-label="Change the chosen cells" hidden>
+        <div class="tool-set" role="group" aria-label="Interpolate">
+          <button type="button" data-do="interpolate" data-way="both" title="Interpolate over the chosen region from the cells at its four corners; one row or one column becomes a straight line between its ends (I)">Interpolate<kbd>I</kbd></button>
+          <button type="button" data-do="interpolate" data-way="down" aria-label="Interpolate vertically" title="Interpolate vertically: in each column a straight line from its top chosen cell to its bottom one (V)">↕<kbd>V</kbd></button>
+          <button type="button" data-do="interpolate" data-way="across" aria-label="Interpolate horizontally" title="Interpolate horizontally: in each row a straight line from its left chosen cell to its right one (H)">↔<kbd>H</kbd></button>
+        </div>
+        <div class="tool-set">
+          <button type="button" data-do="smooth" title="Smooth: move each chosen cell towards the cells above, below, left and right of it (S)">Smooth<kbd>S</kbd></button>
+        </div>
+        <div class="tool-set" role="group" aria-label="Change by a number">
+          <input id="cells-number" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="number" aria-label="The number to set, add, subtract or multiply by">
+          <button type="button" data-do="set" title="Give every chosen cell this number (=)">Set<kbd>=</kbd></button>
+          <button type="button" data-do="add" title="Add the number to every chosen cell (+)">Add<kbd>+</kbd></button>
+          <button type="button" data-do="subtract" title="Subtract the number from every chosen cell (-)">Subtract<kbd>−</kbd></button>
+          <button type="button" data-do="multiply" title="Multiply every chosen cell by the number (*)">Multiply<kbd>*</kbd></button>
+        </div>
+        <div class="tool-set">
+          <button type="button" data-do="undo" id="cells-undo" title="Take the latest change back">Undo<kbd id="undo-key">⌘Z</kbd></button>
+        </div>
+        <span class="picked" id="cells-picked"></span>
+        <p class="tool-said" id="cells-said" role="status" hidden></p>
+      </div>
+      <div class="grid-wrap" id="grid-wrap" hidden>
+        <div class="grid-inner" id="grid-inner">
+          <div class="panes" id="panes">
+            <div class="pane pane-grid" id="pane-grid">
+              <table class="grid" id="grid" tabindex="-1"></table>
+              <span class="grid-probe" id="grid-probe" aria-hidden="true"></span>
+              <svg class="overlay" id="overlay" aria-hidden="true">
+                <g id="trail"></g>
+                <g id="cursor" visibility="hidden"><circle class="halo" r="7"></circle><circle class="ring" r="7"></circle></g>
+              </svg>
+            </div>
+            <div class="divider" id="divider" title="Drag to give the table or the chart more room"></div>
+            <div class="pane pane-charts" id="pane-charts">
+              <svg class="curve" id="curve" hidden></svg>
+              <canvas class="surface" id="surface" hidden></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="feature" id="feature-page" hidden></div>
+      <p class="readout" id="table-readout"></p>
+      <details class="ft-help" id="table-help" hidden><summary>FT Manager's own help text</summary><div></div></details>
+      <p class="empty" id="table-empty" hidden></p>
+    </div>
+  </section>
+
+  <section class="view" id="view-live" hidden>
+    <div class="live-head">
+      <div>
+        <h1>Live data</h1>
+        <p class="sub" id="live-sub"></p>
+      </div>
+      <div class="filters">
+        <input type="search" id="live-search" placeholder="Filter channels" aria-label="Filter channels">
+        <button class="ghost" id="live-add" type="button">Add channels</button>
+      </div>
+    </div>
+    <div class="channels" id="channels"></div>
+    <div class="picker" id="picker" hidden>
+      <div class="picker-head">
+        <h2>More channels</h2>
+        <input type="search" id="picker-search" placeholder="Search by name" aria-label="Search all channels">
+        <button class="ghost" id="picker-close" type="button">Done</button>
+      </div>
+      <p class="sub">Every value this firmware can send. FT Manager always asks for the first 47; tick others to have the unit send them too.</p>
+      <div class="picker-list" id="picker-list"></div>
+    </div>
+    <details class="debug">
+      <summary>Connection details</summary>
+      <pre id="debug"></pre>
+    </details>
+  </section>
+
+  <section class="view" id="view-logs" hidden>
+    <aside class="sidebar">
+      <div class="table-list files" id="log-list"></div>
+      <input type="search" id="log-search" placeholder="Find a channel" aria-label="Find a channel">
+      <div class="checks" id="log-channels"></div>
+      <div class="resizer" title="Drag to make the list wider or narrower"></div>
+    </aside>
+    <div class="stage">
+      <div class="stage-head">
+        <div>
+          <h1 id="log-title">Logs</h1>
+          <p class="sub" id="log-sub"></p>
+        </div>
+        <div class="stage-tools" id="log-tools" hidden>
+          <span class="quiet" id="log-range"></span>
+          <button class="ghost" id="log-run" type="button" title="The stretch FT Manager shows first">The run</button>
+          <button class="ghost" id="log-whole" type="button">Whole log</button>
+        </div>
+      </div>
+      <div class="strips" id="strips" hidden></div>
+      <p class="empty" id="log-empty" hidden></p>
+    </div>
+  </section>
+  <section class="view dash" id="view-dash" hidden>
+    <svg id="dash-back" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+    <svg id="dash-face" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The engine's live values as gauges"></svg>
+    <p class="dash-wait" id="dash-wait" hidden>Waiting for live values…</p>
+    <div class="dash-bar" id="dash-bar">
+      <div class="switch" id="dash-designs" role="group" aria-label="The design of the dash">
+      </div>
+      <span class="dash-shift" title="Where the shift lights are fully lit (arrow up and down)">Shift at
+        <button class="ghost" id="dash-shift-down" type="button" aria-label="Shift 100 rpm earlier">−</button><b id="dash-shift"></b><button class="ghost" id="dash-shift-up" type="button" aria-label="Shift 100 rpm later">+</button>
+      </span>
+      <button class="ghost" id="dash-full" type="button" title="F">Full screen</button>
+      <a class="ghost" href="#tables" title="Esc">Leave the dash</a>
+    </div>
+  </section>
+</main>
+
+<div class="spot" id="spot" hidden>
+  <div class="spot-box" role="dialog" aria-label="Search everything">
+    <input type="search" id="spot-input" placeholder="Search tables, features, settings, live values, logs…" aria-label="Search everything">
+    <div class="spot-results" id="spot-results"></div>
+    <p class="spot-hint">↑ ↓ to move · Enter to open · Esc to close · “extra” and “off” work as words</p>
+  </div>
+</div>
+<div class="spot" id="send" hidden>
+  <div class="send-box" role="dialog" aria-labelledby="send-title">
+    <h2 id="send-title">Send this tune to the unit</h2>
+    <div id="send-body"></div>
+    <div class="send-actions" id="send-actions"></div>
+  </div>
+</div>
+<div class="said" id="notice" role="status" hidden><p id="notice-text"></p><button class="ghost" id="notice-close" type="button">Close</button></div>
+<div class="tooltip" id="tooltip" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

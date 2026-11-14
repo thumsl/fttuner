@@ -1,0 +1,112 @@
+"""Starting the app from the command line."""
+import io
+import json
+import os
+import unittest
+import urllib.request
+from contextlib import redirect_stderr, redirect_stdout
+
+from fttune import cli
+from fttune.session import Session
+
+SAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                       "installer-payload", "C:", "Fueltech")
+SAMPLE = os.path.join(SAMPLES, "_SAMPLE START MAPS", "Import Drag Race", "FT550 VQ35DE 60-2 VVT.ftm")
+
+
+class NoUsbSession(Session):
+    """A session that notes it was asked for the unit on USB instead of touching this machine's USB."""
+
+    asked_for_usb = False
+
+    def open_usb(self):
+        self.asked_for_usb = True
+
+
+@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
+class StartTest(unittest.TestCase):
+    def start(self, *arguments):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            session, server = cli.start(list(arguments) + ["--port", "0", "--no-browser"], session=NoUsbSession())
+        self.addCleanup(session.close)
+        self.addCleanup(server.shutdown)
+        self.said = out.getvalue()
+        self.url = "http://127.0.0.1:%d" % server.server_address[1]
+        with urllib.request.urlopen(self.url + "/api/state", timeout=5) as reply:
+            return session, json.loads(reply.read())
+
+    def test_demo_serves_a_simulated_unit_holding_the_given_map(self):
+        _, state = self.start("--demo", SAMPLE)
+        self.assertEqual((state["source"], state["map"]["name"]), ("demo", "VQ35DE 60-2"))
+
+    def test_demo_without_a_map_uses_one_of_ft_managers_samples(self):
+        _, state = self.start("--demo")
+        self.assertEqual((state["source"], state["connected"]), ("demo", True))
+
+    def test_map_serves_the_file_on_its_own(self):
+        _, state = self.start("--map", SAMPLE)
+        self.assertEqual((state["source"], state["connected"]), ("file", False))
+
+    def test_without_a_source_it_goes_for_the_unit_on_usb(self):
+        session, _ = self.start()
+        self.assertTrue(session.asked_for_usb)
+
+    def logs(self, session_and_state):
+        with urllib.request.urlopen(self.url + "/api/logs", timeout=5) as reply:
+            return json.loads(reply.read())
+
+    def test_logs_come_from_the_folder_named(self):
+        folder = os.path.join(SAMPLES, "Samples")
+        listed = self.logs(self.start("--map", SAMPLE, "--logs", folder))
+        self.assertEqual((listed["folder"], len(listed["logs"])), (folder, 3))
+
+    def test_without_a_folder_named_ft_managers_sample_logs_are_offered(self):
+        listed = self.logs(self.start("--map", SAMPLE))
+        self.assertEqual(len(listed["logs"]), 3)
+
+    def test_it_says_where_the_page_is_and_that_a_real_unit_is_only_read(self):
+        session, _ = self.start("--demo", SAMPLE)
+        self.assertIn("http://127.0.0.1:", self.said)
+        self.assertIn("simulated", self.said.lower())
+        self.assertIn("a real unit is only read, never written to", self.said.lower())
+        self.assertFalse(session.allow_writes)
+
+    def test_writing_to_a_real_unit_has_to_be_asked_for_and_is_said_loudly(self):
+        session, _ = self.start("--demo", SAMPLE, "--allow-writes")
+        self.assertTrue(session.allow_writes)
+        self.assertIn("WRITING TO THE UNIT IS UNLOCKED", self.said)
+
+
+class RefusalTest(unittest.TestCase):
+    def refused(self, *arguments):
+        err = io.StringIO()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            session, server = cli.start(list(arguments) + ["--port", "0", "--no-browser"], session=NoUsbSession())
+            server.shutdown()
+            session.close()
+        return caught.exception.code, err.getvalue()
+
+    def test_missing_map_file_is_refused_in_plain_words(self):
+        code, said = self.refused("--map", "/nonexistent/tune.ftm")
+        self.assertEqual(code, 2)
+        self.assertIn("/nonexistent/tune.ftm", said)
+        self.assertNotIn("Traceback", said)
+
+    def test_file_that_is_not_a_map_is_refused_in_plain_words(self):
+        code, said = self.refused("--demo", __file__)
+        self.assertEqual(code, 2)
+        self.assertIn("not a FuelTech map file", said)
+
+    def test_logs_folder_that_does_not_exist_is_refused(self):
+        code, said = self.refused("--demo", "--logs", "/nonexistent/logs")
+        self.assertEqual(code, 2)
+        self.assertIn("/nonexistent/logs", said)
+
+    def test_demo_and_map_together_are_refused(self):
+        code, _ = self.refused("--demo", __file__, "--map", __file__)
+        self.assertEqual(code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

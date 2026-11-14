@@ -1,0 +1,98 @@
+"""fttune on the command line: start the app and say where its page is."""
+import argparse
+import os
+import sys
+import threading
+import webbrowser
+
+from .logfile import Shelf
+from .server import serve
+from .session import Session
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DEFAULT_SAMPLE = os.path.join(ROOT, "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
+                              "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE_LOGS = os.path.join(ROOT, "installer-payload", "C:", "Fueltech", "Samples")
+
+
+def _parser():
+    parser = argparse.ArgumentParser(
+        prog="fttune",
+        description="Look at a FuelTech tune and at the engine's live values, in the browser. "
+                    "Without --demo or --map it uses the ECU on the USB cable. It only reads from a real unit unless "
+                    "started with --allow-writes.")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--demo", nargs="?", const=DEFAULT_SAMPLE, metavar="MAP",
+                        help="no ECU needed: a simulated unit holding this map file, running a made-up engine "
+                             "(without MAP, one of FT Manager's sample maps)")
+    source.add_argument("--map", metavar="FILE", help="a map file (.ftm) on its own: its tables, no live values")
+    parser.add_argument("--logs", metavar="FOLDER",
+                        help="the folder of FT Manager log files (.ftml) to show (default: FT Manager's sample logs)")
+    parser.add_argument("--port", type=int, default=8765, help="where the page is served on this computer (default 8765)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open the page in the browser")
+    parser.add_argument("--allow-writes", action="store_true",
+                        help="unlock writing to a real unit: changing the tables of the tune it runs, and sending a "
+                             "tune file to a spare map slot. Neither has ever been tried on a real unit: read "
+                             "\"Changing the tune a unit runs\" and \"Sending a tune to a unit\" in the README first. "
+                             "Without this a real unit is only ever read.")
+    return parser
+
+
+def _what(session):
+    state = session.state()
+    unit, tune = state["unit"], state["map"]
+    if state["source"] == "file":
+        return 'map file "%s" (%s, firmware %s)' % (tune["name"], tune["product"], tune["firmware"])
+    if state["source"] == "demo":
+        return 'simulated unit holding "%s" (%s, firmware %s), with a made-up engine' % (
+            tune["name"], unit["product"], unit["firmware"])
+    if state["connected"]:
+        return "%s on USB, firmware %s" % (unit["product"], unit["firmware"])
+    return "no unit yet: %s  (it is picked up as soon as it answers)" % (state["problem"] or "nothing found on USB")
+
+
+def start(argv=None, session=None):
+    """Open what was asked for and start serving it. Returns (session, server)."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.logs and not os.path.isdir(args.logs):
+        parser.error("%s is not a folder" % args.logs)
+    shelf = Shelf(args.logs or (SAMPLE_LOGS if os.path.isdir(SAMPLE_LOGS) else None))
+    session = session or Session(settings_from_unit=True)       # the app reads a unit's settings too
+    session.allow_writes = args.allow_writes        # a real unit is written to only when fttune was started so
+    try:
+        if args.demo:
+            session.open_demo(args.demo)
+        elif args.map:
+            session.open_file(args.map)
+        else:
+            session.open_usb()
+    except (OSError, ValueError) as exc:
+        session.close()
+        parser.error(str(exc) if isinstance(exc, ValueError) else "%s: %s" % (args.demo or args.map, exc.strerror or exc))
+    try:
+        server = serve(session, port=args.port, shelf=shelf)
+    except OSError as exc:
+        session.close()
+        parser.error("port %d cannot be used (%s). Is fttune already running? Try --port." % (args.port, exc.strerror or exc))
+    url = "http://127.0.0.1:%d" % server.server_address[1]
+    print("fttune: %s" % _what(session))
+    print("        %s" % url)
+    print("        Ctrl-C stops it. %s" % ("WRITING TO THE UNIT IS UNLOCKED (--allow-writes)." if args.allow_writes
+                                               else "A real unit is only read, never written to."))
+    sys.stdout.flush()
+    if not args.no_browser:
+        webbrowser.open(url)
+    return session, server
+
+
+def main(argv=None):
+    session, server = start(argv)
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        print()
+    finally:
+        server.shutdown()
+        session.close()
+    return 0

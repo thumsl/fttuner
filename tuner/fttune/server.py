@@ -1,0 +1,339 @@
+"""The local web server: the UI's pages, the data behind them, and the stream of live values.
+
+Listens on this machine only. Read-only: nothing here changes anything on a unit.
+"""
+import json
+import mimetypes
+import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlparse
+
+from . import catalog
+from .logfile import Shelf
+
+WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+LIVE_HZ = 20.0
+LARGEST_LOG = 256 * 1024 * 1024         # bytes; FT Manager's sample logs are under half a megabyte
+
+
+def _handler(session, shelf):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):               # keep the terminal quiet
+            pass
+
+        def _json(self, data, status=200):
+            body = json.dumps(data).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _file(self, relative):
+            path = os.path.normpath(os.path.join(WEB, relative.lstrip("/") or "index.html"))
+            if not path.startswith(WEB + os.sep) or not os.path.isfile(path):
+                return self._json({"error": "not found"}, 404)
+            with open(path, "rb") as fh:
+                body = fh.read()
+            kind = mimetypes.guess_type(path)[0] or "application/octet-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", kind + ("; charset=utf-8" if kind.startswith("text/") or
+                                                     kind == "application/javascript" else ""))
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _frame(self):
+            frame = session.frame()
+            frame["values"] = {str(k): v for k, v in frame["values"].items()}
+            return frame
+
+        def _log(self, path, query):
+            one = lambda name: query.get(name, [""])[0]
+            try:
+                log = shelf.open(one("file"))
+            except KeyError:
+                return self._json({"error": "no such log"}, 404)
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 422)
+            if path == "/api/log":
+                return self._json(log.describe())
+            try:
+                numbers = [int(number) for number in one("channels").split(",") if number.strip()]
+                start = float(one("start")) if one("start") else None
+                end = float(one("end")) if one("end") else None
+                points = min(5000, max(2, int(one("points") or 600)))
+                parameter, channel = int(one("parameter") or 0), int(one("channel") or 0)
+            except ValueError:
+                return self._json({"error": "channels and tables are numbers, start and end are seconds"}, 400)
+            if path == "/api/log/table":
+                try:
+                    return self._json(log.on_table(parameter, channel, start, end))
+                except KeyError as exc:
+                    return self._json({"error": "the log has no table or channel %s" % exc.args[0]}, 404)
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 422)
+            try:
+                series = log.series(numbers, start, end, points)
+            except KeyError as exc:
+                return self._json({"error": "the log has no channel %s" % exc.args[0]}, 404)
+            return self._json({"file": one("file"), "start_s": round(log.start_s, 4), "end_s": round(log.end_s, 4),
+                               "series": series})
+
+        def _live(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            try:
+                while not self.server.stopping.is_set():
+                    self.wfile.write(b"data: " + json.dumps(self._frame()).encode() + b"\n\n")
+                    self.wfile.flush()
+                    time.sleep(1.0 / LIVE_HZ)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+
+        def _from_elsewhere(self):
+            """Whether to turn the request away because it was not made by this computer's own page or tools.
+
+            Any web page can make the browser send requests here, and some requests here change what an engine
+            runs on. Two things give such a request away: the name it calls this computer by (a page that had its
+            own name pointed at 127.0.0.1 uses that name), and, when the browser says so, where the page that sent
+            it came from. Tools on this computer (the agent tools, curl) name 127.0.0.1 and send no origin.
+            """
+            here = {"%s:%d" % (name, self.server.server_address[1]) for name in ("127.0.0.1", "localhost", "[::1]")}
+            origin = self.headers.get("Origin")
+            if (self.headers.get("Host") or "").strip().lower() in here and \
+                    (origin is None or origin.strip().lower() in {"http://" + name for name in here}):
+                return False
+            self._json({"error": "this request did not come from fttune's own page on this computer"}, 403)
+            return True
+
+        def do_GET(self):
+            if self._from_elsewhere():
+                return
+            url = urlparse(self.path)
+            query = parse_qs(url.query)
+            if url.path == "/api/state":
+                return self._json(session.state())
+            if url.path == "/api/table":
+                try:
+                    parameter = int(query.get("parameter", [""])[0])
+                except ValueError:
+                    return self._json({"error": "which table?"}, 400)
+                try:
+                    table = session.table(parameter, fresh=query.get("fresh", ["0"])[0] == "1")
+                except IOError as exc:
+                    return self._json({"error": str(exc)}, 502)
+                return self._json(table) if table is not None else self._json({"error": "no such table"}, 404)
+            if url.path == "/api/channels":
+                compat = session.compat
+                known = catalog.channels(compat) if compat is not None else {}
+                return self._json([c.describe() for c in sorted(known.values(), key=lambda c: (c.group, c.order, c.id))])
+            if url.path == "/api/frame":
+                return self._json(self._frame())
+            if url.path == "/api/live/table":
+                try:
+                    wanted = [int(number) for number in query.get("channels", [""])[0].split(",") if number.strip()]
+                    return self._json(session.live_on_table(int(query.get("parameter", ["0"])[0]), wanted,
+                                                            float(query.get("seconds", ["30"])[0])))
+                except KeyError:
+                    return self._json({"error": "no such table"}, 404)
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 422)
+            if url.path == "/api/unit/slots":
+                try:
+                    return self._json({"slots": session.unit_slots()})
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 422)
+            if url.path == "/api/unit/sending":
+                return self._json({"sending": session.state()["sending"]})
+            if url.path == "/api/edit/check":
+                try:
+                    return self._json(session.edit_check())
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 409)
+            if url.path == "/api/edit/save":
+                try:
+                    name, data = session.edit_save()
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 409)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''%s" % quote(name))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return self.wfile.write(data)
+            if url.path == "/api/search":
+                asked = query.get("q", [""])[0]
+                words = [word for word in asked.lower().split() if word]
+                results = session.search(asked)
+                if words:
+                    results += [{"kind": "log", "title": entry["file"], "detail": "log file",
+                                 "go": "#logs/" + quote(entry["file"])} for entry in shelf.list()
+                                if all(word in entry["file"].lower() for word in words)][:6]
+                return self._json({"results": results})
+            if url.path == "/api/notes":
+                return self._json(session.notes())
+            if url.path == "/api/settings":
+                try:
+                    return self._json(session.find_settings(query.get("search", [""])[0]))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 422)
+            if url.path == "/api/feature":
+                page = session.feature(query.get("item", [""])[0])
+                return self._json(page) if page is not None else self._json({"error": "no such feature"}, 404)
+            if url.path == "/api/logs":
+                return self._json({"folder": shelf.folder, "logs": shelf.list()})
+            if url.path in ("/api/log", "/api/log/series", "/api/log/table"):
+                return self._log(url.path, query)
+            if url.path == "/api/live":
+                return self._live()
+            if url.path.startswith("/api/"):
+                return self._json({"error": "not found"}, 404)
+            return self._file(url.path)
+
+        def do_POST(self):
+            if self._from_elsewhere():
+                return
+            url = urlparse(self.path)
+            length = int(self.headers.get("Content-Length") or 0)
+            if url.path == "/api/tune/close":
+                session.close_tune()
+                return self._json({"viewing": session.state()["viewing"]})
+            if url.path == "/api/tune/open":
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/octet-stream":
+                    return self._json({"error": "send the file's bytes as application/octet-stream"}, 415)
+                if length > LARGEST_LOG:
+                    return self._json({"error": "that file is too large to be a tune"}, 413)
+                try:
+                    session.open_tune(parse_qs(url.query).get("name", [""])[0], self.rfile.read(length))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 422)
+                state = session.state()
+                return self._json({"viewing": state["viewing"], "map": state["map"]}, 201)
+            if url.path == "/api/logs/add":
+                # only as plain bytes: a form on some other web page cannot send that without the browser asking us first
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/octet-stream":
+                    return self._json({"error": "send the file's bytes as application/octet-stream"}, 415)
+                if length > LARGEST_LOG:
+                    return self._json({"error": "that file is too large to be a log"}, 413)
+                try:
+                    entry = shelf.add(parse_qs(url.query).get("name", [""])[0], self.rfile.read(length))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 422)
+                return self._json(entry, 201)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                return self._json({"error": "not JSON"}, 400)
+            if url.path in ("/api/unit/send", "/api/unit/rehearse", "/api/unit/activate"):
+                # only as JSON, for the same reason as the changes below
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    return self._json({"error": "send JSON"}, 415)
+                try:
+                    if url.path == "/api/unit/send":
+                        return self._json({"sending": session.send_tune(body["slot"])}, 202)
+                    if url.path == "/api/unit/rehearse":
+                        return self._json({"sending": session.rehearse_send(body["slot"])}, 202)
+                    return self._json({"in_use": session.activate_slot(body["slot"])})
+                except (ValueError, KeyError, TypeError) as exc:
+                    return self._json({"error": str(exc) if isinstance(exc, ValueError) else "say which slot"}, 422)
+            if url.path.startswith("/api/agent/"):
+                # what an agent may change of the unit's tune, and the switch for it. Only as JSON, as below.
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    return self._json({"error": "send JSON"}, 415)
+                try:
+                    limits = {name: body[name] for name in ("level", "step", "total", "degrees", "degrees_total") if name in body}
+                    if url.path == "/api/agent/allow":
+                        if "tables" in body:
+                            limits["tables"] = body["tables"]
+                        return self._json({"agent": session.agent_allow(bool(body.get("on")), **limits)})
+                    if url.path == "/api/agent/limits":
+                        return self._json({"agent": session.agent_limits(**limits)})
+                    if url.path == "/api/agent/apply":
+                        answer = session.agent_apply(body["parameter"], body.get("cells"), body["operation"], body.get("value"),
+                                                     body.get("along"), rows=body.get("rows"), columns=body.get("columns"))
+                    elif url.path == "/api/agent/setting":
+                        answer = session.agent_setting(str(body["path"]), body["value"])
+                    elif url.path == "/api/agent/note":
+                        answer = session.add_note(body["text"])
+                    elif url.path == "/api/agent/undo":
+                        answer = {"undone": session.agent_undo()}
+                    elif url.path == "/api/agent/revert":
+                        answer = {"put_back": session.agent_revert()}
+                    else:
+                        return self._json({"error": "not found"}, 404)
+                except (ValueError, IndexError) as exc:
+                    return self._json({"error": str(exc)}, 422)
+                except (KeyError, TypeError) as exc:
+                    return self._json({"error": "the tune has no such thing: %s" % exc}, 422)
+                return self._json(dict(answer, not_kept=len(session.state()["edit"]["changes"])))
+            if url.path.startswith("/api/edit/"):
+                # only as JSON: a form on some other web page cannot send that without the browser asking us first
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    return self._json({"error": "send JSON"}, 415)
+                kept, more = None, {}
+                try:
+                    if url.path == "/api/edit/setting":
+                        session.edit_setting(str(body["path"]), body["value"])
+                    elif url.path == "/api/edit/cell":
+                        kept = session.edit_cell(body["parameter"], body["row"], body["column"], float(body["value"]))
+                    elif url.path == "/api/edit/apply":
+                        more["done"] = session.edit_apply(body["parameter"], body["cells"], body["operation"],
+                                                          body.get("value"), body.get("along"))
+                    elif url.path == "/api/edit/undo":
+                        more["undone"] = session.edit_undo()
+                    elif url.path == "/api/edit/revert":
+                        session.edit_revert()
+                    elif url.path == "/api/edit/keep":
+                        more["kept_on_unit"] = session.edit_keep()
+                    else:
+                        return self._json({"error": "not found"}, 404)
+                except (ValueError, IndexError) as exc:
+                    return self._json({"error": str(exc)}, 422)
+                except (KeyError, TypeError) as exc:
+                    return self._json({"error": "the tune has no such thing: %s" % exc}, 422)
+                state = session.state()["edit"]
+                answer = dict(more, changes=state["changes"], edit=state)
+                if kept is not None:
+                    answer["kept"] = kept
+                return self._json(answer)
+            if url.path == "/api/watch":
+                try:
+                    session.watch(body.get("ids", []))
+                except (TypeError, ValueError):
+                    return self._json({"error": "ids must be channel numbers"}, 400)
+                return self._json({"watching": [c["id"] for c in session.state()["watching"]]})
+            return self._json({"error": "not found"}, 404)
+
+    return Handler
+
+
+def serve(session, port=8765, host="127.0.0.1", shelf=None):
+    """Start serving in a background thread; returns the server (``shutdown()`` stops it).
+
+    ``shelf`` is the folder of log files to offer (a logfile.Shelf); without one there are no logs.
+    """
+    server = ThreadingHTTPServer((host, port), _handler(session, shelf or Shelf(None)))
+    server.daemon_threads = True
+    server.stopping = threading.Event()
+    stop = server.shutdown
+
+    def shutdown():
+        server.stopping.set()
+        stop()
+        server.server_close()
+
+    server.shutdown = shutdown
+    threading.Thread(target=server.serve_forever, name="fttune-http", daemon=True).start()
+    return server

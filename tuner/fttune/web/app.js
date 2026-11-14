@@ -1,0 +1,294 @@
+// fttune, the page
+// The page: its views, its theme, the loop that draws live values, and wiring everything up at the start.
+
+import { $, api, app, esc, isDark, readColours, store } from './core.js';
+import { paintNumbers, refresh, renderConnection } from './connection.js';
+import { buildTableList, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, paintCursor, renderTable, showFeature, showTable, showTooltip } from './tables.js';
+import { drawSurface, surface } from './charts.js';
+import { afterEdit, sendEdit, wirePick } from './editing.js';
+import { menuAct, wireMenu } from './menu.js';
+import { buildTiles, openPicker, paintTiles, pickerChanged, record, renderDebug, renderPicker } from './live.js';
+import { drawStrips, fetchLogSeries, logs, openLogs, wireLogs } from './logs.js';
+import { wireSpot } from './search.js';
+import { wireSend } from './sending.js';
+import { closeDash, openDash, wireDash } from './dash.js';
+
+export function paint() {
+  requestAnimationFrame(paint);
+  if (app.painted === app.frames) return;
+  app.painted = app.frames;
+  if (app.view !== 'dash') paintNumbers(app.vitals);      // the dash covers the whole page: nothing behind it is worth a repaint
+  if (app.view === 'tables') {
+    paintCursor();
+    const frame = app.frame, table = app.table;
+    if (table && table.slot != null && frame && frame.slot != null && frame.slot !== table.slot && !app.switching) {
+      app.switching = true;                              // another map was selected on the unit: show its table
+      showTable(app.parameter).finally(() => { app.switching = false; });
+    }
+  }
+  if (app.view === 'live') paintTiles(app.frames % 3 === 0);
+  if (app.frames % 10 === 0) renderConnection();
+}
+
+export function listen() {
+  const stream = new EventSource('/api/live');
+  stream.onmessage = (event) => {
+    const frame = JSON.parse(event.data);
+    app.frame = frame;
+    app.frames += 1;
+    record(frame);
+    // the unit's tune was changed, or what an agent may do, and not from this page: show it
+    if (app.info && frame.revision !== undefined && frame.revision !== app.revision) {
+      app.revision = frame.revision;
+      afterEdit();
+    }
+  };
+  // the browser reconnects on its own; refresh() notices if the program itself is gone
+}
+
+// ---- views, theme, start -------------------------------------------------------------------------
+
+export function route() {
+  const [name, argument] = window.location.hash.slice(1).split('/');
+  app.view = name === 'feature' ? 'tables' : ['tables', 'live', 'logs', 'dash'].includes(name) ? name : 'tables';
+  for (const view of ['tables', 'live', 'logs', 'dash']) $(`view-${view}`).hidden = view !== app.view;
+  if (app.view === 'dash') openDash(argument); else closeDash();
+  for (const link of document.querySelectorAll('.views a')) {
+    if (link.dataset.view === app.view) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+  }
+  if (app.view === 'tables' && app.info && name === 'feature') {
+    showFeature(decodeURIComponent(argument || ''));
+  } else if (app.view === 'tables' && app.info) {
+    const listed = app.info.tables;
+    const asked = Number(argument);
+    const parameter = listed.some((t) => t.parameter === asked) ? asked : app.parameter != null ? app.parameter : listed.length ? listed[0].parameter : null;
+    if (parameter == null) { app.table = null; renderTable(); }
+    else if (parameter !== app.parameter || !app.table) showTable(parameter);
+    else measureGrid();
+  }
+  if (app.view === 'live') {
+    const channel = argument ? app.channels.get(Number(argument)) : null;
+    if (channel) {                                       // sent here by a search: show that value, or offer to ask for it
+      const sent = app.info && app.info.watching.some((watched) => watched.id === channel.id);
+      $('live-search').value = sent ? channel.label : '';
+      buildTiles();
+      if (!sent) openPicker(channel.label);
+    }
+    paintTiles(true);
+  }
+  if (app.view === 'logs') openLogs(argument ? decodeURIComponent(argument) : null);
+}
+
+export function themeChanged() {
+  $('theme').textContent = isDark() ? 'Light' : 'Dark';
+  readColours();
+  if (app.table) renderTable();
+  if (app.view === 'live') paintTiles(true);
+  drawStrips();
+}
+
+export async function start() {
+  const theme = store.get('fttune-theme');
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  app.swapped = store.get('fttune-swapped') === '1';
+  try {
+    const kept = JSON.parse(store.get('fttune-table-views') || '[]').filter((view) => ['grid', 'lines', 'surface'].includes(view));
+    if (kept.length) app.views = new Set(kept);
+    if (app.views.has('lines') && app.views.has('surface')) app.views.delete('surface');   // never both charts at once
+  } catch { /* start with the grid alone */ }
+  try { app.closedGroups = new Set(JSON.parse(store.get('fttune-closed-menus') || '[]')); } catch { /* start with all open */ }
+  if (/^\d+px$/.test(store.get('fttune-sidebar') || '')) document.documentElement.style.setProperty('--sidebar', store.get('fttune-sidebar'));
+  themeChanged();
+
+  $('theme').addEventListener('click', () => {
+    const next = isDark() ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    store.set('fttune-theme', next);
+    themeChanged();
+  });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeChanged);
+  window.addEventListener('hashchange', route);
+  window.addEventListener('resize', () => {
+    if (app.table && (app.on.lines || app.on.surface)) renderTable(); else { fitColumns(); fitRows(); measureGrid(); }
+    if (app.view === 'logs' && logs.summary) fetchLogSeries();
+  });
+  wireLogs();
+
+  $('table-search').addEventListener('input', buildTableList);
+  // in a narrow window the list of tables is what the search field opens, over the table (see the style sheet)
+  const side = document.querySelector('#view-tables .sidebar');
+  $('table-search').addEventListener('focus', () => side.classList.add('open'));
+  $('table-list').addEventListener('click', (event) => { if (event.target.closest('button[data-parameter], button[data-feature], a')) side.classList.remove('open'); });
+  document.addEventListener('mousedown', (event) => { if (!event.target.closest('#view-tables .sidebar')) side.classList.remove('open'); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') side.classList.remove('open'); });
+  $('table-list').addEventListener('click', (event) => {
+    const table = event.target.closest('button[data-parameter]');
+    if (table) { window.location.hash = `#tables/${table.dataset.parameter}`; return; }
+    const page = event.target.closest('button[data-feature]');
+    if (page) { window.location.hash = `#feature/${encodeURIComponent(page.dataset.feature)}`; return; }
+    const fold = event.target.closest('button[data-fold]');
+    if (fold) {
+      if (!app.openBundles.delete(fold.dataset.fold)) app.openBundles.add(fold.dataset.fold);
+      buildTableList();
+      return;
+    }
+    const group = event.target.closest('button[data-group]');
+    if (!group) return;
+    if (!app.closedGroups.delete(group.dataset.group)) app.closedGroups.add(group.dataset.group);
+    store.set('fttune-closed-menus', JSON.stringify([...app.closedGroups]));
+    buildTableList();
+  });
+  $('table-help').addEventListener('toggle', async () => {
+    const note = $('table-help'), box = note.querySelector('div');
+    if (!note.open || box.innerHTML) return;
+    try {
+      const page = await api(`/api/feature?item=${encodeURIComponent(note.dataset.item)}`);
+      box.innerHTML = page.help ? helpHtml(page.help) : '<p>FT Manager has no help text for this.</p>';
+    } catch { box.innerHTML = '<p>The help text could not be fetched.</p>'; }
+  });
+  for (const handle of document.querySelectorAll('.resizer')) {
+    handle.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      handle.classList.add('dragging');
+      const move = (moved) => document.documentElement.style.setProperty('--sidebar', `${Math.min(640, Math.max(190, moved.clientX))}px`);
+      const up = () => {
+        handle.classList.remove('dragging');
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+        store.set('fttune-sidebar', document.documentElement.style.getPropertyValue('--sidebar'));
+        window.dispatchEvent(new Event('resize'));      // what is drawn to measure is drawn again
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    });
+  }
+  $('feature-page').addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-parameter]');
+    if (button) { window.location.hash = `#tables/${button.dataset.parameter}`; return; }
+    const flip = event.target.closest('button.toggle[data-path]');
+    if (flip) { if (await sendEdit('setting', { path: flip.dataset.path, value: flip.dataset.to })) await afterEdit(); return; }
+    const number = event.target.closest('b.can-edit');
+    if (!number || number.querySelector('input')) return;
+    const was = number.textContent;
+    number.innerHTML = `<input value="${esc(was)}" aria-label="New value">`;
+    const input = number.querySelector('input');
+    input.select();
+    const done = async (keep) => {
+      if (keep && input.value.trim() !== was && await sendEdit('setting', { path: number.dataset.path, value: input.value.trim() })) { await afterEdit(); return; }
+      number.textContent = was;
+    };
+    input.addEventListener('keydown', (key) => { if (key.key === 'Enter') done(true); if (key.key === 'Escape') done(false); });
+    input.addEventListener('blur', () => done(true));
+  });
+  $('grid').addEventListener('dblclick', (event) => {       // a cell is changed by double-clicking it
+    const cell = event.target.closest('td[data-r][data-c]');
+    if (!cell || !app.table || !app.info.edit.can || cell.querySelector('input')) return;
+    const r = Number(cell.dataset.r), c = Number(cell.dataset.c), swapped = app.swapped && app.table.rows.length > 1;
+    const was = cell.textContent, typed = was.replace('\u2212', '-').replace(/,/g, '');
+    hideTooltip();
+    cell.innerHTML = `<input value="${esc(typed)}" aria-label="New value">`;
+    const input = cell.querySelector('input');
+    input.select();
+    let finished = false;
+    const done = async (keep) => {
+      if (finished) return;
+      finished = true;
+      const value = Number(input.value);
+      if (keep && input.value.trim() !== '' && input.value.trim() !== typed && !Number.isNaN(value) &&
+          await sendEdit('cell', { parameter: app.table.parameter, row: swapped ? c : r, column: swapped ? r : c, value })) { await afterEdit(); return; }
+      cell.textContent = was;
+    };
+    input.addEventListener('keydown', (key) => {
+      if (key.key !== 'Enter' && key.key !== 'Escape') return;
+      key.stopPropagation();                              // not the table's own Escape, which lets go of the chosen cells
+      done(key.key === 'Enter');
+    });
+    input.addEventListener('blur', () => done(true));
+  });
+  $('table-view').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-mode]');
+    if (!button) return;
+    const view = button.dataset.mode;                  // each button switches one view on or off; one always stays on
+    if (app.views.has(view)) {
+      if (app.views.size > 1) app.views.delete(view);
+    } else {
+      if (view !== 'grid') { app.views.delete('lines'); app.views.delete('surface'); }      // one chart at a time
+      app.views.add(view);
+    }
+    store.set('fttune-table-views', JSON.stringify([...app.views]));
+    renderTable();
+  });
+  $('tune-close').addEventListener('click', () => menuAct('close-tune'));
+  $('divider').addEventListener('mousedown', (event) => {      // drag the line between table and chart
+    event.preventDefault();
+    const divider = $('divider'), panes = $('panes');
+    divider.classList.add('dragging');
+    const move = (moved) => {
+      const box = panes.getBoundingClientRect();
+      const share = Math.min(80, Math.max(30, (moved.clientX - box.left) / box.width * 100));
+      panes.style.setProperty('--split', `${share.toFixed(1)}%`);
+      renderTable();
+    };
+    const up = () => {
+      divider.classList.remove('dragging');
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      store.set('fttune-split', panes.style.getPropertyValue('--split'));
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+  if (/^\d+(\.\d+)?%$/.test(store.get('fttune-split') || '')) $('panes').style.setProperty('--split', store.get('fttune-split'));
+  const canvas = $('surface');
+  canvas.addEventListener('mousedown', (event) => {
+    surface.drag = { x: event.clientX, y: event.clientY, yaw: surface.yaw, pitch: surface.pitch };
+    event.preventDefault();
+  });
+  window.addEventListener('mousemove', (event) => {
+    if (!surface.drag) return;
+    surface.yaw = surface.drag.yaw + (event.clientX - surface.drag.x) * 0.008;
+    surface.pitch = Math.min(1.45, Math.max(0.12, surface.drag.pitch + (event.clientY - surface.drag.y) * 0.006));
+    drawSurface();
+  });
+  window.addEventListener('mouseup', () => { surface.drag = null; });
+  $('table-list').addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const buttons = [...$('table-list').querySelectorAll('button')];
+    const next = buttons[buttons.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1)];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+    if (next.dataset.parameter) window.location.hash = `#tables/${next.dataset.parameter}`;
+  });
+  $('table-swap').addEventListener('click', () => {
+    app.swapped = !app.swapped;
+    store.set('fttune-swapped', app.swapped ? '1' : '0');
+    renderTable();
+  });
+  $('table-reload').addEventListener('click', () => showTable(app.parameter, true));
+  for (const id of ['grid', 'curve']) {
+    $(id).addEventListener('mousemove', showTooltip);
+    $(id).addEventListener('mouseleave', hideTooltip);
+  }
+
+  $('live-search').addEventListener('input', buildTiles);
+  $('live-add').addEventListener('click', () => openPicker());
+  wireSpot();
+  wirePick();
+  wireMenu();
+  wireSend();
+  wireDash();
+  $('picker-close').addEventListener('click', () => { $('picker').hidden = true; });
+  $('picker-search').addEventListener('input', renderPicker);
+  $('picker-list').addEventListener('change', pickerChanged);
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') $('picker').hidden = true; });
+  $('debug').closest('details').addEventListener('toggle', renderDebug);
+
+  await refresh();
+  if (!app.info) route();
+  listen();
+  setInterval(refresh, 2000);
+  requestAnimationFrame(paint);
+}
+
+start();

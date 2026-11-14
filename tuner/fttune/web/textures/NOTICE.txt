@@ -1,0 +1,4 @@
+grain.jpg
+  The grain of the moulded surfaces behind the dash designs that are drawn after real instrument clusters.
+  It is the displacement map of the material "Leather White" from Poly Haven (https://polyhaven.com/a/leather_white),
+  scaled down to 512 x 512. Poly Haven publishes its assets under CC0 1.0 (public domain): no rights reserved.
