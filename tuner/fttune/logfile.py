@@ -1,0 +1,311 @@
+"""FT Manager's log files (.ftml): what the unit's datalogger recorded, as FT Manager saves it.
+
+A log file is FT Manager's log object written out by .NET's BinaryFormatter and compressed
+(DataloggerFile.SaveToBinary). It holds one list of readings per channel, already in the
+channel's unit, how often each channel was sampled, and the tune that was in the unit.
+
+Time follows FT Manager: reading number i of a channel sampled every n milliseconds is at
+(i + 1) * n / 1000 seconds, minus the log's "zero" (for a drag run, the launch).
+Tests compare all of this against FuelTech's own loader.
+"""
+import datetime
+import json
+import math
+import os
+import re
+import threading
+import time
+import zlib
+
+from . import catalog, mapfile, nrbf
+
+_KINDS = ("analog", "digital", "cut", "gear")           # DataloggerChannel.ChannelValueTypeEnum
+_LOG_CLASS = "FTManager_Bll.FTDatalogger.DataloggerFile"
+_NOTES = ("Driver", "CarInfo", "Weight", "Track", "TrackTemp", "Comments", "MapInfo", "Temp", "Humidity", "BarPress",
+          "AltPress", "DensityAlt", "CorrFactor")
+_fixups = None
+
+
+def current_channel_number(number, file_version):
+    """The number a channel has today, given the number an older log file used for it."""
+    global _fixups
+    if _fixups is None:
+        with open(os.path.join(catalog.DATA, "log_fixups.json")) as fh:
+            _fixups = json.load(fh)
+    step = "before_31" if file_version < 31 else "before_34" if file_version < 34 else None
+    return _fixups[step].get(str(number), number) if step else number
+
+
+def _clock_time(raw):
+    """A .NET date as BinaryFormatter writes it: 100 ns steps since year 1, the top two bits say which clock."""
+    if not isinstance(raw, int):
+        return None
+    ticks = raw & 0x3FFFFFFFFFFFFFFF
+    try:
+        return datetime.datetime(1, 1, 1) + datetime.timedelta(microseconds=ticks // 10)
+    except OverflowError:
+        return None
+
+
+class Channel:
+    """One recorded channel: what it is, how often it was sampled, and its readings."""
+
+    def __init__(self, number, kind, every_ms, values, shown, described):
+        self.id, self.kind, self.every_ms, self.values, self.shown = number, kind, every_ms, values, shown
+        self.key = described.key if described else "Channel%d" % number
+        self.label = described.label if described else "Channel %d" % number
+        self.unit = described.unit if described else ""
+        self.decimals = described.decimals if described else 2
+        self.hidden = bool(described.hidden) if described else False       # FT Manager's display list leaves it out
+
+    def time(self, index, zero_s):
+        return (index + 1) * self.every_ms / 1000.0 - zero_s
+
+    def _between(self, zero_s, start, end):
+        """First and one-past-last reading between two moments."""
+        step, count = self.every_ms / 1000.0, len(self.values)
+        first = 0 if start is None else max(0, int(math.ceil((start + zero_s) / step - 1 - 1e-6)))
+        last = count - 1 if end is None else min(count - 1, int(math.floor((end + zero_s) / step - 1 + 1e-6)))
+        return first, max(first, last + 1)
+
+    def stretch(self, zero_s, start=None, end=None, points=600):
+        """The readings between two moments, thinned to at most ``points`` without losing peaks, and summed up."""
+        first, stop = self._between(zero_s, start, end)
+        values = self.values[first:stop]
+        answer = {"id": self.id, "label": self.label, "unit": self.unit, "kind": self.kind, "every_ms": self.every_ms,
+                  "samples": len(values), "seconds": [], "values": []}
+        if not len(values):
+            return answer
+        total = 0.0
+        for value in values:
+            total += value
+        answer.update(min=min(values), max=max(values))
+        answer["mean"] = min(answer["max"], max(answer["min"], total / len(values)))     # adding up can overshoot by a hair
+        moment = lambda index: round(self.time(first + index, zero_s), 4)
+        if len(values) <= max(2, points):
+            answer["seconds"] = [moment(i) for i in range(len(values))]
+            answer["values"] = list(values)
+            return answer
+        buckets = max(1, points // 2)
+        for bucket in range(buckets):                   # per stretch of time: its lowest and its highest, in order
+            a, b = bucket * len(values) // buckets, (bucket + 1) * len(values) // buckets
+            if a >= b:
+                continue
+            low = high = a
+            for index in range(a, b):
+                if values[index] < values[low]:
+                    low = index
+                if values[index] > values[high]:
+                    high = index
+            for index in sorted({low, high}):
+                answer["seconds"].append(moment(index))
+                answer["values"].append(values[index])
+        return answer
+
+    def describe(self):
+        values = self.values
+        answer = {"id": self.id, "label": self.label, "key": self.key, "unit": self.unit, "kind": self.kind,
+                  "every_ms": self.every_ms, "samples": len(values), "decimals": self.decimals, "shown": self.shown,
+                  "hidden": self.hidden}
+        if len(values):
+            answer.update(min=min(values), max=max(values))
+        return answer
+
+
+class LogFile:
+    def __init__(self, path, data=None):
+        """The log in the file at ``path``; or, given ``data``, the log in those bytes (``path`` then only names it)."""
+        raw = data
+        if raw is None:
+            with open(path, "rb") as fh:
+                raw = fh.read()
+        try:
+            root = nrbf.load(zlib.decompress(raw, -15))
+        except (zlib.error, ValueError):
+            raise ValueError("%s is not an FT Manager log file (.ftml)" % path)
+        if not isinstance(root, nrbf.Obj) or root.class_name != _LOG_CLASS:
+            raise ValueError("%s is not an FT Manager log file (.ftml)" % path)
+        self.path = path
+        self.name = os.path.splitext(os.path.basename(path))[0]
+        self.file_version = root.get("FileVersion") or 0
+        self.software_version = root.get("SW_Version")
+        self.zero_s = float(root.get("OffSetTime") or 0.0)
+        self.run = (float(root.get("StartTime") or 0.0), float(root.get("EndTime") or 0.0))
+        times = root.get("Times")
+        self.ecu = times.get("EcuInfo") if times is not None else None
+        self.recorded = _clock_time(times.get("DateSession")) if times is not None else None
+        self.notes = {name: times.get(name) for name in _NOTES
+                      if times is not None and isinstance(times.get(name), str) and times.get(name).strip()}
+        known = catalog.channels(catalog.NEWEST)
+        self.channels = []
+        for entry in root.get("Channels") or []:
+            number = current_channel_number(entry["ChannelType"], self.file_version)
+            kind = _KINDS[entry["ChannelValueType"]] if 0 <= entry["ChannelValueType"] < len(_KINDS) else "analog"
+            self.channels.append(Channel(number, kind, max(1, entry["SampleRate"]), entry["Values"] or [],
+                                         bool(entry.get("Visible")), known.get(number)))
+        self._by_number = {}
+        for channel in self.channels:
+            self._by_number.setdefault(channel.id, channel)
+        text = root.get("AdjustSream") or (root.get("AdjustText") or "").encode("utf-8")
+        self._tune_text, self._tune = text or None, None
+        sampled = [c for c in self.channels if len(c.values)]
+        self.start_s = min((c.time(0, self.zero_s) for c in sampled), default=0.0)
+        self.end_s = max((c.time(len(c.values) - 1, self.zero_s) for c in sampled), default=0.0)
+        self.duration_s = self.end_s - self.start_s
+
+    @property
+    def tune(self):
+        """The map that was in the unit when this was recorded, or None if the file does not carry a readable one."""
+        if self._tune is None and self._tune_text:
+            text, self._tune_text = self._tune_text, None
+            for attempt in (text, re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", text)):
+                try:
+                    self._tune = mapfile.MapFile(self.path, text=attempt)
+                    break
+                except ValueError:
+                    continue
+        return self._tune
+
+    def channel(self, number):
+        return self._by_number.get(number)
+
+    def series(self, numbers, start=None, end=None, points=600):
+        """For each channel number: its readings between two moments (seconds on the log's clock), thinned and summed up."""
+        answer = []
+        for number in numbers:
+            channel = self.channel(number)
+            if channel is None:
+                raise KeyError(number)
+            answer.append(channel.stretch(self.zero_s, start, end, points))
+        return answer
+
+    def on_table(self, parameter, number, start=None, end=None):
+        """Where on one table of the log's own tune the engine was, and what a channel read there.
+
+        For every reading of channel ``number`` (between two moments, if given): the values along the
+        table's two axes at that moment, the cell nearest to them, and per visited cell how many
+        readings fell there and their lowest, mean and highest. KeyError if the log has no such
+        table or channel; ValueError if this cannot be worked out for the table.
+        """
+        tune = self.tune
+        if tune is None:
+            raise ValueError("this log does not carry a readable tune")
+        table = tune.table(parameter)
+        if table is None:
+            raise KeyError(parameter)
+        kind = table.kind
+        if table.empty or kind.row_channel is None or kind.column_channel is None:
+            raise ValueError("it is not known which measured values run along the axes of %s" % kind.title)
+        what = self.channel(number)
+        if what is None:
+            raise KeyError(number)
+        along = [self.channel(kind.row_channel), self.channel(kind.column_channel)]
+        if along[0] is None or along[1] is None or not len(along[0].values) or not len(along[1].values):
+            raise ValueError("the log did not record what runs along the axes of %s" % kind.title)
+
+        def at(channel, moment):                        # that channel's reading nearest to a moment
+            index = int(round((moment + self.zero_s) * 1000.0 / channel.every_ms)) - 1
+            return channel.values[min(len(channel.values) - 1, max(0, index))]
+
+        first, stop = what._between(self.zero_s, start, end)
+        cells = {}
+        for index in range(first, stop):
+            moment, value = what.time(index, self.zero_s), what.values[index]
+            r, c = table.locate(at(along[0], moment), at(along[1], moment))
+            place = (int(round(r)), int(round(c)))
+            seen = cells.get(place)
+            if seen is None:
+                cells[place] = [1, value, value, value]
+            else:
+                seen[0] += 1
+                seen[1] += value
+                seen[2] = min(seen[2], value)
+                seen[3] = max(seen[3], value)
+        axis = lambda channel, unit: {"id": channel.id, "label": channel.label, "unit": unit or channel.unit}
+        return {
+            "table": {"parameter": kind.parameter, "title": kind.title, "value_unit": kind.value_unit},
+            "channel": {"id": what.id, "label": what.label, "unit": what.unit},
+            "row_axis": axis(along[0], kind.row_unit), "column_axis": axis(along[1], kind.column_unit),
+            "readings": stop - first,
+            "cells": [{"row": table.rows[i], "column": table.columns[j], "table_value": table.cells[i][j],
+                       "readings": n, "seconds": round(n * what.every_ms / 1000.0, 3),
+                       "min": low, "mean": min(high, max(low, total / n)), "max": high}     # adding up can overshoot by a hair
+                      for (i, j), (n, total, low, high) in sorted(cells.items())],
+        }
+
+    def describe(self):
+        tune = self.tune
+        return {
+            "name": self.name, "file": os.path.basename(self.path),
+            "recorded": self.recorded.strftime("%Y-%m-%d %H:%M:%S") if self.recorded else None,
+            "unit": self.ecu, "firmware": self.software_version,
+            "start_s": round(self.start_s, 4), "end_s": round(self.end_s, 4), "duration_s": round(self.duration_s, 4),
+            "run": [round(self.run[0], 4), round(self.run[1], 4)],
+            "tune": tune.name if tune is not None else None,
+            "notes": self.notes,
+            "channels_count": len(self.channels),
+            "channels": [channel.describe() for channel in self.channels],
+        }
+
+
+class Shelf:
+    """The log files of one folder, opened when asked for."""
+
+    def __init__(self, folder, keep=3, keep_added=8):
+        self.folder = os.path.abspath(folder) if folder else None
+        self._keep, self._open, self._lock = keep, [], threading.Lock()      # [(file name, when changed, LogFile)]
+        self._keep_added, self._added = keep_added, []                       # [(file name, when, size, LogFile)]
+
+    def add(self, name, data):
+        """Take in a log handed over as bytes (a file picked on the page). ValueError if it is not a log.
+
+        It is kept in memory under its file name, for as long as the app runs; only the last few are kept.
+        """
+        name = re.split(r"[\\/]", name or "")[-1].strip() or "log.ftml"
+        if not name.lower().endswith(".ftml"):
+            name += ".ftml"
+        log = LogFile(name, data=data)
+        entry = (name, time.time(), len(data), log)
+        with self._lock:
+            self._added = ([e for e in self._added if e[0] != name] + [entry])[-self._keep_added:]
+        return {"file": name, "bytes": len(data), "modified": entry[1], "added": True}
+
+    def list(self):
+        """The log files on offer, newest first: file name, size, when last changed, and whether it was handed over.
+
+        Logs handed over come first; after them the folder's own.
+        """
+        with self._lock:
+            added = [{"file": name, "bytes": size, "modified": when, "added": True}
+                     for name, when, size, _ in reversed(self._added)]
+        taken = {entry["file"] for entry in added}
+        found = []
+        if self.folder and os.path.isdir(self.folder):
+            for name in os.listdir(self.folder):
+                path = os.path.join(self.folder, name)
+                if name.lower().endswith(".ftml") and os.path.isfile(path) and name not in taken:
+                    found.append({"file": name, "bytes": os.path.getsize(path), "modified": os.path.getmtime(path),
+                                  "added": False})
+        return added + sorted(found, key=lambda entry: (-entry["modified"], entry["file"]))
+
+    def open(self, name):
+        """The log with this file name. KeyError if there is no such log; ValueError if it is not a log."""
+        with self._lock:
+            for entry in self._added:
+                if entry[0] == name:
+                    return entry[3]
+        if not self.folder or not name or os.path.basename(name) != name or not name.lower().endswith(".ftml"):
+            raise KeyError(name)
+        path = os.path.join(self.folder, name)
+        if not os.path.isfile(path):
+            raise KeyError(name)
+        changed = os.path.getmtime(path)
+        with self._lock:
+            for entry in self._open:
+                if entry[0] == name and entry[1] == changed:
+                    self._open.remove(entry)
+                    self._open.append(entry)
+                    return entry[2]
+            log = LogFile(path)
+            self._open = [entry for entry in self._open if entry[0] != name][-(self._keep - 1):] + [(name, changed, log)]
+            return log
