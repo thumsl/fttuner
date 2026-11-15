@@ -1,0 +1,32 @@
+# FuelTech's own files. They are not ours to put in a repository: unpack the installer here instead (see README).
+/installer-payload/
+/decompiled/
+/flasher/tools/oracle/lib/
+
+# Made from FuelTech's software by our own scripts, or cut out of its decompiled code. It is FuelTech's content
+# in another form, so it is rebuilt on the spot and not kept here (see README, "What is not in the git repository").
+/tuner/fttune/data/*.json
+/flasher/tests/golden/
+/flasher/tests/fixtures/*.ftfw
+/flasher/docs/reference/
+
+# What a build makes
+/flasher/tools/oracle/build/
+/flasher/tools/oracle/build-tuner/
+obj/
+/usb-bridge/*.dll
+/usb-bridge/ftusb_helper
+
+# What fttune writes while it runs: a unit's journal, what a map slot held, notes about the car.
+# They carry the unit's serial number and belong to the car, not to the code.
+/tuner/journal/
+/tuner/backups/
+/tuner/notes/
+
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+
+# whole-desktop screenshots taken along the way: no document refers to them
+/analysis/*.png
