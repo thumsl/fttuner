@@ -1,12 +1,12 @@
 // fttune, part of the page
 // Search everything, and the filter the lists share.
 
-import { $, api, esc } from './core.js';
+import { $, api, esc, prefs } from './core.js';
 import { route } from './app.js';
 
 export const spot = { results: [], at: 0, asked: 0 };
 
-export const SPOT_KINDS = { feature: 'feature', table: 'table', setting: 'setting', channel: 'live value', log: 'log' };
+export const SPOT_KINDS = { page: 'page', feature: 'page', table: 'table', setting: 'setting', channel: 'live value', log: 'log' };
 
 /** Whether every word of a filter is found in the texts; a flag such as "extra" or "off" counts as a word too. */
 export function matches(filter, texts, flags = []) {
@@ -17,9 +17,12 @@ export function matches(filter, texts, flags = []) {
 export function renderSpot(results) {
   spot.results = results;
   spot.at = 0;
-  const nothing = $('spot-input').value.trim() ? 'Nothing found.' : 'Tables, features, settings, live values, logs, and what FT Manager’s help says about them.';
-  $('spot-results').innerHTML = results.map((result, i) => `<button type="button" data-at="${i}"${i === 0 ? ' aria-current="true"' : ''}>` +
-    `<span class="what">${esc(result.title)}<span class="tag">${SPOT_KINDS[result.kind] || esc(result.kind)}</span></span>` +
+  const offToo = prefs().show_off;
+  const nothing = $('spot-input').value.trim() ? `Nothing found${offToo ? '' : ' among what is in use in this tune'}.`
+    : 'Tables, pages, settings, live values, logs, and what FT Manager’s help says about them.';
+  $('spot-hint').textContent = `↑ ↓ to move · Enter to open · Esc to close${offToo ? ' · what is off is found too, and marked' : ' · what is off in this tune is left out (see Preferences)'}`;
+  $('spot-results').innerHTML = results.map((result, i) => `<button type="button" data-at="${i}"${i === 0 ? ' aria-current="true"' : ''}${result.off ? ' class="unused"' : ''}>` +
+    `<span class="what">${esc(result.title)}<span class="tag">${SPOT_KINDS[result.kind] || esc(result.kind)}</span>${result.off ? '<span class="tag off">off</span>' : ''}</span>` +
     `<span class="detail">${esc(result.detail)}</span></button>`).join('') || `<p class="none">${nothing}</p>`;
 }
 

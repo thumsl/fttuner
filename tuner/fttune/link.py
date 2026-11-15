@@ -1,4 +1,4 @@
-"""One connection to a unit: requests with their answers, and what the unit sends on its own.
+"""One connection to an ECU: requests with their answers, and what the ECU sends on its own.
 
 A background thread does all the reading. Answers to requests are handed to whoever asked;
 packets the firmware sends unasked (live values, real-time state) go to whoever subscribed.
@@ -39,6 +39,7 @@ class Link:
         self._writing = threading.Lock()        # nothing is written while the connection is being reopened
         self._running = False
         self._thread = None
+        self._sink = None               # while set: everything the unit sends goes there, and none of it is read as packets
 
     # ---- life cycle --------------------------------------------------------------------------
 
@@ -81,6 +82,14 @@ class Link:
             if not data:
                 continue
             self.error = None
+            sink = self._sink
+            if sink is not None:                # a stream that is not packets (the oscilloscope's)
+                try:
+                    sink(bytes(buffer) + bytes(data))
+                except Exception:               # whatever the taker makes of it, the reading goes on
+                    pass
+                del buffer[:]
+                continue
             buffer += data
             for p in packet.extract(buffer):
                 handler = self._handlers.get(p.command)
@@ -99,27 +108,51 @@ class Link:
     def request(self, raw, command, timeout_s=T_REPLY, attempts=3):
         """Send one request; return the answering packet, or None after ``attempts`` tries without one."""
         with self._asking:
-            for _ in range(attempts):
-                while True:                             # an answer nobody is waiting for any more
-                    try:
-                        self._answers.get_nowait()
-                    except queue.Empty:
-                        break
+            return self._ask(raw, command, timeout_s, attempts)
+
+    def _ask(self, raw, command, timeout_s, attempts):
+        for _ in range(attempts):
+            while True:                             # an answer nobody is waiting for any more
                 try:
-                    self.send(raw)
-                except TransportError as exc:
-                    self.error = str(exc)
-                    time.sleep(timeout_s)
-                    continue
-                deadline = time.monotonic() + timeout_s
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    try:
-                        answer = self._answers.get(timeout=remaining)
-                    except queue.Empty:
-                        break
-                    if answer.command == command:
-                        return answer
-            return None
+                    self._answers.get_nowait()
+                except queue.Empty:
+                    break
+            try:
+                self.send(raw)
+            except TransportError as exc:
+                self.error = str(exc)
+                time.sleep(timeout_s)
+                continue
+            deadline = time.monotonic() + timeout_s
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    answer = self._answers.get(timeout=remaining)
+                except queue.Empty:
+                    break
+                if answer.command == command:
+                    return answer
+        return None
+
+    def stream(self, start, stop, command, seconds, sink):
+        """Have the ECU send something that is not packets for a while: ``start`` is acknowledged, then all it
+        sends goes to ``sink(bytes)`` for ``seconds``, then ``stop`` ends that and is acknowledged too. Nothing
+        else is asked of the ECU meanwhile. Returns (the answer to start, the answer to stop), None where there
+        was none; the stream is taken only if start was acknowledged.
+
+        The waits are FT Manager's for its oscilloscope: one second for the start, five for the stop, which is
+        asked for up to three times, because an ECU left in such a mode answers nothing else.
+        """
+        with self._asking:
+            started = self._ask(start, command, 5 * T_REPLY, 1)
+            if started is None or started.payload[:1] != bytes([ACK]):
+                return started, None
+            self._sink = sink
+            try:
+                time.sleep(seconds)
+            finally:
+                self._sink = None
+                stopped = self._ask(stop, command, 25 * T_REPLY, 3)
+            return started, stopped

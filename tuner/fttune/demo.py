@@ -9,16 +9,16 @@ It is not FuelTech's firmware. What it sends unasked and how often is a guess; s
 flasher's docs/UPDATE-SEQUENCE.md, section 8, for what is and is not known about that.
 
 It also takes writes, so that sending a tune can be rehearsed. ASSUMPTION, all of it: the real
-firmware's side of a write has never been seen. This unit answers the way FT Manager's code
+firmware's side of a write has never been seen. This ECU answers the way FT Manager's code
 (Device.WriteRamAndFlash, StartWriteAdjust) expects to be answered: one byte 6 for "done", 21 and
 an error number for "refused" (3: no such parameter). It keeps what it is sent, per map slot, and
-gives the same bytes back when asked; a real unit may tidy up, limit or refuse what this one keeps.
+gives the same bytes back when asked; a real ECU may tidy up, limit or refuse what this one keeps.
 """
 import math
 import threading
 import time
 
-from . import catalog, tables
+from . import catalog, scope, tables
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, END_WRITE, EP_IN, ERROR_PARAMETER_NOT_FOUND,
                    NACK, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
 from .unit import ACTIVE_SLOT, SLOT_NAMES, encode_name
@@ -31,7 +31,7 @@ REALTIME_LAYOUT = 14
 
 
 def _frame(command, payload):
-    """A packet as the unit sends it (reply bit set)."""
+    """A packet as the ECU sends it (reply bit set)."""
     raw = bytearray(packet.build(ECU, command, payload))
     raw[3] |= 0x80
     body = bytes(raw[1:-2])
@@ -103,7 +103,7 @@ class Engine:
 
 
 class DemoUnit(Transport):
-    """The link interface of a unit that holds one map and runs the engine above."""
+    """The link interface of an ECU that holds one map and runs the engine above."""
 
     def __init__(self, tune, active_slot=0, clock=time.monotonic, sleep=time.sleep):
         self.tune, self.active_slot = tune, active_slot
@@ -132,9 +132,17 @@ class DemoUnit(Transport):
         self.deaf_after = None                      # after this many more writes it stops answering (a pulled cable)
         self.keeps = {}                             # parameter -> what it keeps in place of what it is sent
         self.makes = {}                             # parameter -> function: what it makes of the bytes it is sent
+        # parameter -> (block, position): a setting's own parameter that is another name for those bytes of a block
+        # of settings, so that writing either changes both
+        self.same = {}
+        # its oscilloscope (see scope.py). ASSUMPTION, all of it: block size, how much a scan holds, and that it
+        # answers nothing but the request to stop while the mode is on.
+        self._scope = None                          # while it runs: {"rate", "since", "sent": samples so far}
+        self.scope_refused = None                   # an error number: it turns the oscilloscope down with it
+        self.scope_sticks = False                   # True: it never confirms leaving the mode
 
     def note(self, text):
-        """What FuelTech's code, when it is the one talking to this unit in a test, wants remembered: nothing."""
+        """What FuelTech's code, when it is the one talking to this ECU in a test, wants remembered: nothing."""
 
     def restart(self):
         """As after the ignition was switched off and on: it no longer knows which live values were asked for."""
@@ -160,7 +168,7 @@ class DemoUnit(Transport):
 
     def load(self, held):
         """Hold these bytes for the parameters of the tune's slot ({parameter: bytes}): the whole tune as FuelTech's
-        own code lays it out, blocks of settings included. Without this the simulated unit holds only tables, and
+        own code lays it out, blocks of settings included. Without this the simulated ECU holds only tables, and
         those as fttune encodes them."""
         with self._lock:
             for parameter, data in held.items():
@@ -179,8 +187,52 @@ class DemoUnit(Transport):
                 two(3) * 2 + self.serial.encode("ascii") + two(0) + two(1) + bytes(8) + bytes([0]) + two(version) * 2 +
                 two(0) + two(version))
 
+    SCOPE_BLOCK, SCOPE_BLOCKS = 1024, 8               # bytes in a block, and blocks of samples in a scan
+
+    def _scope_volts(self, sample, rate):
+        """What its two inputs read at one sample: a 60-2 wheel on an inductive sensor, which gives more the faster
+        it turns, and a cam sensor that gives one square pulse every second turn."""
+        if self.engine.stopped:
+            return 0.0, 0.0
+        turns = self.engine.rpm / 60.0 * sample / rate
+        tooth = turns * 60.0 % 60.0
+        crank = 0.0 if tooth >= 58.0 else min(24.0, 0.004 * self.engine.rpm) * math.sin(2.0 * math.pi * tooth)
+        return crank, (5.0 if turns / 2.0 % 1.0 < 0.04 else 0.0)
+
+    def _scope_scan(self):
+        """The next scan of the oscilloscope as the bytes it sends."""
+        state, size = self._scope, self.SCOPE_BLOCK
+        rate, out = state["rate"], bytearray()
+        number = lambda volts: max(0, min(0xFFFF, int(round((volts / 10.0 + 2.5) / 5.0 * 16380.0))))
+        for block in range(self.SCOPE_BLOCKS):
+            head = 28 if block == 0 else 8
+            stamp = (state["sent"] & 0xFFFFFFFF).to_bytes(4, "big")
+            if block == 0:
+                out += (scope.FIRST.to_bytes(2, "big") + bytes(2) + stamp + size.to_bytes(4, "big") +
+                        self.SCOPE_BLOCKS.to_bytes(4, "big") + rate.to_bytes(4, "big") + bytes(8))
+            else:
+                out += scope.MORE.to_bytes(2, "big") + block.to_bytes(2, "big") + stamp
+            for _ in range((size - head) // 4):
+                crank, cam = self._scope_volts(state["sent"], rate)
+                out += number(crank).to_bytes(2, "big") + number(cam).to_bytes(2, "big")
+                state["sent"] += 1
+        return bytes(out + scope.LAST.to_bytes(2, "big") + self.SCOPE_BLOCKS.to_bytes(2, "big") + bytes(size - 4))
+
     def _answer(self, request):
         command, payload = request.command, request.payload
+        if command == scope.COMMAND and len(payload) == 14:
+            if payload[:2] == b"\x00\x00":
+                if self.scope_sticks:
+                    return None
+                self._scope = None
+                self._last_broadcast = self._last_realtime = self._clock()
+                return bytes([ACK])
+            if self.scope_refused is not None:
+                return bytes([NACK, self.scope_refused])
+            self._scope = {"rate": int.from_bytes(payload[2:6], "big"), "since": self._clock(), "sent": 0}
+            return bytes([ACK])
+        if self._scope is not None:
+            return None
         if command == STATUS:
             return self._status()
         slot = (request.flags >> 3) & 0x0F
@@ -188,6 +240,10 @@ class DemoUnit(Transport):
             parameter = int.from_bytes(payload, "big")
             if parameter in SLOT_NAMES:                 # asked through whichever slot: they are kept in one place
                 slot = next((s for s, p in self.memory if p == parameter), slot)
+            if parameter in self.same and (slot, parameter) in self.memory:
+                block, at = self.same[parameter]
+                whole = self.working.get((slot, block), self.memory.get((slot, block), b""))
+                return bytes([ACK]) + payload + whole[at:at + len(self.memory[(slot, parameter)])]
             if (slot, parameter) in self.working:
                 return bytes([ACK]) + payload + self.working[(slot, parameter)]
             if (slot, parameter) in self.memory:
@@ -217,11 +273,17 @@ class DemoUnit(Transport):
                 return bytes([NACK, self.refuse[parameter]])
             if parameter in SLOT_NAMES:
                 slot = next((s for s, p in self.memory if p == parameter), slot)
+            data = self._made(parameter, payload[4:])
+            if parameter in self.same:                  # written under its other name: it is the block that changes
+                parameter, at = self.same[parameter]
+                whole = bytearray(self.working.get((slot, parameter), self.memory.get((slot, parameter), b"")))
+                whole[at:at + len(data)] = data
+                data = bytes(whole)
             if command == SEND_RAM:
-                self.working[(slot, parameter)] = self._made(parameter, payload[4:])
+                self.working[(slot, parameter)] = data
                 return bytes([ACK])
             self.working.pop((slot, parameter), None)
-            self.memory[(slot, parameter)] = self._made(parameter, payload[4:])
+            self.memory[(slot, parameter)] = data
             if parameter == ACTIVE_SLOT and len(payload) >= 6:
                 self.active_slot = int.from_bytes(payload[4:6], "big")
             return bytes([ACK])
@@ -255,6 +317,11 @@ class DemoUnit(Transport):
         return _frame(BROADCAST, bytes(body))
 
     def _emit(self, now):
+        if self._scope is not None:                     # the oscilloscope is on: scans as they fill, and nothing else
+            per_scan = (self.SCOPE_BLOCK - 28) // 4 + (self.SCOPE_BLOCKS - 1) * ((self.SCOPE_BLOCK - 8) // 4)
+            while (now - self._scope["since"]) * self._scope["rate"] >= self._scope["sent"] + per_scan:
+                self._outgoing += self._scope_scan()
+            return
         if not self._broadcast_enabled:
             self._last_broadcast = self._last_realtime = now
             return

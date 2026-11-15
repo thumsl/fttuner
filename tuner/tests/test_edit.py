@@ -319,7 +319,7 @@ class UndoTest(unittest.TestCase):
 
 @unittest.skipUnless(fueltech.available() and os.path.exists(SAMPLE), "needs the FuelTech-code harness and the sample maps")
 class AgainstFuelTechTest(unittest.TestCase):
-    """A saved file, read by FuelTech's own loader: what it would send to a unit, parameter by parameter."""
+    """A saved file, read by FuelTech's own loader: what it would send to an ECU, parameter by parameter."""
 
     def wire(self, *paths):
         answers = fueltech.run([{"op": "adjust_buffers_from_file", "path": path, "parameters": "all"} for path in paths])

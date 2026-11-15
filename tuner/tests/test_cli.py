@@ -15,7 +15,7 @@ SAMPLE = os.path.join(SAMPLES, "_SAMPLE START MAPS", "Import Drag Race", "FT550 
 
 
 class NoUsbSession(Session):
-    """A session that notes it was asked for the unit on USB instead of touching this machine's USB."""
+    """A session that notes it was asked for the ECU on USB instead of touching this machine's USB."""
 
     asked_for_usb = False
 
@@ -69,7 +69,7 @@ class StartTest(unittest.TestCase):
         session, _ = self.start("--demo", SAMPLE)
         self.assertIn("http://127.0.0.1:", self.said)
         self.assertIn("simulated", self.said.lower())
-        self.assertIn("a real unit is only read, never written to", self.said.lower())
+        self.assertIn("a real ecu is only read, never written to", self.said.lower())
         self.assertFalse(session.allow_writes)
 
     def test_writing_to_a_real_unit_has_to_be_asked_for_and_is_said_loudly(self):

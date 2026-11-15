@@ -1,6 +1,6 @@
-"""Changing the tune a unit runs: cells of its tables, written to its working memory, read back, taken back, kept.
+"""Changing the tune an ECU runs: cells of its tables, written to its working memory, read back, taken back, kept.
 
-The unit is always the simulated one. Whether a real unit takes these requests the same way is not known.
+The ECU is always the simulated one. Whether a real ECU takes these requests the same way is not known.
 """
 import os
 import unittest
@@ -31,7 +31,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         return [command for command, _ in self.device.requests if command in (RAM, FLASH, 520, 521)]
 
     def held(self, parameter=FUEL):
-        """The table as the unit gives it right now."""
+        """The table as the ECU gives it right now."""
         return self.unit.read_table(self.kinds[parameter], slot=0)
 
     # ---- one change --------------------------------------------------------------------------------------
@@ -163,7 +163,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.assertEqual(self.writes(), [RAM, RAM])                     # the change, and the attempt to put it back
 
     def pulse_kept_as_a_factor(self):
-        """Make the simulated unit keep the acceleration pulse (table 48) the way a real FT550 seems to: the pulses
+        """Make the simulated ECU keep the acceleration pulse (table 48) the way a real FT550 seems to: the pulses
         of the warm engine, and one factor for the cold one, worked out from the first column."""
         kind = self.kinds[PULSE]
 
@@ -219,7 +219,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.device.working[(0, FUEL)] = theirs                         # as from the unit's own screen
         with self.assertRaises(onunit.LiveError) as caught:
             self.changes.apply(FUEL, [(1, 1)], "set", 4.0)
-        self.assertIn("changed on the unit", str(caught.exception))
+        self.assertIn("changed on the ECU", str(caught.exception))
         self.assertEqual(self.held().cells[4][4], 8.0)                  # their change stands
         self.assertEqual((self.changes.changes(), self.changes.undo_count), ([], 0))    # ours for that table are forgotten
         self.changes.apply(FUEL, [(1, 1)], "set", 4.0)                  # from what the unit holds now, it goes on
@@ -268,7 +268,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
 
 
 class LimitsTest(unittest.TestCase):
-    """How far an agent may move a cell. No unit is needed for this."""
+    """How far an agent may move a cell. No ECU is needed for this."""
 
     FUEL_KIND, SPARK_KIND, DEAD_TIME_KIND = (catalog.tables(182)[p] for p in (42, 46, 85))
 

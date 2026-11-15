@@ -1,4 +1,4 @@
-"""Changing the tune a unit runs: cells of its tables, while it is connected.
+"""Changing the tune an ECU runs: cells of its tables, while it is connected.
 
 A change is made the way FT Manager's own screens make one while connected: the table goes to the
 unit's working memory (Device.WriteRam), which the engine runs on, and not to its flash. Here it is
@@ -6,14 +6,14 @@ then read back and compared. The flash keeps what it had until the changes are k
 tune write uses, for each changed table), so switching the ignition off and on undoes whatever was
 not kept.
 
-Nothing but the bytes of the changed cells is altered: the table is read from the unit as bytes,
+Nothing but the bytes of the changed cells is altered: the table is read from the ECU as bytes,
 those cells are replaced in them (tables.patch), and the bytes go back as they came. Before every
-write the table is read again; if it is not what was last written here (changed on the unit's own
+write the table is read again; if it is not what was last written here (changed on the ECU's own
 screen, or the ignition was cycled), nothing is written over it.
 
-Tables, and settings: a setting is a few bytes of one of the unit's blocks of settings. Which bytes, and
+Tables, and settings: a setting is a few bytes of one of the ECU's blocks of settings. Which bytes, and
 what they become, is worked out by FuelTech's own code (sending.setting_bytes); here they are put into the
-block as the unit holds it now, and the block goes back the way a table does. Only the map slot that was in
+block as the ECU holds it now, and the block goes back the way a table does. Only the map slot that was in
 use when this was made.
 """
 from . import catalog, edit, tables
@@ -21,7 +21,7 @@ from . import unit as units
 
 
 class LiveError(ValueError):
-    """A change to the unit's tune could not be made, and why."""
+    """A change to the ECU's tune could not be made, and why."""
 
 
 class Limits:
@@ -85,6 +85,11 @@ class Limits:
             if self.level == "careful":
                 raise LiveError("%s is a switch, and at the careful level an agent does not switch things on or off." % what)
             return
+        if not edit._is_number(before):         # one of several named choices: like a switch
+            if self.level == "careful":
+                raise LiveError("%s is a choice between named things, and at the careful level an agent leaves those as "
+                                "they are." % what)
+            return
         places = len(before.partition(".")[2])
         one = 10.0 ** -places
         was, now, start = float(before), float(after), float(first)
@@ -146,14 +151,14 @@ class Limits:
 
 
 class Block:
-    """A part of the unit's tune that is not a table: one of its blocks of settings."""
+    """A part of the ECU's tune that is not a table: one of its blocks of settings."""
 
     def __init__(self, parameter):
         self.parameter, self.title = parameter, "Settings (block %d)" % parameter
 
 
 class Changes:
-    """The changes made to the tables and settings of one map slot of a unit, in its working memory."""
+    """The changes made to the tables and settings of one map slot of an ECU, in its working memory."""
 
     def __init__(self, unit, slot, kinds, note=None):
         self.unit, self.slot, self.kinds = unit, slot, kinds
@@ -176,25 +181,25 @@ class Changes:
         return kind
 
     def _read(self, kind):
-        """The table's bytes as the unit holds them now."""
+        """The table's bytes as the ECU holds them now."""
         try:
             kept = self.unit.read_kept(kind.parameter, slot=self.slot)
         except IOError as exc:
-            raise LiveError("%s could not be read from the unit: %s" % (kind.title, exc))
+            raise LiveError("%s could not be read from the ECU: %s" % (kind.title, exc))
         if kept is None:
-            raise LiveError("The unit has no %s." % kind.title)
+            raise LiveError("The ECU has no %s." % kind.title)
         if kept[1]:
-            raise LiveError("The unit keeps %s under a password, so it is not changed." % kind.title)
+            raise LiveError("The ECU keeps %s under a password, so it is not changed." % kind.title)
         return kept[0]
 
     def _current(self, kind):
         """The table's bytes now. LiveError, with what was remembered of it forgotten, if they are not what was
-        last written here: then it was changed on the unit meanwhile, and nothing is written over that."""
+        last written here: then it was changed on the ECU meanwhile, and nothing is written over that."""
         data = self._read(kind)
         if kind.parameter in self._now and data != self._now[kind.parameter]:
             self._doubt(kind)
             self._forget(kind.parameter)
-            raise LiveError("%s has changed on the unit since fttune last wrote it (on its own screen, or the ignition was "
+            raise LiveError("%s has changed on the ECU since fttune last wrote it (on its own screen, or the ignition was "
                             "switched off and on). Nothing was written; what fttune remembered of its changes to that table "
                             "is dropped. Look at the table as it is now before changing it again." % kind.title)
         return data
@@ -204,14 +209,31 @@ class Changes:
             self.settings_doubtful = True
 
     def forget_settings(self):
-        """Drop what was remembered of the changes to settings: they stay on the unit as they are, and are no longer
+        """Drop what was remembered of the changes to settings: they stay on the ECU as they are, and are no longer
         something to take back or put back here."""
         for parameter in [p for p in self._order if p in self._blocks]:
             self._forget(parameter)
 
+    def settle_settings(self, tune=None):
+        """After the ECU's settings were read again (``tune``: the tune as read, if it could be): the changes to
+        settings made here that the ECU still holds stay remembered, steps to take back and all; the others are
+        dropped, as a block is that is no longer as it was last written here."""
+        for parameter in [p for p in self._order if p in self._blocks]:
+            try:
+                self._current(self._blocks[parameter])
+            except LiveError:
+                continue                        # dropped by that, unless it only could not be read
+            listed = self._settings.get(parameter, {})
+            if tune is not None and any(tune.setting(path) != entry[2] for path, entry in listed.items()):
+                self._forget(parameter)
+
     def settings_listed(self):
-        """The settings that differ from what the unit held before, as {path: value now}."""
+        """The settings that differ from what the ECU held before, as {path: value now}."""
         return {path: entry[2] for listed in self._settings.values() for path, entry in listed.items()}
+
+    def settings_before(self):
+        """The same settings, as {path: the value before the changes}."""
+        return {path: entry[1] for listed in self._settings.values() for path, entry in listed.items()}
 
     def _forget(self, parameter):
         self._first.pop(parameter, None)
@@ -222,13 +244,13 @@ class Changes:
 
     @staticmethod
     def _taken(kind, sent, back, was):
-        """Whether the unit did what was asked, though it does not give back the bytes it was sent.
+        """Whether the ECU did what was asked, though it does not give back the bytes it was sent.
 
-        Some tables the unit keeps in another form and gives back what it makes of them (the acceleration pulse
+        Some tables the ECU keeps in another form and gives back what it makes of them (the acceleration pulse
         on an FT550: seemingly a pulse for each engine speed and one factor for a cold engine). A cell may then
         come back a count or two off, and a cell that was not changed may move with one that was. So: the table
         must still be the same table, and every cell the write was to change (those in which ``sent`` differs
-        from ``was``; all of them when there is no ``was``) must hold what was sent, to within the unit's rounding.
+        from ``was``; all of them when there is no ``was``) must hold what was sent, to within the ECU's rounding.
         """
         if isinstance(kind, Block) or len(back) != len(sent):
             return False
@@ -248,28 +270,28 @@ class Changes:
         return True
 
     def _send(self, kind, data, flash=False, was=None):
-        """Write the table's bytes and read them back; returns what the unit then holds. LiveError unless that is
-        what was sent, or the unit did what was asked in its own way (_taken; ``was``: the bytes before)."""
+        """Write the table's bytes and read them back; returns what the ECU then holds. LiveError unless that is
+        what was sent, or the ECU did what was asked in its own way (_taken; ``was``: the bytes before)."""
         request = units.write_request if flash else units.ram_write_request
         try:
             taken = self.unit.acknowledged(request(kind.parameter, data, self.slot))
         except units.Refused as exc:
-            raise LiveError("The unit refused the change to %s (%s). Nothing was changed." % (kind.title, exc))
+            raise LiveError("The ECU refused the change to %s (%s). Nothing was changed." % (kind.title, exc))
         except IOError as exc:
             self._doubt(kind)
             raise LiveError("%s: %s. Whether the change was made is not known: read the table again." % (kind.title, exc))
         if not taken:
-            raise LiveError("The unit says it has no %s to write to." % kind.title)
+            raise LiveError("The ECU says it has no %s to write to." % kind.title)
         back = self._read(kind)
         if back != data and not self._taken(kind, data, back, was):
             self._doubt(kind)
-            raise _ReadsBackDifferently("%s reads back from the unit differently from what was sent%s."
+            raise _ReadsBackDifferently("%s reads back from the ECU differently from what was sent%s."
                                         % (kind.title, self._how_differently(kind, data, back)))
         return back
 
     @staticmethod
     def _how_differently(kind, sent, back):
-        """In words, for a table: which cells the unit holds differently from what was sent."""
+        """In words, for a table: which cells the ECU holds differently from what was sent."""
         differing = sum(1 for a, b in zip(back, sent) if a != b) + abs(len(back) - len(sent))
         try:
             asked, held = tables.decode(kind, sent), tables.decode(kind, back)
@@ -279,7 +301,7 @@ class Changes:
             cells = []
         if not cells:
             return " (%d bytes)" % differing
-        return (" (%s%s). The unit keeps some tables in another form and gives back what it makes of them: change the "
+        return (" (%s%s). The ECU keeps some tables in another form and gives back what it makes of them: change the "
                 "cells of such a table together, in proportion" % ("; ".join(cells[:6]), "; \u2026" if len(cells) > 6 else ""))
 
     def _cells(self, kind, before, after):
@@ -293,12 +315,12 @@ class Changes:
     # ---- changing ------------------------------------------------------------------------------------------
 
     def table(self, parameter):
-        """The table as the unit holds it now (read from it)."""
+        """The table as the ECU holds it now (read from it)."""
         kind = self._kind(parameter)
         return tables.decode(kind, self._read(kind))
 
     def held(self, parameter):
-        """The table as it was last written here (and read back); None for a table that is as the unit kept it."""
+        """The table as it was last written here (and read back); None for a table that is as the ECU kept it."""
         return tables.decode(self.kinds[parameter], self._now[parameter]) if parameter in self._now and parameter in self.kinds else None
 
     def baseline(self, parameter):
@@ -306,14 +328,14 @@ class Changes:
         return tables.decode(self._kind(parameter), self._first[parameter]) if parameter in self._first else None
 
     def apply(self, parameter, cells, operation, value=None, along=None, check=None):
-        """Do one thing to several cells of a table of the unit (see edit.new_values) and read the result back.
+        """Do one thing to several cells of a table of the ECU (see edit.new_values) and read the result back.
 
         Returns {"cells": how many cells now hold something else, "kept_at": {(row, column): the value each
         chosen cell is kept at}, "changed": those cells as [{row, column, before, after}]}.
         ``check(kind, table, new)`` is called with the table as it is and the new
         values before anything is sent, and may refuse by raising LiveError. KeyError for a table this
         firmware does not have, IndexError for a cell the table does not have, ValueError for a value the
-        unit cannot hold, LiveError when the unit does not go along. Either every cell is changed or none.
+        unit cannot hold, LiveError when the ECU does not go along. Either every cell is changed or none.
         """
         kind = self._kind(parameter)
         before = self._current(kind)
@@ -345,35 +367,41 @@ class Changes:
         return {"cells": len(changed), "kept_at": kept_at, "changed": changed}
 
     def set_bytes(self, parameter, expected, wanted, setting, group=None):
-        """Change a setting: some bytes of a block of settings get other values, the rest stays as the unit has it.
+        """Change a setting: some bytes of a block of settings get other values, the rest stays as the ECU has it.
         A setting kept in several blocks is changed block by block under one ``group``: undo takes them back together.
 
         ``expected`` and ``wanted``: {position: byte} before and after, as FuelTech's own code encodes the
         setting; ``setting``: {"path", "what", "before", "after"}, for the list of changes. LiveError when the
-        unit does not hold the expected bytes there (the setting was changed on the unit meanwhile), and when
-        it does not go along. False if the unit holds the wanted bytes already.
+        unit does not hold the expected bytes there (the setting was changed on the ECU meanwhile), and when
+        it does not go along. False if the ECU holds the wanted bytes already: nothing is written then. That is so
+        for a setting's own parameter once the block was written, where the ECU keeps the setting under two
+        names (an FT550's idle timing limits: parameter 301 is two bytes of block 283).
         """
         if parameter in self.kinds:
             raise LiveError("This setting is kept in a table (%s): change the table." % self.kinds[parameter].title)
         kind = self._blocks.get(parameter) or Block(parameter)
         before = self._current(kind)
         if not wanted or max(wanted) >= len(before) or set(wanted) != set(expected):
-            raise LiveError("%s is not laid out in the unit the way FuelTech's code lays it out. Nothing was changed." % setting["what"])
+            raise LiveError("%s is not laid out in the ECU the way FuelTech's code lays it out. Nothing was changed." % setting["what"])
+        if all(before[at] == byte for at, byte in wanted.items()):
+            return False
         if any(before[at] != byte for at, byte in expected.items()):
             self.settings_doubtful = True
-            raise LiveError("%s is not what fttune read from the unit earlier: it was changed on the unit meanwhile. "
-                            "Nothing was changed; the unit's settings are being read again." % setting["what"])
+            places = sorted(expected)
+            raise LiveError("%s is not what fttune read from the ECU earlier: it was changed on the ECU meanwhile "
+                            "(parameter %d holds %s where fttune expected %s). Nothing was changed; the ECU's settings "
+                            "are being read again, so look the setting up again and then change it."
+                            % (setting["what"], parameter, bytes(before[at] for at in places).hex(),
+                               bytes(expected[at] for at in places).hex()))
         after = bytearray(before)
         for at, byte in wanted.items():
             after[at] = byte
         after = bytes(after)
-        if after == before:
-            return False
         self._blocks[parameter] = kind
         try:
             self._send(kind, after)
         except _ReadsBackDifferently as exc:
-            raise LiveError("%s %s Do not rely on the unit's settings until they have been looked at."
+            raise LiveError("%s %s Do not rely on the ECU's settings until they have been looked at."
                             % (exc, self._put_back(kind, before)))
         listed = self._settings.setdefault(parameter, {})
         was = {path: list(entry) for path, entry in listed.items()}
@@ -385,7 +413,7 @@ class Changes:
         entry[2] = setting["after"]
         if entry[1] == entry[2]:
             del listed[setting["path"]]
-        self._undo.append((parameter, before, 1, (setting["path"], was, group)))
+        self._undo.append((parameter, before, 1, (setting["path"], was, group, setting["before"], setting["after"])))
         self._note({"what": "change", "parameter": parameter, "setting": setting["path"], "before": setting["before"],
                     "after": setting["after"], "bytes": sorted(wanted)})
         return True
@@ -411,7 +439,7 @@ class Changes:
         return len(self._undo)
 
     def undo(self):
-        """Take the latest change back on the unit. Says what it was, or None if there was nothing to take back."""
+        """Take the latest change back on the ECU. Says what it was, or None if there was nothing to take back."""
         if not self._undo:
             return None
         parameter, before, count, setting = self._undo[-1]
@@ -421,14 +449,17 @@ class Changes:
             held = self._send(kind, before, was=now)
         except _ReadsBackDifferently as exc:
             self._forget(parameter)
-            raise LiveError("%s Look at that table on the unit before going on." % exc)
+            raise LiveError("%s Look at that table on the ECU before going on." % exc)
         self._undo.pop()
         self._now[parameter] = held
         if setting is not None:
             self._settings[parameter] = setting[1]
         if before == self._first[parameter] and not any(entry[0] == parameter for entry in self._undo):
             self._forget(parameter)
-        self._note({"what": "undo", "parameter": parameter, "table": kind.title, "cells": self._cells(kind, now, before)})
+        noted = {"what": "undo", "parameter": parameter, "table": kind.title, "cells": self._cells(kind, now, before)}
+        if setting is not None:
+            noted.update(setting=setting[0], before=setting[4], after=setting[3])
+        self._note(noted)
         if setting is not None:
             if setting[2] is not None and self._undo and self._undo[-1][3] is not None and self._undo[-1][3][2] == setting[2]:
                 return self.undo()              # the same setting's other blocks
@@ -449,14 +480,14 @@ class Changes:
                     self._send(kind, first, was=now)
                 except _ReadsBackDifferently as exc:
                     self._forget(parameter)
-                    raise LiveError("%s Look at that table on the unit. Put back before it: %s." % (exc, ", ".join(done) or "none"))
+                    raise LiveError("%s Look at that table on the ECU. Put back before it: %s." % (exc, ", ".join(done) or "none"))
                 self._note({"what": "revert", "parameter": parameter, "table": kind.title, "cells": self._cells(kind, now, first)})
             self._forget(parameter)
             done.append(kind.title)
         return done
 
     def keep(self):
-        """Write every changed table to the unit's flash, so that it outlasts the ignition; returns their names.
+        """Write every changed table to the ECU's flash, so that it outlasts the ignition; returns their names.
 
         What is kept is from then on what "put back" means. LiveError names the table it stopped at.
         """
@@ -469,15 +500,62 @@ class Changes:
                     now = self._send(kind, now, flash=True)
                 except _ReadsBackDifferently as exc:
                     self._forget(parameter)
-                    raise LiveError("%s Look at that table on the unit. Kept before it: %s." % (exc, ", ".join(done) or "none"))
+                    raise LiveError("%s Look at that table on the ECU. Kept before it: %s." % (exc, ", ".join(done) or "none"))
                 self._note({"what": "keep", "parameter": parameter, "table": kind.title, "cells": self._cells(kind, first, now)})
                 done.append(kind.title)
             self._forget(parameter)
         return done
 
+    # ---- changes made earlier and never kept, as a journal has them -------------------------------------------
+    # fttune was closed, or lost sight of the unit, while changes were only in the unit's working memory. Where the
+    # unit still holds them they count again: to be saved, or put back. The unit is read for this; nothing is written.
+
+    def adopt_cells(self, parameter, cells):
+        """Count as changed here the cells of a table that were changed earlier and never kept:
+        {(row, column): (the value before, the value written)}. Only the cells that still hold what was written
+        count, and "before" is what putting back restores. Returns how many count; None for something that is
+        not a table of this ECU or is among the changes already."""
+        kind = self.kinds.get(parameter)
+        if kind is None or parameter in self._order:
+            return None
+        now = self._read(kind)
+        table = tables.decode(kind, now)
+        same = lambda a, b: abs(float(a) - float(b)) * kind.value_scale < 0.5
+        back = {(row, column): before for (row, column), (before, written) in cells.items()
+                if row < len(table.rows) and column < len(table.columns)
+                and same(table.cells[row][column], written) and not same(before, written)}
+        if not back:
+            return 0
+        try:
+            first = tables.patch(kind, now, back)[0]
+        except (ValueError, IndexError):
+            return 0
+        self._first[parameter], self._now[parameter] = first, now
+        self._order.append(parameter)
+        return len(back)
+
+    def adopt_settings(self, parameter, listed, before, now):
+        """The same for settings of one block: ``listed`` is {path: [what it is called, the value before, the value
+        now]}, ``before`` and ``now`` are {position: byte} of the block without those changes and with them, as
+        FuelTech's own code encodes the two. Counts only if the block holds the ``now`` bytes there: says whether."""
+        if parameter in self.kinds or parameter in self._order or not listed or not now or set(before) != set(now):
+            return False
+        kind = Block(parameter)
+        held = self._read(kind)
+        if max(now) >= len(held) or any(held[at] != byte for at, byte in now.items()):
+            return False
+        first = bytearray(held)
+        for at, byte in before.items():
+            first[at] = byte
+        self._blocks[parameter] = kind
+        self._first[parameter], self._now[parameter] = bytes(first), held
+        self._settings[parameter] = {path: list(entry) for path, entry in listed.items()}
+        self._order.append(parameter)
+        return True
+
     def recheck(self):
-        """Ask the unit whether each changed table is still as it was last written here; what is not (the ignition
-        was cycled, or it was changed on the unit) is forgotten. Returns the names of the tables forgotten."""
+        """Ask the ECU whether each changed table is still as it was last written here; what is not (the ignition
+        was cycled, or it was changed on the ECU) is forgotten. Returns the names of the tables forgotten."""
         dropped = []
         for parameter in list(self._order):
             kind = self._kind(parameter)
@@ -489,8 +567,8 @@ class Changes:
         return dropped
 
     def changes(self):
-        """Every cell that differs from what the unit held before (or last kept), in the order the tables were
-        first changed. Made from what was written here; the unit is not asked."""
+        """Every cell that differs from what the ECU held before (or last kept), in the order the tables were
+        first changed. Made from what was written here; the ECU is not asked."""
         found = []
         for parameter in self._order:
             kind = self._kind(parameter)
@@ -508,4 +586,4 @@ class Changes:
 
 
 class _ReadsBackDifferently(LiveError):
-    """The unit acknowledged a write and then gave other bytes for the table than were sent."""
+    """The ECU acknowledged a write and then gave other bytes for the table than were sent."""

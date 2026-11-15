@@ -1,4 +1,4 @@
-"""Settings of the tune a unit runs: read out of the unit by FuelTech's own code, and changed a byte or two at a time."""
+"""Settings of the tune an ECU runs: read out of the ECU by FuelTech's own code, and changed a byte or two at a time."""
 import json
 import os
 import tempfile
@@ -10,6 +10,7 @@ from fttune.session import Session
 from tests.test_session import SAMPLE, wait_for
 
 KP, SWITCH = "Config/IdlePID_KP", "Config/IdleFlags/IdleEnabled"
+EDGE = "Config/EngineFlags/WheelSensorEdge"     # a named choice: Descida or Subida
 BLOCK = 283                 # the block of settings the idle control's are in (found by FuelTech's own encoding)
 RAM, FLASH = 513, 514
 
@@ -60,6 +61,27 @@ class UnitSettingsTest(unittest.TestCase):
             noted = [json.loads(line) for line in fh][-1]
         self.assertEqual((noted["what"], noted["setting"], noted["before"], noted["after"]), ("change", KP, "3", "4"))
 
+    def test_two_settings_changed_at_the_same_moment_both_go_through(self):
+        # two switches flipped on the page one right after the other: the second waits for the first, it is not refused
+        import threading
+        said = {}
+
+        def flip(path):
+            try:
+                said[path] = self.session.edit_setting(path, "true")
+            except ValueError as exc:
+                said[path] = str(exc)
+
+        flags = ["Config/IdleFlags/ACCorrection_EN", "Config/IdleFlags/Eletro1Correction_EN"]
+        threads = [threading.Thread(target=flip, args=(path,)) for path in flags]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(said, {path: {"before": "false", "after": "true"} for path in flags})
+        self.assertEqual([self.session.unit_tune.setting(path) for path in flags], ["true", "true"])
+        self.assertEqual(sorted(c["path"] for c in self.session.state()["edit"]["changes"]), sorted(flags))
+
     def test_setting_is_taken_back_put_back_and_saved_like_a_table(self):
         first = self.block()
         self.session.edit_setting(KP, "4")
@@ -78,16 +100,31 @@ class UnitSettingsTest(unittest.TestCase):
         self.assertNotEqual(self.block(), first)
         self.assertEqual((self.session.unit_tune.setting(KP), self.session.state()["edit"]["changes"]), ("5", []))
 
-    def test_setting_changed_on_the_unit_meanwhile_is_not_written_over(self):
+    def on_the_units_own_screen(self, path, value):
+        """Change a setting in the ECU behind fttune's back, as on its own screen."""
         held = bytearray(self.block())
-        changed = sending.setting_bytes(edit.saved(self.session.unit_tune), self._with(KP, "9"))
+        changed = sending.setting_bytes(edit.saved(self.session.unit_tune), self._with(path, value))
         (parameter, (_, wanted)), = changed.items()
         for at, byte in wanted.items():
-            held[at] = byte                                         # as if set to 9 on the unit's own screen
+            held[at] = byte
         self.device.memory[(0, BLOCK)] = bytes(held)
+
+    def again(self):
+        """fttune started anew, on the same unit and with the same journal."""
+        session = Session(journal=self.folder, allow_writes=True, settings_from_unit=True, check_every_s=0.1)
+        self.addCleanup(session.close)
+        session.follow(lambda: self.device, "usb")
+        return session
+
+    def journal(self):
+        with open(os.path.join(self.folder, sorted(os.listdir(self.folder))[0])) as fh:
+            return [json.loads(line) for line in fh]
+
+    def test_setting_changed_on_the_unit_meanwhile_is_not_written_over(self):
+        self.on_the_units_own_screen(KP, "9")
         with self.assertRaises(ValueError) as caught:
             self.session.edit_setting(KP, "4")
-        self.assertIn("changed on the unit", str(caught.exception))
+        self.assertIn("changed on the ECU", str(caught.exception))
         self.assertEqual(self.writes(), [])
         wait_for(lambda: self.session.unit_tune is not None and self.session.unit_tune.setting(KP) == "9", seconds=60)
 
@@ -157,15 +194,135 @@ class UnitSettingsTest(unittest.TestCase):
             self.session.edit_setting(KP, "4")
         self.assertEqual((self.block(), self.session.state()["edit"]["changes"]), (first, []))
 
+    def test_setting_the_unit_keeps_under_a_second_name_is_written_once_and_taken_back_whole(self):
+        real, path, at = sending.setting_bytes, "Config/IdleIgnMin", 430
+        own = [301]
+
+        def two_parts(before, after):                   # as FuelTech's code lays an FT550's idle timing limits out
+            found = real(before, after)
+            expected, wanted = found[BLOCK]
+            found[own[0]] = ({i - at: b for i, b in expected.items()}, {i - at: b for i, b in wanted.items()})
+            return found
+
+        sending.setting_bytes = two_parts
+        self.addCleanup(setattr, sending, "setting_bytes", real)
+        for own[0], value, held in ((301, "12", 120), (100, "11", 110)):
+            # as the unit has it: the setting's own parameter is another name for those two bytes of the block
+            self.device.memory[(0, own[0])] = self.block()[at:at + 2]
+            self.device.same[own[0]] = (BLOCK, at)
+            del self.device.requests[:]
+            self.assertEqual(self.session.edit_setting(path, value), {"before": "15", "after": value})
+            self.assertEqual(self.writes(), [(RAM, BLOCK)])
+            self.assertEqual(self.session.unit.read_parameter(own[0], 0), held.to_bytes(2, "big"))
+            self.assertEqual([c["path"] for c in self.session.state()["edit"]["changes"]], [path])
+            self.assertEqual(self.session.edit_undo()["path"], path)
+            self.assertEqual(self.session.unit.read_parameter(own[0], 0), (150).to_bytes(2, "big"))
+            self.assertEqual(self.session.state()["edit"]["changes"], [])
+
+    def test_setting_the_unit_already_holds_as_asked_is_left_alone_and_the_settings_are_read_again(self):
+        self.on_the_units_own_screen(KP, "9")
+        old = self.session.unit_tune
+        self.assertEqual(self.session.edit_setting(KP, "9"), {"before": "9", "after": "9"})
+        self.assertEqual(self.writes(), [])
+        wait_for(lambda: self.session.unit_tune is not None and self.session.unit_tune is not old, seconds=60)
+        self.assertEqual((self.session.unit_tune.setting(KP), self.session.state()["edit"]["changes"]), ("9", []))
+
+    def test_setting_changed_on_the_units_own_screen_shows_when_the_settings_are_asked_for_afresh(self):
+        self.on_the_units_own_screen(KP, "9")
+        self.assertEqual(self.session.find_settings("IdlePID_KP")["settings"][0]["value"], "3")
+        self.assertEqual(self.session.find_settings("IdlePID_KP", fresh=True)["settings"][0]["value"], "9")
+        self.assertEqual(self.writes(), [])
+
+    def test_change_to_a_setting_that_is_not_saved_stays_listed_when_the_settings_are_read_again(self):
+        self.session.edit_setting(KP, "4")
+        self.session.edit_setting(SWITCH, "true")
+        old = self.session.unit_tune
+        self.device.silent = True                       # the unit is away for a moment, and keeps its working memory
+        wait_for(lambda: self.session.status is None, seconds=30)
+        self.device.silent = False
+        wait_for(lambda: self.session.unit_tune is not None and self.session.unit_tune is not old, seconds=60)
+        changes = self.session.state()["edit"]["changes"]
+        self.assertEqual([(c["path"], c["before"], c["after"]) for c in changes], [(KP, "3", "4"), (SWITCH, "false", "true")])
+        self.assertEqual((self.session.unit_tune.setting(KP), self.session._unit_tune_base.setting(KP)), ("4", "3"))
+        self.assertEqual(self.session.edit_undo()["path"], SWITCH)          # and can still be taken back one by one
+        self.assertEqual(self.session.edit_keep(), ["Settings (block %d)" % BLOCK])
+        self.assertEqual(self.writes()[-1], (FLASH, BLOCK))
+
+    def test_changes_never_saved_are_found_again_when_fttune_is_started_anew_and_can_be_put_back(self):
+        first = self.block(), self.session.unit.read_parameter(42, 0)
+        self.session.edit_setting(KP, "4")
+        self.session.edit_setting(SWITCH, "true")
+        self.session.edit_undo()                        # taken back: nothing is left of that one
+        self.session.edit_cell(42, 0, 0, 3.0)
+        self.session.edit_cell(42, 1, 1, 2.5)
+        held = self.block(), self.session.unit.read_parameter(42, 0)
+        listed = [(c["kind"], c["parameter"], c["before"], c["after"]) for c in self.session.state()["edit"]["changes"]]
+        self.session.close()
+        del self.device.requests[:]
+        again = self.again()
+        wait_for(lambda: len(again.state()["edit"]["changes"]) == 3, seconds=60)
+        self.assertEqual(sorted(listed), sorted((c["kind"], c["parameter"], c["before"], c["after"])
+                                                for c in again.state()["edit"]["changes"]))
+        self.assertEqual((again.unit_tune.setting(KP), again._unit_tune_base.setting(KP)), ("4", "3"))
+        self.assertEqual(self.writes(), [])             # found by reading; nothing was written
+        self.assertEqual((self.block_of(again), again.unit.read_parameter(42, 0)), held)
+        again.edit_revert()
+        self.assertEqual((self.block_of(again), again.unit.read_parameter(42, 0)), first)
+        self.assertEqual((again.unit_tune.setting(KP), again.state()["edit"]["changes"]), ("3", []))
+
+    def block_of(self, session):
+        return session.unit.read_parameter(BLOCK, 0)
+
+    def test_changes_found_again_are_saved_and_then_no_longer_counted_as_unsaved(self):
+        self.session.edit_setting(KP, "4")
+        self.session.edit_cell(42, 0, 0, 3.0)
+        self.session.close()
+        again = self.again()
+        wait_for(lambda: len(again.state()["edit"]["changes"]) == 2, seconds=60)
+        del self.device.requests[:]
+        self.assertEqual(len(again.edit_keep()), 2)
+        self.assertEqual(sorted(self.writes()), [(FLASH, 42), (FLASH, BLOCK)])
+        again.close()
+        third = self.again()
+        wait_for(lambda: third.state()["unit_settings"]["known"], seconds=60)
+        self.assertEqual(third.state()["edit"]["changes"], [])
+
+    def test_changes_the_unit_lost_with_its_ignition_are_not_offered_again_and_noted(self):
+        self.session.edit_setting(KP, "4")
+        self.session.edit_cell(42, 0, 0, 3.0)
+        self.session.close()
+        self.device.restart()                           # the ignition was cycled: its working memory is gone
+        again = self.again()
+        wait_for(lambda: again.state()["unit_settings"]["known"], seconds=60)
+        self.assertEqual(again.state()["edit"]["changes"], [])
+        self.assertEqual(sorted(e["parameter"] for e in self.journal() if e["what"] == "lost"), [42, BLOCK])
+        self.assertEqual(self.writes()[2:], [])         # nothing but the two changes was ever written
+
     def test_every_setting_of_the_units_tune_can_be_searched(self):
         found = self.session.find_settings("deadtime")
         self.assertEqual([s["path"] for s in found["settings"]], ["Config/InjDeadTime_A", "Config/InjDeadTime_B"])
         self.assertIn("Config/IdleIgnMin", [s["path"] for s in self.session.find_settings("idle ign")["settings"]])
         self.assertGreater(self.session.find_settings("")["more"], 1000)
 
-    def test_named_choices_and_unknown_settings_are_refused(self):
+    def test_named_choice_is_changed_when_fueltechs_own_code_takes_the_name(self):
+        self.assertEqual(self.session.edit_setting(EDGE, "Subida"), {"before": "Descida", "after": "Subida"})
+        self.assertEqual(self.writes(), [(RAM, BLOCK)])
+        self.assertEqual(self.session.unit_tune.setting(EDGE), "Subida")
+        self.assertEqual(self.session.edit_undo()["path"], EDGE)
+        self.assertEqual(self.session.unit_tune.setting(EDGE), "Descida")
+        self.session.agent_allow(True)
+        self.session.agent_limits(level="careful")
+        with self.assertRaises(ValueError) as caught:
+            self.session.agent_setting(EDGE, "Subida")
+        self.assertIn("careful", str(caught.exception))
+        self.assertEqual(len(self.writes()), 2)
+
+    def test_name_fueltechs_code_does_not_know_and_unknown_settings_are_refused(self):
+        with self.assertRaises(ValueError) as caught:
+            self.session.edit_setting(EDGE, "Sideways")
+        self.assertIn("Sideways", str(caught.exception))
         with self.assertRaises(ValueError):
-            self.session.edit_setting("Config/IdleFlags/ActuatorType", "Stepper")
+            self.session.edit_setting(KP, "Subida")                 # a number does not become a name
         with self.assertRaises(KeyError):
             self.session.edit_setting("Config/NoSuchSetting", "1")
         self.assertEqual(self.writes(), [])

@@ -1,8 +1,8 @@
-"""Sending a tune to a unit.
+"""Sending a tune to an ECU.
 
 What is sent is not worked out here. FT Manager's own code (Device.WriteAdjust, run through the
-harness in ../flasher/tools/oracle) writes the tune to a stand-in for the unit: something that says
-about itself what the unit says, acknowledges everything and keeps every request. Those requests,
+harness in ../flasher/tools/oracle) writes the tune to a stand-in for the ECU: something that says
+about itself what the ECU says, acknowledges everything and keeps every request. Those requests,
 in that order, are the plan. So the conversion of a tune into bytes, the fix-ups FT Manager makes
 before a write, and the order of the parameters are FuelTech's, not ours.
 
@@ -13,8 +13,8 @@ A plan can also be rehearsed: everything carrying it out would read is read, the
 compared with what the tune would send, and nothing is written.
 
 A plan only ever writes to one map slot, never the one in use (plus that slot's name, which the
-unit keeps with the slot in use). Whether a real unit may be written to at all is decided by the
-session, not here. Nothing here has ever been tried on a real unit.
+unit keeps with the slot in use). Whether a real ECU may be written to at all is decided by the
+session, not here. Nothing here has ever been tried on a real ECU.
 """
 import collections
 import importlib.util
@@ -116,7 +116,7 @@ def harness():
 
 
 class StandIn:
-    """What FuelTech's code writes to while a plan is made: it says what the unit says about itself,
+    """What FuelTech's code writes to while a plan is made: it says what the ECU says about itself,
     acknowledges every write, gives back what it was sent, and remembers every request."""
 
     def __init__(self, status_payload):
@@ -184,9 +184,9 @@ TUNERS_PASSWORD = 183       # the parameter a tuner's password is kept in: never
 
 
 class ReadThrough(StandIn):
-    """What FuelTech's code asks while it reads a whole tune out of a unit. Each parameter it asks for is read
-    from the unit by fttune itself, the way it reads a table, and handed on; nothing FuelTech's code sends
-    reaches the unit, and whatever is not a question about a parameter is turned down here."""
+    """What FuelTech's code asks while it reads a whole tune out of an ECU. Each parameter it asks for is read
+    from the ECU by fttune itself, the way it reads a table, and handed on; nothing FuelTech's code sends
+    reaches the ECU, and whatever is not a question about a parameter is turned down here."""
 
     def __init__(self, status_payload, unit):
         super().__init__(status_payload)
@@ -217,8 +217,8 @@ class ReadThrough(StandIn):
 
 
 def read_tune(unit, status_payload, slot):
-    """The whole tune in one map slot of a unit, settings and all, as the bytes of a tune file: FT Manager's own
-    Device.ReadAdjust makes it from what the unit holds. SendError if it cannot be had, or if the unit keeps
+    """The whole tune in one map slot of an ECU, settings and all, as the bytes of a tune file: FT Manager's own
+    Device.ReadAdjust makes it from what the ECU holds. SendError if it cannot be had, or if the ECU keeps
     any of it under a tuner's password."""
     stand_in = ReadThrough(status_payload, unit)
     with tempfile.TemporaryDirectory(prefix="fttune-") as folder:
@@ -226,18 +226,18 @@ def read_tune(unit, status_payload, slot):
         answer = run_fueltech([{"op": "read_adjust", "slot": slot, "active": slot, "save_to": path}], stand_in)[0]
         result = answer.get("result") or {}
         if stand_in.locked:
-            raise SendError("the unit keeps parts of its tune under a tuner's password, so its settings are not read")
+            raise SendError("the ECU keeps parts of its tune under a tuner's password, so its settings are not read")
         if stand_in.unread:
-            raise SendError("%d parts of the tune could not be read from the unit" % len(stand_in.unread))
+            raise SendError("%d parts of the tune could not be read from the ECU" % len(stand_in.unread))
         if "exception" in answer or not result.get("ok") or not result.get("saved"):
-            raise SendError("FuelTech's own code could not read the unit's tune: %s"
+            raise SendError("FuelTech's own code could not read the ECU's tune: %s"
                             % (answer.get("exception") or result.get("save_error") or result.get("error") or "no reason given")[:300])
         with open(path, "rb") as fh:
             return fh.read()
 
 
 def buffers_of(tune_files):
-    """For each tune file (its bytes), what FuelTech's own code would hold in a unit for it: {parameter: bytes}."""
+    """For each tune file (its bytes), what FuelTech's own code would hold in an ECU for it: {parameter: bytes}."""
     tools = harness()
     if tools is None:
         raise SendError("FuelTech's own code cannot be run on this computer (it needs dotnet and the built harness)")
@@ -258,7 +258,7 @@ def buffers_of(tune_files):
 
 
 def setting_bytes(before, after):
-    """What a change to a tune (the bytes of a tune file before and after) changes in a unit's memory, by FuelTech's
+    """What a change to a tune (the bytes of a tune file before and after) changes in an ECU's memory, by FuelTech's
     own encoding of both: {parameter: ({position: byte before}, {position: byte after})}. SendError if a parameter
     would change its length."""
     old, new = buffers_of([before, after])
@@ -322,16 +322,16 @@ def plan_from(requests, slot, active_slot):
 
 def plan_for(path, slot, status_payload, active_slot):
     """What FT Manager's own code sends to write the tune file at ``path`` into map slot ``slot`` (counted
-    from 0) of a unit that answers ``status_payload`` when asked what it is and has ``active_slot`` in use."""
+    from 0) of an ECU that answers ``status_payload`` when asked what it is and has ``active_slot`` in use."""
     status = model.StatusInfo.parse(bytes(status_payload))
     if status is None:
-        raise SendError("the unit's answer about itself could not be read")
+        raise SendError("the ECU's answer about itself could not be read")
     tune = mapfile.MapFile(path)
     made_for = model.StatusInfo()
     made_for.product_id = tune.product_id
     if made_for.ft_class != status.ft_class:
         # FT Manager would rewrite the tune for the other product here; that is not something to do unasked
-        raise SendError("this tune is for an FT%d and the unit is an FT%d" % (made_for.ft_class, status.ft_class))
+        raise SendError("this tune is for an FT%d and the ECU is an FT%d" % (made_for.ft_class, status.ft_class))
     if slot == active_slot:
         raise SendError("map slot %d is the one in use: a tune is only ever sent to another slot" % (slot + 1))
     stand_in = StandIn(status_payload)
@@ -344,7 +344,7 @@ def plan_for(path, slot, status_payload, active_slot):
 
 
 def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=time.sleep):
-    """Write a plan to the unit and check it; returns an Outcome. ValueError if the plan is not one to carry out.
+    """Write a plan to the ECU and check it; returns an Outcome. ValueError if the plan is not one to carry out.
 
     In order: what the slot holds is read and kept; the write is opened; each parameter is sent and must be
     acknowledged (a parameter the firmware does not have is skipped, as FT Manager skips it; any other
@@ -368,7 +368,7 @@ def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=ti
     stage = "writing"
     try:
         if plan.start is not None and not unit.acknowledged(plan.start, attempts=attempts):
-            raise IOError("the unit refused to open the write")
+            raise IOError("the ECU refused to open the write")
     except IOError as exc:
         outcome.problem = "Nothing was written: %s." % exc
         return outcome
@@ -419,9 +419,9 @@ def rehearse(unit, plan, progress=None, give_up_after=3):
     is not one to carry out.
 
     First what the slot the tune would go to holds now: the reading carry_out does before it writes. Then
-    the same parameters of the map in use, compared with what the tune would send. A unit that runs this very
+    the same parameters of the map in use, compared with what the tune would send. An ECU that runs this very
     tune holds every one of them the same; that is the check carry_out makes after writing, made without writing.
-    It also notes which parameters the two slots hold alike: a unit on which every one of them reads alike either
+    It also notes which parameters the two slots hold alike: an ECU on which every one of them reads alike either
     has the same tune in both slots or does not keep its slots apart, and then a sending could land on the map in use.
     It gives up when ``give_up_after`` requests in a row went unanswered. ``progress(stage, done, total)`` is
     called as it goes.
@@ -432,7 +432,7 @@ def rehearse(unit, plan, progress=None, give_up_after=3):
     unanswered = 0
 
     def read(write, slot, unread):
-        """What the unit gives for that parameter of that slot; False if it could not be read."""
+        """What the ECU gives for that parameter of that slot; False if it could not be read."""
         nonlocal unanswered
         try:
             kept = unit.read_kept(write.parameter, slot=slot)

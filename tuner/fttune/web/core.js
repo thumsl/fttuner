@@ -49,9 +49,10 @@ export const app = {
   swapped: false,
   views: new Set(['grid']),     // the views of a table that are on: grid, lines, surface (at least one)
   on: {},                       // which of them the table on screen is drawn in
-  feature: null,                // the feature whose page is on screen, if one is
-  openBundles: new Set(),       // features whose tables are unfolded in the list
-  closedGroups: new Set(),      // menus that are folded away
+  entry: null,                  // the entry of the list whose page of settings is on screen, if one is
+  page: null,                   // that page, as the app gave it
+  openBundles: new Set(),       // entries of the list whose own entries are unfolded
+  closedGroups: new Set(),      // headings of the list that are folded away
   gridShown: true,
   track: false,                 // whether the live mark can be drawn on it
   geometry: null,
@@ -63,6 +64,13 @@ export const app = {
   tiles: [],
   colours: {},
 };
+
+/** What a person chose once (kept by the app, over restarts): see the Preferences. */
+export const prefs = () => (app.info && app.info.prefs) || { show_off: false, edit_off: false, agent_at_start: false, agent_level: 'normal', favourites: [] };
+
+export const PAGE = 2;          // what this page needs of the program behind it (its /api/state says what it gives)
+
+export const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const store = {
   get(key) { try { return localStorage.getItem(key); } catch { return null; } },

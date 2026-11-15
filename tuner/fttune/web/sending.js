@@ -1,5 +1,5 @@
 // fttune, part of the page
-// Sending the tune file that is open to a spare map slot of the unit: choosing the slot, watching it go, what came of it.
+// Sending the tune file that is open to a spare map slot of the ECU: choosing the slot, watching it go, what came of it.
 // And rehearsing that: everything a sending reads is read, the map in use is compared with the tune, nothing is written.
 
 import { $, api, app, esc } from './core.js';
@@ -10,7 +10,7 @@ const send = { slots: [], slot: null, timer: null, sure: false, wanted: 0 };
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const mapName = (slot) => `map ${slot.slot + 1}${slot.name && slot.name.trim() ? ` (“${slot.name.trim()}”)` : ''}`;
 
-function show(body, actions, title = 'Send this tune to the unit') {
+function show(body, actions, title = 'Send this tune to the ECU') {
   $('send-title').textContent = title;
   $('send-body').innerHTML = body;
   $('send-actions').innerHTML = actions;
@@ -27,12 +27,12 @@ function closeSend() {
 function missing(info) {
   const needsFile = info.connected && !info.viewing;
   show(needsFile
-    ? `<p><b>There is no tune file open to send.</b> What is shown now is the tune the unit itself holds, and that is only read so far:
+    ? `<p><b>There is no tune file open to send.</b> What is shown now is the tune the ECU itself holds, and that is only read so far:
         it cannot be changed and sent back from here yet.</p>
       <p>What is sent is a tune file. Open one, and it can be sent to a map slot that is not in use, or the sending rehearsed, which only reads.</p>`
     : `<p><b>A tune cannot be sent right now.</b> ${esc(info.send.why || '')}</p>`,
   `<button class="ghost" data-do="close" type="button">Close</button>
-    ${needsFile ? '<button class="primary" data-do="open" type="button">Open tune file…</button>' : ''}`, 'Send a tune to the unit');
+    ${needsFile ? '<button class="primary" data-do="open" type="button">Open tune file…</button>' : ''}`, 'Send a tune to the ECU');
 }
 
 /** A tune file was opened: if that was asked for from this dialog a moment ago, go on to choosing the slot. */
@@ -48,7 +48,7 @@ export async function openSend() {
   if (!info || !info.send) return;
   if (!(info.send.can || info.send.rehearse)) { missing(info); return; }
   if (info.sending && !['done', 'failed'].includes(info.sending.stage)) { watch(); return; }      // one is under way
-  show('<p class="quiet">Asking the unit about its map slots…</p>', '<button class="ghost" data-do="close" type="button">Cancel</button>');
+  show('<p class="quiet">Asking the ECU about its map slots…</p>', '<button class="ghost" data-do="close" type="button">Cancel</button>');
   try {
     send.slots = (await api('/api/unit/slots')).slots;
   } catch (error) {
@@ -74,18 +74,18 @@ function choose() {
       <li>What the chosen slot holds now is saved to a file first.</li>
       <li>FT Manager’s own code turns the tune into what is sent; fttune only carries it.</li>
       <li>Everything written is then read back and compared.</li>
-      <li>The unit goes on running its present map until you choose otherwise.</li>
+      <li>The ECU goes on running its present map until you choose otherwise.</li>
     </ul>
     <p class="send-warn">${!info.send.can
-    ? esc(info.send.why || 'Writing to this unit is locked.')
+    ? esc(info.send.why || 'Writing to this ECU is locked.')
     : real
-      ? 'This is a real unit, and sending a tune has never been tried on one. Have the ignition on, the engine stopped, and a way to put the unit right with FT Manager if it goes wrong.'
+      ? 'This is a real ECU, and sending a tune has never been tried on one. Have the ignition on, the engine stopped, and a way to put the ECU right with FT Manager if it goes wrong.'
       : 'This is the simulated unit: nothing real is written.'}</p>
     <p class="quiet"><b>Rehearse</b> does everything a sending does except write: FT Manager’s code prepares the tune, what the chosen slot holds is read,
       and the map in use is compared with this tune, parameter by parameter.</p>`,
   `<button class="ghost" data-do="close" type="button">Cancel</button>
-    <button class="ghost" data-do="rehearse" type="button"${send.slot == null ? ' disabled' : ''} title="Reads only: nothing is written to the unit">Rehearse (reads only)</button>
-    <button class="primary" data-do="start" type="button"${send.slot == null || !info.send.can ? ' disabled' : ''}${info.send.can ? '' : ' title="Writing to this unit is locked"'}>Send to map ${send.slot == null ? '' : send.slot + 1}</button>`);
+    <button class="ghost" data-do="rehearse" type="button"${send.slot == null ? ' disabled' : ''} title="Reads only: nothing is written to the ECU">Rehearse (reads only)</button>
+    <button class="primary" data-do="start" type="button"${send.slot == null || !info.send.can ? ' disabled' : ''}${info.send.can ? '' : ' title="Writing to this ECU is locked"'}>Send to map ${send.slot == null ? '' : send.slot + 1}</button>`);
 }
 
 async function start(rehearsal) {
@@ -116,7 +116,7 @@ function watch() {
     }
     const share = sending.total ? sending.done / sending.total : 0;
     show(`<p>${sending.rehearsal ? `Rehearsing the sending of <b>${esc(sending.file)}</b> to map ${sending.slot + 1}: reading only, nothing is written.`
-      : `Sending <b>${esc(sending.file)}</b> to map ${sending.slot + 1}.`} Leave the unit switched on and the cable in.</p>
+      : `Sending <b>${esc(sending.file)}</b> to map ${sending.slot + 1}.`} Leave the ECU switched on and the cable in.</p>
       <p class="send-stage">${esc(STAGES[sending.stage] || sending.stage)}${sending.total ? ` · ${sending.done} of ${sending.total}` : '…'}</p>
       <div class="send-bar"><i style="width:${(share * 100).toFixed(1)}%"></i></div>`, '');
   };
@@ -139,22 +139,22 @@ function rehearsed(sending) {
   }
   const used = found.in_use, all = found.read === found.total && !found.unread.length;
   const formats = found.tune_format && found.unit_format && found.tune_format !== found.unit_format
-    ? ` The tune is in format ${found.tune_format} and FT Manager’s code rewrote it for the unit’s format ${found.unit_format}.` : '';
+    ? ` The tune is in format ${found.tune_format} and FT Manager’s code rewrote it for the ECU’s format ${found.unit_format}.` : '';
   const whole = used.same === used.compared;
-  // every parameter the two slots both have reads the same: the same tune twice, or slots the unit does not keep apart
+  // every parameter the two slots both have reads the same: the same tune twice, or slots the ECU does not keep apart
   const twins = found.in_both >= 20 && found.alike === found.in_both
     ? `<p class="send-warn"><b>Map ${slot} reads exactly like map ${used.slot + 1}</b> (${found.alike} parameters, every one the same). Either the two slots hold the same tune,
-        or this unit does not keep its slots apart the way fttune takes it to, and then a sending could land on the map in use.
-        Find out which on the unit’s own screen before sending anything.</p>` : '';
+        or this ECU does not keep its slots apart the way fttune takes it to, and then a sending could land on the map in use.
+        Find out which on the ECU’s own screen before sending anything.</p>` : '';
   show(`<p><b>${sending.problem ? 'The rehearsal stopped early.' : 'Rehearsed.'} Nothing was written.</b> ${esc(sending.problem || '')}</p>
     <p>FT Manager’s code would send ${found.total} parameters to map ${slot}.${formats}</p>
     <p><b>Map ${slot}</b>, where the tune would go: ${all ? `all ${found.total} could be read` : `${found.read} of ${found.total} could be read`}, which is what a sending saves first.${
-  found.lacks ? ` Of ${found.lacks} of them the unit says that slot has none.` : ''}</p>
+  found.lacks ? ` Of ${found.lacks} of them the ECU says that slot has none.` : ''}</p>
     ${listed('Could not be read:', found.unread)}${twins}
     <p><b>Map ${used.slot + 1}</b>, the one in use, against this tune: ${whole ? `all ${used.compared} parameters are the same` : `${used.same} of ${used.compared} parameters are the same`}.</p>
-    ${listed('Different:', used.differing)}${listed('The unit has no such thing, so a sending leaves these out, as FT Manager does:', used.absent)}
-    ${listed('Kept under a password by the unit, so not compared:', used.locked)}${listed('Could not be read:', used.unread)}
-    <p class="quiet">If the unit runs this very tune, every parameter should be the same. One that is different then
+    ${listed('Different:', used.differing)}${listed('The ECU has no such thing, so a sending leaves these out, as FT Manager does:', used.absent)}
+    ${listed('Kept under a password by the ECU, so not compared:', used.locked)}${listed('Could not be read:', used.unread)}
+    <p class="quiet">If the ECU runs this very tune, every parameter should be the same. One that is different then
       would also read back different after a real sending.</p>`, close);
 }
 
@@ -167,16 +167,16 @@ function result(sending) {
     show(`<p><b>The tune was not sent.</b> ${esc(sending.problem || '')}</p>${kept}`, close);
     return;
   }
-  const skipped = listed('The unit says it has no such thing, so these were left out, as FT Manager leaves them out:', found.unknown);
+  const skipped = listed('The ECU says it has no such thing, so these were left out, as FT Manager leaves them out:', found.unknown);
   if (!found.verified) {
-    show(`<p><b>Map ${slot} was written, but it could not all be confirmed.</b> ${found.written} of ${found.total} parameters were taken by the unit.</p>
+    show(`<p><b>Map ${slot} was written, but it could not all be confirmed.</b> ${found.written} of ${found.total} parameters were taken by the ECU.</p>
       ${listed('Read back different from what was sent:', found.differing)}${listed('Could not be read back:', found.unread)}${skipped}
-      <p>Do not select map ${slot} before this is understood. The unit still runs the map it ran before.</p>${kept}`, close);
+      <p>Do not select map ${slot} before this is understood. The ECU still runs the map it ran before.</p>${kept}`, close);
     return;
   }
   send.sure = false;
   show(`<p><b>Map ${slot} now holds this tune.</b> All ${found.written} parameters were written, read back and found the same.</p>${skipped}
-    <p>The unit still runs the map it ran before.</p>${kept}`,
+    <p>The ECU still runs the map it ran before.</p>${kept}`,
   `${close}<button class="primary" data-do="use" data-slot="${sending.slot}" type="button">Make map ${slot} the one in use…</button>`);
 }
 
@@ -190,7 +190,7 @@ async function use(button) {
   button.disabled = true;
   try {
     const answer = await post('/api/unit/activate', { slot });
-    show(`<p><b>${answer.in_use === slot ? `The unit now runs map ${slot + 1}.` : `The unit took the request, but does not report map ${slot + 1} as in use yet.`}</b></p>`,
+    show(`<p><b>${answer.in_use === slot ? `The ECU now runs map ${slot + 1}.` : `The ECU took the request, but does not report map ${slot + 1} as in use yet.`}</b></p>`,
       '<button class="ghost" data-do="close" type="button">Close</button>');
   } catch (error) {
     show(`<p><b>The map in use was not changed.</b> ${esc(error.message)}</p>`, '<button class="ghost" data-do="close" type="button">Close</button>');

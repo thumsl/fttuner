@@ -1,4 +1,4 @@
-"""A table of a map: how the unit sends it, and where on it the engine currently is.
+"""A table of a map: how the ECU sends it, and where on it the engine currently is.
 
 The layout on the wire and the scaling follow FT Manager's map converters
 (Converter_*.EcuTableSetData and BufferToMatriz); tests compare against them.
@@ -46,6 +46,8 @@ class Table:
         return {"parameter": kind.parameter, "key": kind.key, "title": kind.title, "section": kind.section,
                 "rows": self.rows, "columns": self.columns, "cells": self.cells, "decimals": kind.decimals,
                 "row_unit": kind.row_unit, "column_unit": kind.column_unit, "value_unit": kind.value_unit,
+                "row_name": getattr(kind, "row_name", ""), "column_name": getattr(kind, "column_name", ""),
+                "value_name": getattr(kind, "value_name", ""),
                 "row_channel": kind.row_channel, "column_channel": kind.column_channel}
 
 
@@ -79,7 +81,7 @@ def decode(kind, data):
 
 
 def encode(table):
-    """The bytes a unit would send for this table (used by the simulated unit)."""
+    """The bytes an ECU would send for this table (used by the simulated ECU)."""
     if table.empty:
         return bytes([0, 0])                # no rows, no columns: what FuelTech's converter sends for an empty table
     kind = table.kind
@@ -95,7 +97,7 @@ def encode(table):
 
 
 def patch(kind, data, values):
-    """The bytes of a table as a unit holds them, with some cells given new values: {(row, column): value}.
+    """The bytes of a table as an ECU holds them, with some cells given new values: {(row, column): value}.
 
     Returns (the new bytes, {(row, column): the value each cell is kept at}); a value is kept at the nearest
     one a signed 16-bit number can stand for. Nothing but the two bytes of each of those cells is touched:

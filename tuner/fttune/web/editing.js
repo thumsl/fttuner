@@ -3,22 +3,10 @@
 
 import { $, api, app, COMMAND, esc, fmt, MAC, withUnit } from './core.js';
 import { refresh } from './connection.js';
-import { buildTableList, hideTooltip, showFeature, showTable } from './tables.js';
+import { buildTableList, canChange, hideTooltip, showTable } from './tables.js';
+import { showPage } from './pages.js';
 import { pull, pullEnd, pullMove, pullStart } from './charts.js';
 import { notify } from './menu.js';
-
-/** A setting's value the way it is shown: a switch for on and off (it cannot be flipped yet), the value itself otherwise. */
-export function settingValue(setting) {
-  // of the tune a unit runs only the tables can be changed
-  const value = setting.value, can = app.info.edit.can && app.info.edit.settings !== false && setting.path && !value.includes(',');
-  if (value !== 'true' && value !== 'false') {
-    const number = value !== '' && !Number.isNaN(Number(value));
-    return `<b${can && number ? ` class="can-edit" data-path="${esc(setting.path)}" title="Click to change"` : ''}>${esc(value)}</b>`;
-  }
-  const on = value === 'true';
-  if (!can) return `<span class="toggle${on ? ' on' : ''}" role="img" aria-label="${on ? 'on' : 'off'}" title="${esc(app.info.edit.why || '')}"><i></i></span>`;
-  return `<button type="button" class="toggle${on ? ' on' : ''}" data-path="${esc(setting.path)}" data-to="${on ? 'false' : 'true'}" aria-pressed="${on}" title="Click to switch ${on ? 'off' : 'on'}"><i></i></button>`;
-}
 
 /** Send one change to the tune file being browsed; says why if the tune will not take it. */
 export async function sendEdit(what, body) {
@@ -35,7 +23,7 @@ export async function sendEdit(what, body) {
 export async function afterEdit() {
   await refresh();
   buildTableList();
-  if (app.feature != null && app.parameter == null) await showFeature(app.feature);
+  if (app.entry != null && app.parameter == null) await showPage(app.entry);
   else if (app.parameter != null) await showTable(app.parameter);
 }
 
@@ -142,7 +130,7 @@ export function pickSummary() {
 export function paintTools() {
   const info = app.info;
   if (!app.table || !info || $('cell-tools').hidden) return;
-  const can = info.edit.can, any = pick.cells.size > 0, typing = document.activeElement === $('cells-number');
+  const can = canChange(), any = pick.cells.size > 0, typing = document.activeElement === $('cells-number');
   for (const button of $('cell-tools').querySelectorAll('button')) {
     const what = button.dataset.do;
     button.disabled = what === 'undo' ? !(can && info.edit.undo > 0) : !(can && any);
@@ -150,12 +138,13 @@ export function paintTools() {
   }
   $('cells-number').disabled = !can;
   // one line of words; where there is no room for all of it, whole parts are left out from the end, not cut
-  const hint = [...(info.edit.live ? ['Live: each change goes to the unit at once'] : []),
+  const hint = [...(info.edit.live ? ['Live: each change goes to the ECU at once'] : []),
     'Drag to choose cells', 'Shift-click takes a block', `${COMMAND}-click adds or drops a cell`];
-  const parts = any ? pickSummary() : can ? hint : READ_ONLY;
+  const off = info.edit.can && !can;                        // the tune can be changed, this table is not in use
+  const parts = any ? pickSummary() : can ? hint : off ? ['Not in use in this tune', 'shown, not changed'] : READ_ONLY;
   const line = $('cells-picked');
   line.innerHTML = parts.map((part) => `<span>${esc(part)}</span>`).join('');
-  line.title = parts.join(' · ') + (can ? '' : ` · ${info.edit.why}`);
+  line.title = parts.join(' · ') + (can || off ? '' : ` · ${info.edit.why}`);
   line.classList.toggle('live', Boolean(can && info.edit.live && !any));
   $('cells-said').textContent = pick.said || '';
   $('cells-said').hidden = !pick.said;
@@ -177,6 +166,7 @@ export function say(message) {
 export async function changePicked(operation, more = {}) {
   if (!app.table || pick.busy) return;
   if (!app.info.edit.can) { say(app.info.edit.why); return; }
+  if (!canChange()) { say('This table is not in use in this tune, so it is not changed from here. The preferences can allow it.'); return; }
   if (!pick.cells.size) { say('Choose the cells first: drag over them.'); return; }
   pick.busy = true;
   try {
@@ -203,7 +193,7 @@ export function typedNumber() {
 
 /** Have the number typed for one of set, add, subtract and multiply; Enter then carries it out. */
 export function armNumber(operation) {
-  if (!app.info.edit.can) { say(app.info.edit.why); return; }
+  if (!canChange()) { say(app.info.edit.can ? 'This table is not in use in this tune, so it is not changed from here.' : app.info.edit.why); return; }
   pick.armed = operation;
   const box = $('cells-number');
   box.focus();

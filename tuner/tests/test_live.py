@@ -1,6 +1,6 @@
-"""Talking to a unit: status, tables, and the live values it broadcasts.
+"""Talking to an ECU: status, tables, and the live values it broadcasts.
 
-The unit here is the simulated one (fttune.demo), running in real time, so these tests
+The ECU here is the simulated one (fttune.demo), running in real time, so these tests
 take a few tenths of a second each.
 """
 import os

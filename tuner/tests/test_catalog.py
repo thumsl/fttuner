@@ -84,7 +84,9 @@ class TableCatalogTest(unittest.TestCase):
         table = catalog.tables(189)[42]
         self.assertEqual(table.title, "Main fuel table A (by MAP)")
         other = next(t for t in catalog.tables(189).values() if t.key == "Inj_Lambda_Time_Tbl")
-        self.assertEqual(other.title, "Inj Lambda Time")            # FT Manager has no screen of its own for it
+        self.assertEqual(other.title, "Aux by time (2-step)")       # what FT Manager calls the entry of its menu that shows it
+        grid = next(t for t in catalog.tables(189).values() if t.key == "Inj_FastInjectPulse_Table")
+        self.assertEqual(grid.title, "Acceleration enrichment pulse")       # shown in a grid of a screen only: a title of ours
 
 
 class TableNamesTest(unittest.TestCase):
@@ -116,8 +118,9 @@ class TableNamesTest(unittest.TestCase):
         self.assertEqual(self.tables[42].title, "Main fuel table A (by MAP)")
         self.assertEqual(self.tables[46].title, "Main ignition table (by MAP)")
 
-    def test_table_ft_manager_gives_no_screen_of_its_own_keeps_its_internal_name(self):
-        self.assertEqual(self.by_key["Inj_Lambda_Time_Tbl"].title, "Inj Lambda Time")
+    def test_table_is_called_after_the_entry_of_ft_managers_menu_that_shows_it(self):
+        self.assertEqual(self.by_key["Inj_Lambda_Time_Tbl"].title, "Aux by time (2-step)")
+        self.assertEqual(self.by_key["Two_Step_Spool_Table"].title, "Timing table for rev launch")
 
     def test_older_map_formats_get_the_same_names(self):
         self.assertEqual(catalog.tables(172)[61].title, "MAP auxiliary compensation")
@@ -157,8 +160,13 @@ class LooseTableUnitsTest(unittest.TestCase):
         table = catalog.tables(catalog.NEWEST)[863]
         self.assertEqual((table.column_unit, table.value_unit), ("\u00b0C", "s"))
 
-    def test_table_nobody_has_looked_up_still_has_no_units(self):
+    def test_units_are_the_ones_ft_manager_gives_the_tables_rows_columns_and_cells(self):
         table = next(t for t in catalog.tables(catalog.NEWEST).values() if t.key == "Inj_Aux_EngineTemp_Table")
+        self.assertEqual((table.row_unit, table.column_unit, table.value_unit), ("", "\u00b0C", "%"))
+        self.assertEqual((table.column_name, table.value_name), ("Temperature", "Percentage"))
+
+    def test_table_ft_manager_shows_only_in_a_grid_of_a_screen_still_has_no_units(self):
+        table = next(t for t in catalog.tables(catalog.NEWEST).values() if t.key == "Inj_FastInjectPulse_Table")
         self.assertEqual((table.row_unit, table.column_unit, table.value_unit), ("", "", ""))
 
 

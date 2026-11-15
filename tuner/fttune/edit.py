@@ -2,20 +2,23 @@
 
 A draft is a copy of a tune; the tune it was made from is never touched. What can be changed is kept
 narrow on purpose: an on/off setting takes on or off, a number takes a number, a table cell takes a
-value the unit can hold (it is kept at the nearest such value). Settings with named choices cannot
+value the ECU can hold (it is kept at the nearest such value). Settings with named choices cannot
 be changed yet, because the names a setting accepts are not known here.
 
 Several cells of a table can be changed in one go (set, add, subtract, multiply, interpolate, smooth),
 and the latest change can always be taken back.
 
 A draft is saved in the gzip wrapping FT Manager has always read. Tests hand saved files to
-FuelTech's own loader and compare, parameter by parameter, what it would send to a unit.
-Nothing here talks to a unit.
+FuelTech's own loader and compare, parameter by parameter, what it would send to an ECU.
+Nothing here talks to an ECU.
 """
 import gzip
+import re
 import xml.etree.ElementTree as ET
 
 from . import catalog, mapfile
+
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")      # one of a setting's named choices, as a tune file writes them
 
 ET.register_namespace("xsi", "http://www.w3.org/2001/XMLSchema-instance")
 ET.register_namespace("xsd", "http://www.w3.org/2001/XMLSchema")
@@ -134,8 +137,12 @@ class Draft:
 
     # ---- changing ----------------------------------------------------------------------------------
 
-    def set_setting(self, path, value):
-        """Change one stored setting. KeyError if the tune has no such setting, ValueError if it will not take the value."""
+    def set_setting(self, path, value, named=False):
+        """Change one stored setting. KeyError if the tune has no such setting, ValueError if it will not take the value.
+
+        A setting with named choices is left alone unless ``named``: which names there are only FuelTech's own
+        code knows, so the one who allows it has that code read the result (as is done for an ECU's tune).
+        """
         node = self.tune._root.find(path)
         if node is None or len(node):
             raise KeyError(path)
@@ -146,11 +153,15 @@ class Draft:
         elif _is_number(before):
             if not _is_number(value):
                 raise ValueError("%s takes a number" % _shown(path))
-        else:
+        elif not named:
             raise ValueError("%s has named choices, and which choices it accepts is not known to fttune yet" % _shown(path))
+        elif not _NAME.fullmatch(before) or not _NAME.fullmatch(value) or value in ("true", "false"):
+            raise ValueError("%s takes one of its named choices (it holds \"%s\" now)" % (_shown(path), before))
         fresh = path not in self._settings
         self._undo.append(("setting", path, node.text, fresh))
         node.text = value
+        self.tune._leaves = None                # what the tune remembers of its settings is read again
+        self.tune.stamp += 1
         if fresh:
             self._settings.append(path)
 
@@ -167,7 +178,7 @@ class Draft:
     def _write_cells(self, kind, table, values):
         """Give several cells of one table new values: {(row, column): value}. All of them, or none.
 
-        Returns the values they are kept at (the nearest ones the unit can hold).
+        Returns the values they are kept at (the nearest ones the ECU can hold).
         """
         nodes, steps = self._cell_nodes(kind), {}
         for (row, column), value in values.items():
@@ -196,10 +207,10 @@ class Draft:
         return {cell: step / kind.value_scale for cell, step in steps.items()}
 
     def set_cell(self, parameter, row, column, value):
-        """Change one cell of a table; returns the value it is kept at (the nearest one the unit can hold).
+        """Change one cell of a table; returns the value it is kept at (the nearest one the ECU can hold).
 
         KeyError if the tune has no such table, IndexError if the table has no such cell, ValueError
-        if the unit cannot hold the value.
+        if the ECU cannot hold the value.
         """
         kind = catalog.tables(self.tune.compat)[parameter]
         table = self.tune.table(parameter)
@@ -232,6 +243,8 @@ class Draft:
         if entry[0] == "setting":
             _, path, was, fresh = entry
             self.tune._root.find(path).text = was
+            self.tune._leaves = None
+            self.tune.stamp += 1
             if fresh:
                 self._settings.remove(path)
             return {"kind": "setting", "what": _shown(path), "path": path}
@@ -286,7 +299,7 @@ def _harness():
 def check_with_fueltech(draft):
     """Have FuelTech's own loader read the draft as a saved file, and say what comes of it.
 
-    ``differs``: what a unit would be sent differently from the original tune (it should be just what
+    ``differs``: what an ECU would be sent differently from the original tune (it should be just what
     was changed). ``fix_up_would_alter``: what FT Manager's own tidying-up before a write
     (Adjust.FixAllFunctions) would change in the edited tune and did not change in the original; a
     sign that the edit left something FT Manager considers inconsistent.
@@ -323,7 +336,7 @@ def check_with_fueltech(draft):
     differs = [key for key in before if key != "compat" and before[key] != after.get(key)]
     altered = [key for key in after if key != "compat" and after[key] != after_fixed.get(key)
                and before.get(key) == before_fixed.get(key)]
-    summary = "FuelTech's own loader reads the saved file; a unit would be sent %d parameter%s differently from the original" % (
+    summary = "FuelTech's own loader reads the saved file; an ECU would be sent %d parameter%s differently from the original" % (
         len(differs), "" if len(differs) == 1 else "s")
     summary += ". FT Manager's own tidying-up before a write would change %d more." % len(altered) if altered else \
         ", and FT Manager's own tidying-up before a write would change nothing more."

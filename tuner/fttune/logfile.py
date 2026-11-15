@@ -1,8 +1,8 @@
-"""FT Manager's log files (.ftml): what the unit's datalogger recorded, as FT Manager saves it.
+"""FT Manager's log files (.ftml): what the ECU's datalogger recorded, as FT Manager saves it.
 
 A log file is FT Manager's log object written out by .NET's BinaryFormatter and compressed
 (DataloggerFile.SaveToBinary). It holds one list of readings per channel, already in the
-channel's unit, how often each channel was sampled, and the tune that was in the unit.
+channel's unit, how often each channel was sampled, and the tune that was in the ECU.
 
 Time follows FT Manager: reading number i of a channel sampled every n milliseconds is at
 (i + 1) * n / 1000 seconds, minus the log's "zero" (for a drag run, the launch).
@@ -155,7 +155,7 @@ class LogFile:
 
     @property
     def tune(self):
-        """The map that was in the unit when this was recorded, or None if the file does not carry a readable one."""
+        """The map that was in the ECU when this was recorded, or None if the file does not carry a readable one."""
         if self._tune is None and self._tune_text:
             text, self._tune_text = self._tune_text, None
             for attempt in (text, re.sub(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", b"", text)):

@@ -46,7 +46,7 @@ class SimulatedUnitTest(Served):
 
     def test_status_says_what_is_connected(self):
         status = self.app.status()
-        self.assertEqual((status["source"], status["connected"], status["problem"]), ("simulated unit", True, None))
+        self.assertEqual((status["source"], status["connected"], status["problem"]), ("simulated ECU", True, None))
         self.assertEqual((status["unit"]["product"], status["unit"]["firmware"]), ("FT550", "4.91"))
         self.assertEqual((status["tables"], status["live_values_being_sent"], status["map_in_use"]), (315, 47, 1))
 
@@ -70,13 +70,14 @@ class SimulatedUnitTest(Served):
     def test_table_that_is_not_in_use_says_why(self):
         by_throttle = next(t for t in self.app.list_tables("main fuel")["tables"] if t["parameter"] == 44)
         self.assertFalse(by_throttle["in_use"])
-        self.assertIn("MainMap is MAP", by_throttle["why"])
+        self.assertIn("Main map load is MAP", by_throttle["why"])
 
     def test_anything_to_do_with_a_word_can_be_searched_for(self):
-        found = self.app.search("traction")["results"]
-        self.assertEqual(found[0], {"kind": "feature", "name": "Active traction control",
-                                    "context": "Other Functions, switched off in this tune",
-                                    "feature": "SEC_ITEM_ADJCMP_TRACTIONCTRL"})
+        found = self.app.search("idle")["results"]
+        self.assertEqual(found[0], {"kind": "page", "name": "Idle actuator", "context": "Idle", "page": "nodeConfigIdleActuator"})
+        # what is not in use in this tune (its traction control is switched off) is not found, unless a person chose so
+        self.assertEqual([r for r in self.app.search("traction control")["results"]
+                          if r["kind"] in ("page", "table") and "traction control" in r["name"].lower()], [])
         table = next(r for r in found if r["kind"] == "table")
         self.assertIsInstance(table["parameter"], int)
         self.assertTrue(any(r["kind"] == "channel" and isinstance(r["channel"], int) for r in found))
@@ -189,7 +190,7 @@ class SimulatedUnitTest(Served):
 
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class ChangingTablesTest(Served):
-    """The tools that change the tune the unit runs. The unit is the simulated one."""
+    """The tools that change the tune the ECU runs. The ECU is the simulated one."""
 
     def setUp(self):
         self.app = self.serve(lambda session: session.open_demo(SAMPLE))
@@ -293,12 +294,12 @@ class MapFileTest(Served):
         for ask in (self.app.live_values, lambda: self.app.sample_live(seconds=0.2)):
             with self.assertRaises(agent.ToolError) as caught:
                 ask()
-            self.assertIn("no unit is connected", str(caught.exception).lower())
+            self.assertIn("no ecu is connected", str(caught.exception).lower())
 
 
 @unittest.skipUnless(os.path.exists(os.path.join(LOGS, TURBO)), "FT Manager's sample logs are not here")
 class LogsTest(Served):
-    """Logs need no unit: a map file on its own is enough to have the app running."""
+    """Logs need no ECU: a map file on its own is enough to have the app running."""
 
     def setUp(self):
         self.app = self.serve(lambda session: session.open_file(SAMPLE))

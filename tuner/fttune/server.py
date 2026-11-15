@@ -1,6 +1,6 @@
 """The local web server: the UI's pages, the data behind them, and the stream of live values.
 
-Listens on this machine only. Read-only: nothing here changes anything on a unit.
+Listens on this machine only. Read-only: nothing here changes anything on an ECU.
 """
 import json
 import mimetypes
@@ -184,14 +184,31 @@ def _handler(session, shelf):
                 return self._json({"results": results})
             if url.path == "/api/notes":
                 return self._json(session.notes())
+            if url.path == "/api/scope":
+                if query.get("coming"):                     # a capture that is being taken: what came of it so far
+                    return self._json(session.scope_coming() or {"capturing": False})
+                if session._scope is None:                  # nothing taken yet: said plainly, it is no failure
+                    return self._json({"none": True})
+                try:
+                    length = query.get("length", [""])[0]
+                    return self._json(session.scope_seen(float(query.get("start", ["0"])[0]), float(length) if length else None,
+                                                         int(query.get("points", ["1200"])[0])))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 422)
             if url.path == "/api/settings":
                 try:
-                    return self._json(session.find_settings(query.get("search", [""])[0]))
+                    return self._json(session.find_settings(query.get("search", [""])[0],
+                                                            fresh=query.get("fresh", [""])[0] in ("1", "true")))
                 except ValueError as exc:
                     return self._json({"error": str(exc)}, 422)
             if url.path == "/api/feature":
                 page = session.feature(query.get("item", [""])[0])
                 return self._json(page) if page is not None else self._json({"error": "no such feature"}, 404)
+            if url.path == "/api/page":
+                page = session.page(query.get("entry", [""])[0])
+                return self._json(page) if page is not None else self._json({"error": "no such page"}, 404)
+            if url.path == "/api/prefs":
+                return self._json(dict(session.prefs.values))
             if url.path == "/api/logs":
                 return self._json({"folder": shelf.folder, "logs": shelf.list()})
             if url.path in ("/api/log", "/api/log/series", "/api/log/table"):
@@ -236,6 +253,15 @@ def _handler(session, shelf):
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
                 return self._json({"error": "not JSON"}, 400)
+            if url.path in ("/api/prefs", "/api/scope"):
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    return self._json({"error": "send JSON"}, 415)
+                try:
+                    if url.path == "/api/prefs":            # what a person chose once: kept over restarts
+                        return self._json(session.set_prefs(body))
+                    return self._json(session.scope(float(body.get("seconds", 1.0)), int(body.get("rate", 50000))))
+                except (ValueError, TypeError) as exc:
+                    return self._json({"error": str(exc)}, 422)
             if url.path in ("/api/unit/send", "/api/unit/rehearse", "/api/unit/activate"):
                 # only as JSON, for the same reason as the changes below
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
@@ -267,6 +293,8 @@ def _handler(session, shelf):
                         answer = session.agent_setting(str(body["path"]), body["value"])
                     elif url.path == "/api/agent/note":
                         answer = session.add_note(body["text"])
+                    elif url.path == "/api/agent/scope":
+                        answer = session.agent_scope(body.get("seconds", 1.0), body.get("rate", 50000))
                     elif url.path == "/api/agent/undo":
                         answer = {"undone": session.agent_undo()}
                     elif url.path == "/api/agent/revert":

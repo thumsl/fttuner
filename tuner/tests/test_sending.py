@@ -1,6 +1,6 @@
-"""Sending a tune to a unit: what FT Manager's own code would send, and carrying that out with a check.
+"""Sending a tune to an ECU: what FT Manager's own code would send, and carrying that out with a check.
 
-The unit is always the simulated one. What a real unit answers to a write is not known (see fttune/demo.py).
+The ECU is always the simulated one. What a real ECU answers to a write is not known (see fttune/demo.py).
 """
 import os
 import sys
@@ -121,7 +121,7 @@ class CarryingOutTest(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class RehearsingTest(unittest.TestCase):
-    """Reading what a sending would touch, and nothing else. The unit is the simulated one."""
+    """Reading what a sending would touch, and nothing else. The ECU is the simulated one."""
 
     WRITES = (520, 514, 521)
 
@@ -178,7 +178,7 @@ class RehearsingTest(unittest.TestCase):
 
     def test_what_the_unit_keeps_under_a_password_is_not_called_different(self):
         class Locked:
-            """A unit that hands every parameter back the way it does for a map a tuner has locked."""
+            """An ECU that hands every parameter back the way it does for a map a tuner has locked."""
 
             def read_kept(self, parameter, slot=0):
                 return b"\x7f\x7f", True
@@ -280,7 +280,7 @@ class PlanFromFuelTechsCodeTest(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(SAMPLE) and fueltech.available(), "needs FT Manager's sample maps and the FuelTech-code harness")
 class SingleParameterWritesAreFtManagersTest(unittest.TestCase):
-    """The two requests a change to the tune a unit runs is made of, against what FuelTech's own code sends for them."""
+    """The two requests a change to the tune an ECU runs is made of, against what FuelTech's own code sends for them."""
 
     class TakesEveryWrite(sending.StandIn):
         """The stand-in, which also acknowledges a write to working memory alone."""

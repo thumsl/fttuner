@@ -24,7 +24,7 @@ from fttune.session import Session
 TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE = os.path.join(os.path.dirname(TUNER), "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS",
                       "Import Drag Race", "FT550 VQ35DE 60-2 VVT.ftm")
-READING = ["status", "list_tables", "search", "list_features", "read_feature", "find_settings", "read_table", "live_values", "sample_live",
+READING = ["status", "list_tables", "search", "list_features", "read_feature", "list_pages", "read_page", "find_settings", "read_table", "live_values", "sample_live",
            "live_on_table", "list_channels",
            "list_logs", "read_log", "log_readings", "log_on_table"]
 CHANGING = ["change_table", "change_setting", "undo_change", "put_back_changes"]
@@ -64,8 +64,9 @@ class McpTest(unittest.TestCase):
 
     def test_every_tool_is_offered_and_says_what_it_does(self):
         tools = self.ask(lambda client: client.list_tools()).tools
-        self.assertEqual([tool.name for tool in tools], READING + ["watch_channels", "edit_status", "change_table", "read_notes",
-                                                                   "add_note", "change_setting", "undo_change", "put_back_changes"])
+        self.assertEqual([tool.name for tool in tools], READING + ["watch_channels", "scope", "scope_window", "edit_status",
+                                                                   "change_table", "read_notes", "add_note", "change_setting",
+                                                                   "undo_change", "put_back_changes"])
         for tool in tools:
             self.assertGreater(len(tool.description), 80, tool.name)
 
@@ -108,7 +109,7 @@ class McpTest(unittest.TestCase):
         result = self.call("status")
         self.assertFalse(result.is_error)
         self.assertEqual((result.structured_content["source"], result.structured_content["unit"]["product"]),
-                         ("simulated unit", "FT550"))
+                         ("simulated ECU", "FT550"))
 
     def test_table_is_read_by_its_parameter_number(self):
         table = self.call("read_table", parameter=46).structured_content
@@ -150,7 +151,7 @@ class McpTest(unittest.TestCase):
     def test_the_launcher_serves_the_tools_over_stdin_and_stdout(self):
         launcher = StdioServerParameters(command=os.path.join(TUNER, "bin", "fttune-mcp"), args=["--url", self.url])
         result = self.ask(lambda client: client.call_tool("status", {}), launcher)
-        self.assertEqual(result.structured_content["source"], "simulated unit")
+        self.assertEqual(result.structured_content["source"], "simulated ECU")
 
 
 if __name__ == "__main__":

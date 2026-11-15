@@ -1,7 +1,8 @@
 // fttune, part of the page
 // The live data view: a tile per channel with its trace, and the list for asking for more channels.
 
-import { $, api, app, esc, fmt, HISTORY } from './core.js';
+import { $, api, app, esc, fmt, HISTORY, prefs } from './core.js';
+import { setPrefs } from './dialogs.js';
 import { paintNumbers, refresh } from './connection.js';
 import { TAGS } from './tables.js';
 import { matches } from './search.js';
@@ -27,10 +28,16 @@ export function buildTiles() {
   const info = app.info;
   const filter = $('live-search').value.trim().toLowerCase();
   const watched = info && info.connected ? info.watching : [];
+  // First the values of the top row, in its order; then the ones a person starred, in the order they were starred;
+  // then the rest, as FT Manager orders them.
+  const first = info ? info.vitals : [], starred = prefs().favourites || [];
+  const place = (channel) => (first.includes(channel.id) ? first.indexOf(channel.id) : starred.includes(channel.id) ? 1000 + starred.indexOf(channel.id) : 100000);
   const shown = watched.filter((channel) => matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []))
-    .sort((a, b) => a.group - b.group || a.order - b.order || a.id - b.id);
-  box.innerHTML = shown.map((channel) => `<div class="tile" title="${esc(channel.key)}, channel ${channel.id}">
-    <div class="label">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</div>
+    .sort((a, b) => place(a) - place(b) || a.group - b.group || a.order - b.order || a.id - b.id);
+  const star = (channel) => (first.includes(channel.id) ? '' : `<button type="button" class="star${starred.includes(channel.id) ? ' on' : ''}" data-star="${channel.id}" ` +
+    `aria-pressed="${starred.includes(channel.id)}" aria-label="Keep ${esc(channel.label)} at the front" title="${starred.includes(channel.id) ? 'A favourite: kept at the front. Click to let it go' : 'Keep at the front'}">★</button>`);
+  box.innerHTML = shown.map((channel) => `<div class="tile${starred.includes(channel.id) && !first.includes(channel.id) ? ' fav' : ''}" title="${esc(channel.key)}, channel ${channel.id}">
+    ${star(channel)}<div class="label">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</div>
     <div class="value"><span class="number">–</span><span class="unit">${esc(channel.unit)}</span></div>
     <div class="range">&nbsp;</div><canvas></canvas></div>`).join('');
   app.tiles = shown.map((channel, i) => {
@@ -39,10 +46,10 @@ export function buildTiles() {
   });
   const sub = $('live-sub');
   if (!info || !info.connected) {
-    sub.textContent = info && info.source === 'file' ? 'A map file has no live values. Connect a unit to see them.' : 'No unit is connected.';
+    sub.textContent = info && info.source === 'file' ? 'A map file has no live values. Connect an ECU to see them.' : 'No ECU is connected.';
   } else {
     const hidden = watched.length - shown.length;
-    sub.textContent = `${watched.length} values the ${info.source === 'demo' ? 'simulated unit' : 'unit'} is sending` +
+    sub.textContent = `${watched.length} values the ${info.source === 'demo' ? 'simulated ECU' : 'ECU'} is sending` +
       (hidden ? `, ${shown.length} shown` : '') + '. Lowest and highest are since this page was opened.';
   }
   $('live-add').hidden = !info || !info.connected;
@@ -91,6 +98,19 @@ export function paintTiles(withSparks) {
     }
     if (withSparks) drawSpark(tile.canvas, kept);
   }
+}
+
+/** Starring a value keeps it at the front, after the ones of the top row; the choice is kept over restarts. */
+export function wireLive() {
+  $('channels').addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-star]');
+    if (!button) return;
+    const id = Number(button.dataset.star), now = (prefs().favourites || []).filter((kept) => kept !== id);
+    if (button.getAttribute('aria-pressed') !== 'true') now.push(id);
+    await setPrefs({ favourites: now });
+    buildTiles();
+    paintTiles(true);
+  });
 }
 
 // choosing more channels than the standard ones

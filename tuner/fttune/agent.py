@@ -1,10 +1,10 @@
 """What an agent can ask of the running app: what the page shows, as plain answers.
 
 These go through the app's local HTTP interface, because the app is what holds the connection
-to the unit. Almost everything here reads. Four tools change the tune the unit runs (change_table,
+to the ECU. Almost everything here reads. Four tools change the tune the ECU runs (change_table,
 change_setting, undo_change, put_back_changes): only after a person has switched that on in the app,
-only within limits, and only in the unit's working memory; any table and any setting, unless that person
-kept them to some tables. Nothing here writes the unit's flash, sends a tune file or selects a map.
+only within limits, and only in the ECU's working memory; any table and any setting, unless that person
+kept them to some tables. Nothing here writes the ECU's flash, sends a tune file or selects a map.
 
 The docstrings of the tool methods are what an agent is told about each tool.
 """
@@ -20,11 +20,11 @@ DEFAULT_URL = "http://127.0.0.1:8765"
 LONGEST_SAMPLE_S = 60.0
 FRESH_S = 2.0
 
-_SOURCES = {"none": "nothing open", "file": "map file", "demo": "simulated unit", "usb": "unit on USB"}
+_SOURCES = {"none": "nothing open", "file": "map file", "demo": "simulated ECU", "usb": "unit on USB"}
 _NOTES = {
-    "none": "Nothing is open. fttune has to be started with a unit, with --demo, or with --map FILE.",
+    "none": "Nothing is open. fttune has to be started with an ECU, with --demo, or with --map FILE.",
     "file": "A map file on its own: its tables can be read, there are no live values.",
-    "demo": "This is a simulated unit running a made-up engine: its live values are not measurements. "
+    "demo": "This is a simulated ECU running a made-up engine: its live values are not measurements. "
             "edit_status says whether its tables can be changed.",
     "usb": "A real engine control unit. edit_status says whether its tables can be changed; everything else only reads.",
 }
@@ -58,22 +58,22 @@ class App:
             raise ToolError(reason or "the app answered with error %d" % exc.code)
         except (urllib.error.URLError, OSError, ValueError):
             raise ToolError("fttune is not running at %s. Someone has to start it first (bin/fttune for the ECU on USB, "
-                            "bin/fttune --demo for a simulated unit, bin/fttune --map FILE for a map file)." % self.url)
+                            "bin/fttune --demo for a simulated ECU, bin/fttune --map FILE for a map file)." % self.url)
 
     def _connected(self):
         state = self._ask("/api/state")
         if not state["connected"]:
-            raise ToolError("No unit is connected, so there are no live values. %s"
+            raise ToolError("No ECU is connected, so there are no live values. %s"
                             % (state["problem"] or _NOTES[state["source"]]))
         return state
 
     # ---- the tools ---------------------------------------------------------------------------------
 
     def status(self):
-        """What fttune has open right now: a unit on USB, a simulated unit, or a map file on its own.
+        """What fttune has open right now: an ECU on USB, a simulated ECU, or a map file on its own.
 
-        Gives the unit's product, firmware version and number of map slots, the map file if there is
-        one, which map slot is in use (counted from 1, as on the unit's screen), and how many live
+        Gives the ECU's product, firmware version and number of map slots, the map file if there is
+        one, which map slot is in use (counted from 1, as on the ECU's screen), and how many live
         values arrive per second. Call this first: the note says whether the live values are real
         measurements or come from a simulation.
         """
@@ -93,9 +93,11 @@ class App:
 
         ``search`` narrows the list to tables whose title or feature contains that text. Use the parameter
         number with read_table. ``feature`` and ``menu`` say where FT Manager's menu puts the table.
-        ``in_use`` is false when a setting of the tune means the table is not used (``why`` names the
-        setting), true when a setting says it is, and null when that is not known. Only the six main
-        tables have hand-written titles and units; other titles are FuelTech's internal names.
+        ``in_use`` is false when FT Manager's own rules say the table is not used with the tune as it is
+        (``why`` names the setting): changing such a table changes nothing the engine does, and change_table
+        refuses it unless the person allowed it in fttune's preferences. It is true when the rules say the
+        table is used, and null when that is not known. Titles and the units of the axes are FT Manager's own,
+        read out of its program; a few tables it shows only in grids of a feature's screen have titles of ours.
         """
         wanted = search.strip().lower()
         tables = []
@@ -113,25 +115,29 @@ class App:
         """Find anything to do with some words: features (FT Manager's help text for them is searched too), tables,
         settings of the tune, live values and log files.
 
-        Every word has to be found. "extra" finds live values FT Manager's own display list leaves out,
-        "off" finds tables the tune does not use. Each result says what kind of thing it is, its name, a
-        line of context, and the key to read it with (a table's parameter, a feature's key, a channel's
-        number, a log's file name).
+        Every word has to be found. "extra" finds live values FT Manager's own display list leaves out.
+        What is not in use in the tune as it is (FT Manager would not show it) is left out, unless the person
+        chose to have it listed in fttune's preferences. Each result says what kind of thing it is, its name,
+        a line of context, and the key to read it with (a table's parameter for read_table, a page's key for
+        read_page, a channel's number, a log's file name).
         """
         found = []
         for result in self._ask("/api/search?q=%s" % urllib.parse.quote(str(query)))["results"]:
             where = urllib.parse.unquote(result["go"].split("/", 1)[1])
             key = int(where) if result["kind"] in ("table", "channel") else where
-            name = {"table": "parameter", "channel": "channel", "log": "file"}.get(result["kind"], "feature")
+            name = {"table": "parameter", "channel": "channel", "log": "file", "page": "page", "setting": "page"}.get(result["kind"], "feature")
             found.append({"kind": result["kind"], "name": result["title"], "context": result["detail"], name: key})
         return {"results": found}
 
     def list_features(self):
-        """The features of the tune the way FT Manager's menu groups them (for example "Active traction control"),
+        """An older view of the tune's features, kept for the keys it gives; list_pages and read_page show the
+        same things the way FT Manager's own screens do, and say reliably what is on.
+
+        The features of the tune the way FT Manager's menu groups them (for example "Active traction control"),
         with how many tables each has and whether the tune has it switched on.
 
         ``on`` is true or false where a setting of the tune says so, and null where fttune has no rule for
-        the feature or the settings are not known. A unit's settings are read from it in the background after
+        the feature or the settings are not known. An ECU's settings are read from it in the background after
         it connects, which takes some seconds; ``settings_known`` says whether they are there yet. Use the
         ``feature`` key with read_feature.
         """
@@ -159,13 +165,112 @@ class App:
                 "tables": [{"parameter": t["parameter"], "title": t["title"], "in_use": t["in_use"], "why": t["why"]}
                            for t in page["tables"]]}
 
-    def find_settings(self, search):
+    def list_pages(self, include_off=False):
+        """The tune the way FT Manager lays it out: every entry of its menu that has settings or tables, sorted
+        under plain headings (Fuel, Ignition, Idle, Engine, Boost, ...).
+
+        Each entry: ``page`` (the key for read_page, where it has settings), ``name``, ``heading``, ``under`` (the
+        entry it sits under, if any), ``table`` (a parameter for read_table, where it is a table), and ``on``.
+        ``on`` is FT Manager's own rule for whether it shows the entry with the tune as it is: an entry that is
+        off does nothing in the engine (a table by TPS while the main map is by MAP, the pages of a feature
+        that is switched off). Entries that are off are left out unless ``include_off``; then ``why`` says which
+        setting keeps them off. Features are switched on and off on the page "nodeConfigMapOptions" (Map options).
+        """
+        listed = []
+
+        def walk(entries, heading, above=None):
+            for entry in entries:
+                if entry["off"] and not include_off:
+                    continue
+                found = {"name": entry["name"], "heading": heading, "on": not entry["off"]}
+                if above:
+                    found["under"] = above
+                if entry.get("page"):
+                    found["page"] = entry["id"]
+                if entry.get("table") is not None:
+                    found["table"] = entry["table"]
+                if entry["off"]:
+                    found["why"] = entry.get("why")
+                if "page" in found or "table" in found:
+                    listed.append(found)
+                walk(entry.get("items", []), heading, entry["name"])
+
+        state = self._ask("/api/state")
+        for heading in state.get("menu") or []:
+            walk(heading["items"], heading["name"])
+        return {"settings_known": state["features_known"], "count": len(listed), "entries": listed}
+
+    def read_page(self, page):
+        """One page of settings by its key from list_pages, as FT Manager's own screen for it: its blocks, and in
+        each block the fields with FT Manager's label, the value in the tune, the ECU, and the choices where
+        it is one of several.
+
+        Each field has a ``path``: that is what change_setting takes, with the value written as ``value`` is
+        (true or false, a number, or the ``value`` of one of ``choices``). ``usable`` is false where FT Manager
+        would not let the field be changed with the tune as it is, and ``why`` names the setting it waits for:
+        such a field does nothing until then. ``tables`` are the page's tables with whether each is in use.
+        ``on`` false means the whole feature is off; ``switch`` is the setting that switches it on.
+        """
+        try:
+            found = self._ask("/api/page?entry=%s" % urllib.parse.quote(str(page)))
+        except ToolError as exc:
+            if str(exc) == "no such page":
+                raise ToolError("This tune has no page %s. list_pages gives the keys." % page)
+            raise
+
+        def fields(block, off, why):
+            rows = ([dict(block["switch"], label="Enabled")] if block.get("switch") else []) + block["rows"]
+            out = []
+            for row in rows:
+                field = {"label": row["label"], "path": row["path"], "value": row["value"]}
+                if row.get("unit"):
+                    field["unit"] = row["unit"]
+                if row.get("options"):
+                    field["choices"] = [{"label": option["label"], "value": option["value"]} for option in row["options"]]
+                for limit in ("min", "max"):
+                    if limit in row:
+                        field[limit] = row[limit]
+                if row.get("fixed"):
+                    field["usable"], field["why"] = False, "It is shown here and not changed from here."
+                elif row.get("disabled") or off:
+                    field["usable"], field["why"] = False, row.get("why") or why
+                else:
+                    field["usable"] = True
+                out.append(field)
+            return out
+
+        def blocks(found_blocks, off, why, above=""):
+            out = []
+            for block in found_blocks:
+                now_off = off or bool(block.get("disabled"))
+                reason = block.get("why") or why
+                title = " \u203a ".join(part for part in (above, block["title"]) if part)
+                out.append({"block": title or "General", "fields": fields(block, now_off, reason)})
+                out += blocks(block.get("blocks", []), now_off, reason, title)
+            return out
+
+        answer = {"page": found["id"], "name": found["name"], "heading": found["heading"], "on": not found["off"],
+                  "blocks": blocks(found["blocks"], found["off"], found.get("why")),
+                  "tables": [{"parameter": t["parameter"], "title": t["title"], "in_use": not t["off"], "why": t["why"]}
+                             for t in found["tables"]]}
+        if found["off"]:
+            answer["why"] = found.get("why")
+        if found.get("switch"):
+            answer["switch"] = {"path": found["switch"]["path"], "value": "true" if found["switch"]["on"] else "false"}
+        return answer
+
+    def find_settings(self, search, fresh=False):
         """Find settings anywhere in the tune by the words in their names: every setting is looked at, also the many
         that no feature lists (injector data, sensors, outputs). Names are FuelTech's internal ones, often
         Portuguese or abbreviated (Bico or Inj for injector, TempoMorto or DeadTime for dead time, Vazao for
         flow, Bobina for coil, Avanco for advance), so try several short words, one at a time. Gives each
-        setting's ``path`` (what change_setting takes) and its value as stored. An empty search lists the first ones."""
-        answer = self._ask("/api/settings?search=%s" % urllib.parse.quote(str(search)))
+        setting's ``path`` (what change_setting takes) and its value as stored. An empty search lists the first ones.
+
+        The values are the ECU's settings as fttune last read them. A setting somebody changed on the ECU's own
+        screen since is not seen until they are read again: pass ``fresh=True`` for that (it takes some
+        seconds), whenever a value may have been changed on the ECU or does not fit what the engine does."""
+        answer = self._ask("/api/settings?search=%s%s" % (urllib.parse.quote(str(search)), "&fresh=1" if fresh else ""),
+                           timeout_s=90.0 if fresh else None)
         return {"settings": answer["settings"], "more_not_shown": answer["more"]}
 
     def read_table(self, parameter, fresh=False):
@@ -176,9 +281,9 @@ class App:
         For the main tables, while live values arrive, ``engine_now`` says where on the table the
         engine is: the live values along both axes, the nearest breakpoints and their cell, and
         ``table_value``, the table read at exactly that point (interpolated between the four cells
-        around it; the unit applies its own corrections on top, so this is not the final injection
-        time or advance). A table read from a unit is remembered; ``fresh`` reads it again, which
-        matters if the map was changed on the unit's own screen.
+        around it; the ECU applies its own corrections on top, so this is not the final injection
+        time or advance). A table read from an ECU is remembered; ``fresh`` reads it again, which
+        matters if the map was changed on the ECU's own screen.
         """
         try:
             table = self._ask("/api/table?parameter=%d%s" % (int(parameter), "&fresh=1" if fresh else ""))
@@ -219,10 +324,10 @@ class App:
                 "table_value": round(shaped.at(row_value, column_value), table["decimals"] + 1)}
 
     def live_values(self, search=""):
-        """The engine's live values as the unit is sending them right now: name, value and unit of each.
+        """The engine's live values as the ECU is sending them right now: name, value and unit of each.
 
         ``search`` narrows them to names containing that text. ``age_seconds`` is how old the newest
-        values are; more than a second or two means the unit stopped sending. The unit sends 47
+        values are; more than a second or two means the ECU stopped sending. The ECU sends 47
         standard values; list_channels and watch_channels add others.
         """
         state, frame = self._connected(), self._ask("/api/frame")
@@ -254,7 +359,7 @@ class App:
         wanted = [int(i) for i in channels] if channels else state["vitals"]
         unknown = [i for i in wanted if i not in described]
         if unknown:
-            raise ToolError("The unit is not sending channel %s. live_values lists what it sends; watch_channels adds more."
+            raise ToolError("The ECU is not sending channel %s. live_values lists what it sends; watch_channels adds more."
                             % ", ".join(str(i) for i in unknown))
         times, readings, last_age = [], {i: [] for i in wanted}, None
         started = time.monotonic()
@@ -298,10 +403,10 @@ class App:
                              for c in found[:max(1, int(limit))]]}
 
     def watch_channels(self, channels):
-        """Ask the unit to send these live values (channel numbers from list_channels) on top of the 47 standard ones.
+        """Ask the ECU to send these live values (channel numbers from list_channels) on top of the 47 standard ones.
 
         This replaces any earlier extra selection; an empty list goes back to the standard ones.
-        It changes only what the unit reports, not the tune. How many extra values a real unit
+        It changes only what the ECU reports, not the tune. How many extra values a real ECU
         will send at once is not known yet.
         """
         state = self._connected()
@@ -317,10 +422,10 @@ class App:
 
     # ---- changing the tune the unit runs ---------------------------------------------------------------
 
-    _WORKING_MEMORY = ("Changes go to the unit's working memory: the engine runs on them at once. They are not in the "
-                       "unit's flash; only a person can save them there, with the Save to unit button on fttune's page. "
-                       "A change that is not saved is taken to be gone when the ignition is switched off, but that has "
-                       "not been confirmed on a real unit.")
+    _WORKING_MEMORY = ("Changes go to the ECU's working memory: the engine runs on them at once. They are not in the "
+                       "unit's flash; only a person can save them there, with the Save to unit button on fttune's page "
+                       "(it shows whenever edit_status lists something as not kept). A change that is not saved is "
+                       "taken to be gone when the ignition is switched off, but that has not been confirmed on a real ECU.")
 
     @staticmethod
     def _cell(change, row_unit, column_unit):
@@ -338,17 +443,73 @@ class App:
         return {"%s (%s)" % (watched[i]["label"], watched[i]["unit"]) if watched[i]["unit"] else watched[i]["label"]:
                 frame["values"][str(i)] for i in state["vitals"] if i in watched and str(i) in frame["values"]}
 
+    _SCOPE = ("Channel names are a guess (FT Manager asks the ECU for no particular inputs), and values are what FT "
+              "Manager would show, taken to be volts. Times count through the scans as if they followed each other; "
+              "whether they do is not known.")
+
+    def scope(self, seconds=1.0, rate=50000):
+        """Take a capture with the ECU's own oscilloscope: its trigger inputs as the ECU itself samples them, raw,
+        before it makes teeth and rpm of them. This is FT Manager's oscilloscope screen. Use it to see why the
+        unit loses sync: how tall each tooth is, whether teeth are missing between two gaps of the wheel, noise.
+
+        ``seconds``: 0.05 to 5. ``rate``: samples a second, one of 1000, 2500, 5000, 10000, 25000, 50000, 100000,
+        250000, 500000. Take ten or more samples a tooth: a 60-2 wheel gives 1000 teeth a second at 1000 rpm, so
+        50000 is good up to about 5000 rpm.
+
+        For the time of the capture the ECU is in another mode: no live values come, and fttune asks it nothing
+        else. On a real ECU this had never been tried when the tool was written, so: the first capture is
+        refused unless the engine is stopped (ignition on), to see the ECU go into the mode and come out of it;
+        after that take them with the car standing, out of gear, never while it is driven. A person has to
+        have switched agents on in fttune. If ``unit_left_the_mode`` is false, or live values do not come back,
+        tell the person at once: the ignition has to be switched off and on.
+
+        Returns, for each of the two channels, its range and what there is of a toothed wheel in it: teeth
+        counted, the time from tooth to tooth, how tall the teeth are (peak and trough: lowest, median,
+        highest), the five weakest teeth, where the wheel's gap came by, the teeth between two gaps (58 on a
+        60-2 wheel when none is lost) and the rpm of each turn. The samples themselves: scope_window.
+        If ``scans`` is 0 the ECU sent something fttune could not read as its oscilloscope's: pass
+        ``first_bytes`` and the byte counts on, they are what is needed to work out why.
+        """
+        if not 0.05 <= float(seconds) <= 5.0:
+            raise ToolError("A capture takes from 0.05 to 5 seconds.")
+        answer = self._ask("/api/agent/scope", {"seconds": float(seconds), "rate": int(rate)}, timeout_s=float(seconds) + 30.0)
+        return self._scope_answer(answer)
+
+    def scope_window(self, start_ms=0.0, length_ms=50.0, points=400):
+        """Samples of the latest oscilloscope capture: from ``start_ms`` for ``length_ms``, both channels.
+
+        At most ``points`` places a channel (up to 4000). Where the stretch holds more samples than that, each
+        place gives the lowest and the highest sample of its part (``low`` and ``high``), so that no peak is
+        lost; otherwise ``values`` are the samples themselves, ``step_ms`` apart. Take a short stretch around a
+        time that scope's summary points at (a weak tooth, a gap) to see single teeth."""
+        points = max(10, min(4000, int(points)))
+        answer = self._ask("/api/scope?start=%s&length=%s&points=%d" % (float(start_ms), float(length_ms), points))
+        return dict(self._scope_answer(answer), window=answer.get("window"))
+
+    def _scope_answer(self, answer):
+        found = {"taken": answer["taken"], "samples_a_second": answer["rate"], "seconds": answer["seconds"],
+                 "samples": answer["samples"], "scans": answer["scans"], "unit_left_the_mode": answer["left"],
+                 "engine_was_stopped": answer["engine_stopped"], "channels": answer["channels"],
+                 "bytes": answer["bytes"], "bytes_not_understood": answer["bytes_not_understood"], "note": self._SCOPE}
+        found["unbroken_runs"] = answer["unbroken_runs"]        # scans whose time stamps follow on are read as one run
+        found["first_scans"] = answer["first_scans"]
+        if "first_bytes" in answer:
+            found["first_bytes"] = answer["first_bytes"]
+        return found
+
     def edit_status(self):
         """Whether the tools that change the tune (change_table, undo_change, put_back_changes) can be used right now.
 
         ``can_change`` is true only after a person has switched it on in fttune (it is off at every start, and
-        off again whenever the unit was away); ``why_not`` says what is missing. With ``any_table`` every table
+        off again whenever the ECU was away); ``why_not`` says what is missing. With ``any_table`` every table
         of the tune may be changed (list_tables gives them); otherwise ``tables`` are the only ones.
         ``limits`` says how far one cell may be moved (the person chooses the level): in one change, and in
         all, counted from
         what the table held before the changes (per cent of the cell's value; degrees for ignition tables).
-        ``changes_not_kept`` lists every cell that differs from that, whoever changed it. Read this before
-        changing anything, and again whenever a change is refused.
+        ``changes_not_kept`` lists every cell that differs from that, whoever changed it, and
+        ``settings_not_kept`` every setting: what is in the ECU's working memory and not saved to its flash.
+        Changes that were never saved are found again when fttune is restarted or the ECU comes back, as long
+        as the ECU still holds them. Read this before changing anything, and again whenever a change is refused.
         """
         state = self._ask("/api/state")
         agent, titles = state["agent"], {t["parameter"]: t["title"] for t in state["tables"]}
@@ -357,11 +518,11 @@ class App:
         if not agent["can"]:
             why = agent["why"]
         elif not agent["on"]:
-            why = ("Changing the unit's tables is not switched on for agents. A person switches it on in fttune's menu "
+            why = ("Changing the ECU's tables is not switched on for agents. A person switches it on in fttune's menu "
                    "(Let an agent change tables).")
         elif state.get("viewing"):
-            why = ("A tune file is open on the page, so the tables on show are that file's and not the unit's. Someone "
-                   "has to go back to the unit's tune on the page first.")
+            why = ("A tune file is open on the page, so the tables on show are that file's and not the ECU's. Someone "
+                   "has to go back to the ECU's tune on the page first.")
         limits = agent["limits"]
         if limits.get("free"):
             how_far = {"level": "free", "how": "Nothing limits how far a cell is moved. Only a person can have chosen this."}
@@ -380,6 +541,8 @@ class App:
                 "changes_not_kept": [{"parameter": c["parameter"], "table": c["what"], "row_value": c["row_value"],
                                       "column_value": c["column_value"], "before": c["before"], "after": c["after"]}
                                      for c in state["edit"]["changes"] if c["kind"] == "cell"] if state["edit"]["live"] else [],
+                "settings_not_kept": [{"setting": c["path"], "before": c["before"], "after": c["after"]}
+                                      for c in state["edit"]["changes"] if c["kind"] == "setting"] if state["edit"]["live"] else [],
                 "source": _SOURCES[state["source"]], "note": self._WORKING_MEMORY}
 
     def change_table(self, parameter, cells=None, operation=None, value=None, along=None, rows=None, columns=None):
@@ -392,7 +555,7 @@ class App:
         ``operation``: "set", "add", "subtract" or "multiply" with ``value``; "interpolate" with ``along``
         "rows", "columns" or "both" (straight lines between the outermost chosen cells, measured along the
         table's real axis values); "smooth" (each chosen cell moves towards its four neighbours). Either every
-        chosen cell is changed or none. The unit is asked for the table again afterwards and what it holds is
+        chosen cell is changed or none. The ECU is asked for the table again afterwards and what it holds is
         compared with what was sent.
 
         It is refused, with the reason, unless edit_status says ``can_change``; for a table outside the ones
@@ -408,8 +571,8 @@ class App:
                                                  "value": value, "along": along, "rows": rows, "columns": columns})
         moved = sum(1 for c in answer["changed"] if c.get("by_unit"))
         note = self._WORKING_MEMORY if not moved else (
-            "The unit keeps this table in a form of its own: %d cell%s you did not name moved with the ones you changed "
-            "(marked moved_by_unit). ``after`` is what the unit holds now. " % (moved, "" if moved == 1 else "s") + self._WORKING_MEMORY)
+            "The ECU keeps this table in a form of its own: %d cell%s you did not name moved with the ones you changed "
+            "(marked moved_by_unit). ``after`` is what the ECU holds now. " % (moved, "" if moved == 1 else "s") + self._WORKING_MEMORY)
         return {"table": answer["table"], "parameter": int(parameter), "cells_changed": answer["cells"],
                 "value_unit": answer.get("value_unit"),
                 "changed": [dict(self._cell(c, answer.get("row_unit"), answer.get("column_unit")),
@@ -440,7 +603,7 @@ class App:
                 int(parameter), ",".join(str(int(number)) for number in channels), min(600.0, float(seconds))))
         except ToolError as exc:
             if "no such table" in str(exc):
-                raise ToolError("The unit has no table %s. list_tables gives the parameter numbers." % parameter)
+                raise ToolError("The ECU has no table %s. list_tables gives the parameter numbers." % parameter)
             raise
         row_unit, column_unit = seen["row_axis"]["unit"], seen["column_axis"]["unit"]
         row_name = row_unit if row_unit and row_unit != column_unit else "row_value"
@@ -457,20 +620,29 @@ class App:
                 "note": "A lambda sensor lags behind the engine, and a cell with few readings says little."}
 
     def change_setting(self, setting, value):
-        """Change one setting of the tune the engine is running on: a number, or a switch (true or false). The
-        engine uses the new value at once.
+        """Change one setting of the tune the engine is running on: a number, a switch (true or false), or one of
+        a setting's named choices. The engine uses the new value at once.
 
         ``setting`` is the ``path`` of a setting as read_feature lists it (for example "Config/IdlePID_KP");
-        ``value`` is given the way read_feature shows values. What goes to the unit is worked out by FuelTech's
-        own code: a byte or two of one of the unit's blocks of settings, the rest of the block as the unit has
-        it. The block is read back afterwards and compared. It takes a second or two. Settings with named
-        choices cannot be changed yet.
+        ``value`` is given the way read_feature shows values. What goes to the ECU is worked out by FuelTech's
+        own code: a byte or two of one of the ECU's blocks of settings, the rest of the block as the ECU has
+        it. The block is read back afterwards and compared. It takes a second or two.
+
+        A named choice is given by its name exactly as the tune writes it (FuelTech's own names, often
+        Portuguese: "Subida" and "Descida" are a rising and a falling edge). FuelTech's code decides whether
+        there is such a name; the names a setting has are not listed anywhere here, so take them from settings
+        of the same kind or from the person. Such settings mostly say how the engine is wired (sensor edges,
+        types, outputs): only on the person's word, and with the engine stopped.
+
+        If the answer has before equal to after, the ECU held that value already (it was set on the ECU's own
+        screen) and nothing was written. If it says the setting was changed on the ECU meanwhile, fttune's copy
+        was behind: it reads the settings again by itself, so look the setting up again and repeat the change.
 
         The limits level of edit_status applies: a number moves by that percent of itself at a time, or by one
         step of its last digit if that is more (so 3 can go to 4), and by the level's total from where it
-        started; at the careful level switches are left alone; at the free level there is no limit.
-        Returns the value before and after and the main engine values at that moment. undo_change and
-        put_back_changes take it back.
+        started; at the careful level switches and named choices are left alone; at the free level there is
+        no limit. Returns the value before and after and the main engine values at that moment. undo_change
+        and put_back_changes take it back.
         """
         if isinstance(value, bool):
             value = "true" if value else "false"
@@ -479,7 +651,7 @@ class App:
                 "engine_now": answer["engine"], "changes_not_saved": answer["not_kept"], "note": self._WORKING_MEMORY}
 
     def undo_change(self):
-        """Take the latest change to the unit's tune back, on the unit (whoever made it: these tools or a person
+        """Take the latest change to the ECU's tune back, on the ECU (whoever made it: these tools or a person
         on the page). Says which table or setting it was, or that there was nothing to take back. Can be called
         again for the change before it."""
         answer = self._ask("/api/agent/undo", {})
@@ -496,13 +668,13 @@ class App:
     def add_note(self, text):
         """Write down, for whoever works on this car next (a later session of yours included), one thing worth
         knowing: a finding with its numbers, a change and the reason for it, something that did not work. One or
-        two sentences; the date is added. It needs no switch: it changes nothing on the unit."""
+        two sentences; the date is added. It needs no switch: it changes nothing on the ECU."""
         answer = self._ask("/api/agent/note", {"text": str(text)})
         return {"written": True, "kept_in": answer["file"]}
 
     def put_back_changes(self):
-        """Put every changed table and setting of the unit back as it was before the changes (or as a person last
-        saved it), on the unit, at once. Use it when the engine runs worse than before and it is not clear which change did it."""
+        """Put every changed table and setting of the ECU back as it was before the changes (or as a person last
+        saved it), on the ECU, at once. Use it when the engine runs worse than before and it is not clear which change did it."""
         answer = self._ask("/api/agent/revert", {})
         return {"put_back": answer["put_back"], "cells_still_changed": answer["not_kept"]}
 
@@ -529,7 +701,7 @@ class App:
                          for entry in listed["logs"]]}
 
     def read_log(self, file):
-        """What one log holds: the unit and firmware that recorded it, when, how long, the name of the tune stored
+        """What one log holds: the ECU and firmware that recorded it, when, how long, the name of the tune stored
         with it, and every recorded channel with its unit, how often it was sampled, and its lowest and highest value.
 
         Times are seconds on the log's own clock. Zero is where FT Manager puts it (for a drag run, the
@@ -575,7 +747,7 @@ class App:
         """Where on a table the engine was during a log, and what one channel read there: the usual way to judge a
         fuel or ignition table against a log (for instance lambda over the main fuel table).
 
-        The table is taken from the tune stored inside the log, which is the one that was in the unit when it
+        The table is taken from the tune stored inside the log, which is the one that was in the ECU when it
         was recorded. For every reading of ``channel`` (between ``start`` and ``end`` seconds, if given) the
         nearest cell is found from the values along the table's two axes at that moment. Per visited cell:
         its row and column values, what the table holds there, how many readings and seconds the engine

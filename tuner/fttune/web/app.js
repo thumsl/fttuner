@@ -1,13 +1,16 @@
 // fttune, the page
 // The page: its views, its theme, the loop that draws live values, and wiring everything up at the start.
 
-import { $, api, app, esc, isDark, readColours, store } from './core.js';
+import { $, api, app, isDark, PAGE, readColours, store } from './core.js';
 import { paintNumbers, refresh, renderConnection } from './connection.js';
-import { buildTableList, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, paintCursor, renderTable, showFeature, showTable, showTooltip } from './tables.js';
+import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
+import { showPage, wirePages } from './pages.js';
+import { openPrefs, wireDialogs } from './dialogs.js';
+import { openScope, wireScope } from './scope.js';
 import { drawSurface, surface } from './charts.js';
 import { afterEdit, sendEdit, wirePick } from './editing.js';
-import { menuAct, wireMenu } from './menu.js';
-import { buildTiles, openPicker, paintTiles, pickerChanged, record, renderDebug, renderPicker } from './live.js';
+import { menuAct, notify, wireMenu } from './menu.js';
+import { buildTiles, openPicker, paintTiles, pickerChanged, record, renderDebug, renderPicker, wireLive } from './live.js';
 import { drawStrips, fetchLogSeries, logs, openLogs, wireLogs } from './logs.js';
 import { wireSpot } from './search.js';
 import { wireSend } from './sending.js';
@@ -37,7 +40,7 @@ export function listen() {
     app.frame = frame;
     app.frames += 1;
     record(frame);
-    // the unit's tune was changed, or what an agent may do, and not from this page: show it
+    // the ECU's tune was changed, or what an agent may do, and not from this page: show it
     if (app.info && frame.revision !== undefined && frame.revision !== app.revision) {
       app.revision = frame.revision;
       afterEdit();
@@ -50,14 +53,15 @@ export function listen() {
 
 export function route() {
   const [name, argument] = window.location.hash.slice(1).split('/');
-  app.view = name === 'feature' ? 'tables' : ['tables', 'live', 'logs', 'dash'].includes(name) ? name : 'tables';
-  for (const view of ['tables', 'live', 'logs', 'dash']) $(`view-${view}`).hidden = view !== app.view;
+  app.view = name === 'page' || name === 'feature' ? 'tables' : ['tables', 'live', 'logs', 'scope', 'dash'].includes(name) ? name : 'tables';
+  for (const view of ['tables', 'live', 'logs', 'scope', 'dash']) $(`view-${view}`).hidden = view !== app.view;
+  document.body.dataset.view = app.view;                 // (the row of main values is left out where the page shows them itself)
   if (app.view === 'dash') openDash(argument); else closeDash();
   for (const link of document.querySelectorAll('.views a')) {
     if (link.dataset.view === app.view) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   }
-  if (app.view === 'tables' && app.info && name === 'feature') {
-    showFeature(decodeURIComponent(argument || ''));
+  if (app.view === 'tables' && app.info && name === 'page') {
+    showPage(decodeURIComponent(argument || ''));
   } else if (app.view === 'tables' && app.info) {
     const listed = app.info.tables;
     const asked = Number(argument);
@@ -77,6 +81,7 @@ export function route() {
     paintTiles(true);
   }
   if (app.view === 'logs') openLogs(argument ? decodeURIComponent(argument) : null);
+  if (app.view === 'scope') openScope();
 }
 
 export function themeChanged() {
@@ -118,14 +123,15 @@ export async function start() {
   // in a narrow window the list of tables is what the search field opens, over the table (see the style sheet)
   const side = document.querySelector('#view-tables .sidebar');
   $('table-search').addEventListener('focus', () => side.classList.add('open'));
-  $('table-list').addEventListener('click', (event) => { if (event.target.closest('button[data-parameter], button[data-feature], a')) side.classList.remove('open'); });
+  $('table-list').addEventListener('click', (event) => { if (event.target.closest('button[data-parameter], button[data-page], a')) side.classList.remove('open'); });
+  $('list-off').addEventListener('click', (event) => { if (event.target.closest('[data-prefs]')) openPrefs(); });
   document.addEventListener('mousedown', (event) => { if (!event.target.closest('#view-tables .sidebar')) side.classList.remove('open'); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') side.classList.remove('open'); });
   $('table-list').addEventListener('click', (event) => {
     const table = event.target.closest('button[data-parameter]');
     if (table) { window.location.hash = `#tables/${table.dataset.parameter}`; return; }
-    const page = event.target.closest('button[data-feature]');
-    if (page) { window.location.hash = `#feature/${encodeURIComponent(page.dataset.feature)}`; return; }
+    const page = event.target.closest('button[data-page]');
+    if (page) { window.location.hash = `#page/${encodeURIComponent(page.dataset.page)}`; return; }
     const fold = event.target.closest('button[data-fold]');
     if (fold) {
       if (!app.openBundles.delete(fold.dataset.fold)) app.openBundles.add(fold.dataset.fold);
@@ -142,7 +148,7 @@ export async function start() {
     const note = $('table-help'), box = note.querySelector('div');
     if (!note.open || box.innerHTML) return;
     try {
-      const page = await api(`/api/feature?item=${encodeURIComponent(note.dataset.item)}`);
+      const page = await api(`/api/page?entry=${encodeURIComponent(note.dataset.item)}`);
       box.innerHTML = page.help ? helpHtml(page.help) : '<p>FT Manager has no help text for this.</p>';
     } catch { box.innerHTML = '<p>The help text could not be fetched.</p>'; }
   });
@@ -162,27 +168,9 @@ export async function start() {
       window.addEventListener('mouseup', up);
     });
   }
-  $('feature-page').addEventListener('click', async (event) => {
-    const button = event.target.closest('button[data-parameter]');
-    if (button) { window.location.hash = `#tables/${button.dataset.parameter}`; return; }
-    const flip = event.target.closest('button.toggle[data-path]');
-    if (flip) { if (await sendEdit('setting', { path: flip.dataset.path, value: flip.dataset.to })) await afterEdit(); return; }
-    const number = event.target.closest('b.can-edit');
-    if (!number || number.querySelector('input')) return;
-    const was = number.textContent;
-    number.innerHTML = `<input value="${esc(was)}" aria-label="New value">`;
-    const input = number.querySelector('input');
-    input.select();
-    const done = async (keep) => {
-      if (keep && input.value.trim() !== was && await sendEdit('setting', { path: number.dataset.path, value: input.value.trim() })) { await afterEdit(); return; }
-      number.textContent = was;
-    };
-    input.addEventListener('keydown', (key) => { if (key.key === 'Enter') done(true); if (key.key === 'Escape') done(false); });
-    input.addEventListener('blur', () => done(true));
-  });
   $('grid').addEventListener('dblclick', (event) => {       // a cell is changed by double-clicking it
     const cell = event.target.closest('td[data-r][data-c]');
-    if (!cell || !app.table || !app.info.edit.can || cell.querySelector('input')) return;
+    if (!cell || !app.table || !canChange() || cell.querySelector('input')) return;
     const r = Number(cell.dataset.r), c = Number(cell.dataset.c), swapped = app.swapped && app.table.rows.length > 1;
     const was = cell.textContent, typed = was.replace('\u2212', '-').replace(/,/g, '');
     hideTooltip();
@@ -259,6 +247,7 @@ export async function start() {
     event.preventDefault();
     next.focus();
     if (next.dataset.parameter) window.location.hash = `#tables/${next.dataset.parameter}`;
+    else if (next.dataset.page) window.location.hash = `#page/${encodeURIComponent(next.dataset.page)}`;
   });
   $('table-swap').addEventListener('click', () => {
     app.swapped = !app.swapped;
@@ -275,6 +264,10 @@ export async function start() {
   $('live-add').addEventListener('click', () => openPicker());
   wireSpot();
   wirePick();
+  wirePages();
+  wireDialogs();
+  wireScope();
+  wireLive();
   wireMenu();
   wireSend();
   wireDash();
@@ -285,6 +278,9 @@ export async function start() {
   $('debug').closest('details').addEventListener('toggle', renderDebug);
 
   await refresh();
+  if (app.info && app.info.page !== PAGE) {
+    notify('This page is newer than the fttune running behind it: stop fttune and start it again. Until then some of the page will not work.');
+  }
   if (!app.info) route();
   listen();
   setInterval(refresh, 2000);

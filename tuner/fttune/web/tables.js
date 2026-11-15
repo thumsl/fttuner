@@ -1,79 +1,98 @@
 // fttune, part of the page
 // The tables view: the list of tables and features, a feature's page, and a table drawn as a grid.
 
-import { $, api, app, ascending, CHART_BARE, CHART_LEAST, decimalsNeeded, esc, fmt, HEAT, inkOn, isDark, locate, rampAt, READABLE, SMALLEST, TRAIL, valueAt, withUnit } from './core.js';
+import { $, api, app, ascending, CHART_BARE, CHART_LEAST, decimalsNeeded, esc, fmt, HEAT, inkOn, isDark, locate, prefs, rampAt, READABLE, SMALLEST, TRAIL, valueAt, withUnit } from './core.js';
 import { liveIsFresh } from './connection.js';
 import { drawSurface, ordinalColour, pull, renderLines } from './charts.js';
-import { dropPick, paintTools, pick, settingValue } from './editing.js';
+import { dropPick, paintTools, pick } from './editing.js';
 import { working } from './menu.js';
 import { matches } from './search.js';
 
 export const TAGS = {
-  off: (why) => `<span class="tag" title="${esc(why || 'Not in use in this tune')}">off</span>`,
+  off: (why) => `<span class="tag off" title="${esc(why || 'Not in use in this tune')}">off</span>`,
   extra: '<span class="tag" title="FT Manager’s own display list leaves this value out">extra</span>',
 };
 
-export function tableButton(table, label) {
-  const off = table.in_use === false;
-  return `<button type="button" data-parameter="${table.parameter}"${off ? ' class="unused"' : ''} title="${esc(off ? table.why : table.key)}"` +
-    `${table.parameter === app.parameter ? ' aria-current="true"' : ''}>${esc(label)}${off ? TAGS.off(table.why) : ''}</button>`;
+/** Whether a table of the tune on show is in use (what is not is listed and changed only when a person chose so). */
+export const tableOff = (parameter) => Boolean(app.info && (app.info.tables.find((t) => t.parameter === parameter) || {}).in_use === false);
+
+/** The list as the app gives it, or, from a program older than this page, the tables alone under their old headings. */
+function menuOf(info) {
+  if (info.menu && info.menu.length) return info.menu;
+  const headings = new Map();
+  for (const table of info.tables) {
+    const name = table.main ? 'Main tables' : table.group || 'Other';
+    if (!headings.has(name)) headings.set(name, []);
+    headings.get(name).push({ id: `t${table.parameter}`, name: table.title, table: table.parameter, off: table.in_use === false, why: table.why });
+  }
+  return [...headings].map(([name, items]) => ({ name, items }));
 }
 
-/** The tables the way FT Manager's menu groups them. Menus and features only fold; tables and overviews open. */
+/** What of an entry is listed: itself with what is under it, leaving out what is off (unless that is to be listed)
+ *  and what the filter does not match. Null if nothing of it is left. */
+function listed(item, filter, offToo, above) {
+  if (item.off && !offToo) return null;
+  const hit = !filter || matches(filter, [item.name, above || ''], item.off ? ['off'] : []);
+  const under = (item.items || []).map((inner) => listed(inner, hit ? '' : filter, offToo, item.name)).filter(Boolean);
+  const own = item.table != null || item.page;
+  if (!under.length && !(own && hit)) return null;
+  return { ...item, items: under, shown: own && hit };
+}
+
+/** How many things to open an entry holds: its page, its table, and those of what is under it. */
+const count = (item) => (item.shown && (item.page || item.table != null) ? 1 : 0) + item.items.reduce((sum, inner) => sum + count(inner), 0);
+
+const holdsCurrent = (item) => (item.table != null && item.table === app.parameter && app.entry == null) ||
+  (item.page && item.id === app.entry) || item.items.some(holdsCurrent);
+
+function leaf(item, label) {
+  const here = item.table != null ? item.table === app.parameter && app.entry == null : item.id === app.entry;
+  const target = item.table != null ? `data-parameter="${item.table}"` : `data-page="${esc(item.id)}"`;
+  return `<button type="button" ${target}${item.off ? ' class="unused"' : ''} title="${esc(item.off ? item.why || 'Not in use in this tune' : label)}"` +
+    `${here ? ' aria-current="true"' : ''}><span class="name">${esc(label)}</span>${item.off ? TAGS.off(item.why) : ''}</button>`;
+}
+
+function entryHtml(item, filter) {
+  const things = count(item);
+  // one thing to open and nothing else: the entry is that thing, with nothing to unfold
+  if (!item.items.length) return leaf(item, item.name);
+  if (things === 1) {
+    const only = item.shown ? item : (function find(at) { return at.shown && (at.page || at.table != null) ? at : at.items.map(find).find(Boolean); })(item);
+    return leaf({ ...only, off: only.off }, item.name);
+  }
+  const open = Boolean(filter) || app.openBundles.has(item.id), holds = holdsCurrent(item);
+  let html = `<button type="button" class="bundle${item.off ? ' unused' : ''}${!open && holds ? ' holds' : ''}" data-fold="${esc(item.id)}" title="${esc(item.off ? item.why || '' : item.name)}" aria-expanded="${open}">` +
+    `<span class="name">${esc(item.name)}</span><span class="quiet">${things}</span>${item.off ? TAGS.off(item.why) : ''}<span class="twist"></span></button>`;
+  if (open) {
+    const own = item.shown && item.page ? leaf({ ...item, items: [] }, 'Settings') : item.shown && item.table != null ? leaf({ ...item, items: [] }, item.name) : '';
+    html += `<div class="members">${own}${item.items.map((inner) => entryHtml(inner, filter)).join('')}</div>`;
+  }
+  return html;
+}
+
+/** The list: our headings, under them FT Manager's entries. Headings and entries with more than one thing fold;
+ *  what is not in use in this tune is left out unless the preferences say to list it. */
 export function buildTableList() {
   const filter = $('table-search').value.trim().toLowerCase();
-  const info = app.info, tables = info ? info.tables : [], features = info ? info.features : [];
-  const wanted = tables.filter((t) => String(t.parameter) === filter ||
-    matches(filter, [t.title, t.key, t.feature, t.group], t.in_use === false ? ['off'] : []));
-  const offLast = (list) => list.slice().sort((a, b) => Number(a.in_use === false) - Number(b.in_use === false));
-  const menu = (name, count, inner, holds) => {
-    const open = Boolean(filter) || !app.closedGroups.has(name);
-    // folded with the open item inside: the label carries the mark, so one still sees where one is
-    return `<button type="button" class="group${!open && holds ? ' holds' : ''}" data-group="${esc(name)}" aria-expanded="${open}"><span class="name">${esc(name)}</span><span class="quiet">${count}</span><span class="twist"></span></button>` +
-      (open ? `<div class="inside">${inner}</div>` : '');
-  };
-  let html = '';
-  const main = wanted.filter((t) => t.main);
-  if (main.length) html += menu('Main tables', main.length, offLast(main).map((t) => tableButton(t, t.title)).join(''), main.some((t) => t.parameter === app.parameter));
-  const members = new Map();
-  for (const table of wanted) {
-    const key = table.bundle || '';
-    if (!members.has(key)) members.set(key, []);
-    members.get(key).push(table);
+  const info = app.info, offToo = prefs().show_off;
+  let html = '', hidden = 0;
+  const offIn = (item) => (item.off && (item.page || item.table != null) ? 1 : 0) + (item.items || []).reduce((sum, inner) => sum + offIn(inner), 0);
+  for (const heading of info ? menuOf(info) : []) {
+    if (!offToo) hidden += heading.items.reduce((sum, item) => sum + offIn(item), 0);
+    const items = heading.items.map((item) => listed(item, filter, offToo)).filter(Boolean);
+    if (!items.length) continue;
+    const open = Boolean(filter) || !app.closedGroups.has(heading.name), holds = items.some(holdsCurrent);
+    html += `<button type="button" class="group${!open && holds ? ' holds' : ''}" data-group="${esc(heading.name)}" aria-expanded="${open}"><span class="name">${esc(heading.name)}</span><span class="quiet">${items.reduce((sum, item) => sum + count(item), 0)}</span><span class="twist"></span></button>` +
+      (open ? `<div class="inside">${items.map((item) => entryHtml(item, filter)).join('')}</div>` : '');
   }
-  const menus = new Map(), alone = new Map();          // alone: how many features with tables each menu has
-  for (const feature of features) if (members.has(feature.key || '')) alone.set(feature.group, (alone.get(feature.group) || 0) + 1);
-  for (const feature of features) {
-    const key = feature.key || '', inside = members.get(key);
-    if (!inside) continue;
-    if (!menus.has(feature.group)) menus.set(feature.group, { html: '', count: 0, holds: false });
-    const into = menus.get(feature.group);
-    into.count += inside.length;
-    const holds = inside.some((t) => t.parameter === app.parameter) || (app.feature === key && app.parameter == null);
-    into.holds = into.holds || holds;
-    if (feature.tables === 1 && !feature.settings) { into.html += tableButton(inside[0], feature.name); continue; }   // one table and nothing else: it is that table
-    if (alone.get(feature.group) === 1) {              // the only feature of its menu: no second level with the same name
-      const here = app.feature === key && app.parameter == null;
-      into.html += (key && feature.settings ? `<button type="button" data-feature="${esc(key)}"${here ? ' aria-current="true"' : ''}>Settings</button>` : '') +
-        offLast(inside).map((t) => tableButton(t, t.title)).join('');
-      continue;
-    }
-    const off = feature.on === false;
-    const open = Boolean(filter) || app.openBundles.has(key);
-    into.html += `<button type="button" class="bundle${off ? ' unused' : ''}${!open && holds ? ' holds' : ''}" data-fold="${esc(key)}" title="${esc(feature.name)}" aria-expanded="${open}">` +
-      `<span class="name">${esc(feature.name)}</span><span class="quiet">${inside.length}</span>${off ? TAGS.off('Switched off in this tune') : ''}<span class="twist"></span></button>`;
-    if (open) {
-      const here = app.feature === key && app.parameter == null;
-      // a page of its own only where there are settings to show; a feature that is just tables is just its tables
-      const overview = key && feature.settings ? `<button type="button" data-feature="${esc(key)}"${here ? ' aria-current="true"' : ''}>Settings</button>` : '';
-      into.html += `<div class="members">${overview}${offLast(inside).map((t) => tableButton(t, t.title)).join('')}</div>`;
-    }
-  }
-  for (const [name, into] of menus) html += menu(name, into.count, into.html, into.holds);
-  if (!wanted.length) {
-    html = `<p class="none">${tables.length ? 'No table or feature matches.' : 'No tune is open, so there are no tables to show.'}</p>`;
+  if (!html) {
+    html = `<p class="none">${info && info.tables.length ? 'No table or page matches.' : 'No tune is open, so there is nothing to list.'}</p>`;
   }
   $('table-list').innerHTML = html;
+  // what is left out is said, in one quiet line, with the way to it
+  const note = $('list-off');
+  note.hidden = offToo || !hidden;
+  note.innerHTML = hidden ? `${hidden} not in use here are left out. <a href="#page/nodeConfigMapOptions">Switch features on</a> · <button type="button" class="link" data-prefs>list them</button>` : '';
 }
 
 /** FT Manager's help page for a feature: FuelTech's words, shown as such. */
@@ -86,7 +105,7 @@ export function markCurrentTable() {
   buildTableList();
 }
 
-/** Clear the stage: whatever was on it (a table, a feature page) is taken down. */
+/** Clear the stage: whatever was on it (a table, a page of settings) is taken down. */
 export function clearStage() {
   app.trail = [];
   app.track = false;
@@ -99,56 +118,22 @@ export function clearStage() {
   $('table-readout').textContent = '';
   $('table-crumb').textContent = '';
   $('table-note').hidden = true;
-  $('table-sub').hidden = true;                       // only a feature's page has a line under its name
+  $('table-sub').hidden = true;                       // only a page of settings has a line under its name
   $('table-sub').textContent = '';
   $('table-title').removeAttribute('title');
   $('table-help').hidden = true;
   $('table-help').open = false;
   $('grid-wrap').hidden = $('table-tools').hidden = $('cell-tools').hidden = $('feature-page').hidden = $('table-empty').hidden = true;
+  $('grid-wrap').classList.remove('unused');
   hideTooltip();
 }
 
-export async function showFeature(key) {
-  app.feature = key;
-  app.parameter = null;
-  app.table = null;
-  dropPick();
-  app.openBundles.add(key);
-  buildTableList();
-  let page = null;
-  try { page = await api(`/api/feature?item=${encodeURIComponent(key)}`); } catch { /* said below */ }
-  if (app.feature !== key || app.parameter != null) return;          // something else was picked meanwhile
-  clearStage();
-  if (!page) {
-    $('table-title').textContent = 'Tables';
-    $('table-sub').textContent = '';
-    $('table-empty').hidden = false;
-    $('table-empty').textContent = 'This tune has no such feature.';
-    return;
-  }
-  const rests = page.switches.map((s) => `${s.setting} is ${s.value}`).join(', ');
-  $('table-crumb').textContent = page.group;
-  $('table-title').innerHTML = `${esc(page.name)}${page.on === false ? TAGS.off('Switched off in this tune') : ''}`;
-  $('table-sub').hidden = false;
-  $('table-sub').textContent = [`${page.tables.length} tables`, page.settings.length ? `${page.settings.length} settings` : null,
-    page.on === false ? `switched off in this tune (${rests})` : page.on === true ? `switched on (${rests})` : null].filter(Boolean).join(' · ');
-  const settings = page.settings.length
-    ? `<h2>Settings, as the tune stores them</h2><div class="settings">${page.settings.map((s) =>
-      `<div><span title="${esc(s.setting)}">${esc(s.label || s.setting)}</span>${settingValue(s)}</div>`).join('')}</div>`
-    : `<p class="sub">${page.settings_known ? 'fttune does not know yet which settings belong to this feature.' : 'Settings are read from tune files only so far, not from a unit.'}</p>`;
-  const cards = `<h2>Tables</h2><div class="cards">${page.tables.map((t) =>
-    `<button type="button" data-parameter="${t.parameter}"${t.in_use === false ? ' class="unused"' : ''} title="${esc(t.in_use === false ? t.why : t.key)}">${esc(t.title)}${t.in_use === false ? TAGS.off(t.why) : ''}</button>`).join('')}</div>`;
-  const help = page.help ? `<details class="ft-help"><summary>FT Manager\u2019s own help text</summary><div>${helpHtml(page.help)}</div></details>` : '';
-  $('feature-page').innerHTML = settings + cards + help;       // FuelTech's help last: it is not what the page is for
-  $('feature-page').hidden = false;
-}
-
 export async function showTable(parameter, fresh = false) {
-  const entry = app.info ? app.info.tables.find((t) => t.parameter === parameter) : null;
-  if (entry && parameter !== app.parameter) app.openBundles.add(entry.bundle || '');
   if (parameter !== app.parameter) dropPick();           // chosen cells belong to the table they were chosen in
+  if (parameter !== app.parameter || app.entry != null) openTo((item) => item.table === parameter);
   app.parameter = parameter;
-  app.feature = null;
+  app.entry = null;
+  app.page = null;
   markCurrentTable();
   let table = null, problem = null;
   working.count += 1;
@@ -166,6 +151,35 @@ export async function showTable(parameter, fresh = false) {
   renderTable(problem);
 }
 
+/** Unfold the list down to the entry that holds something, so that one sees where one is. */
+export function openTo(holds) {
+  const walk = (items, path) => {
+    for (const item of items) {
+      if (holds(item)) { for (const id of path) app.openBundles.add(id); return true; }
+      if (item.items && walk(item.items, [...path, item.id])) return true;
+    }
+    return false;
+  };
+  for (const heading of app.info ? menuOf(app.info) : []) if (walk(heading.items, [])) break;
+}
+
+/** Where in the list a table is: "Heading › entry", or just the heading. */
+export function placeOf(holds) {
+  const walk = (items, path) => {
+    for (const item of items) {
+      if (holds(item)) return path;
+      const found = item.items ? walk(item.items, [...path, item]) : null;
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const heading of app.info ? menuOf(app.info) : []) {
+    const found = walk(heading.items, []);
+    if (found) return { heading: heading.name, above: found };
+  }
+  return null;
+}
+
 /** The table on screen the way it is drawn: as stored, or with its axes swapped. */
 export function shapeOf(table, swapped) {
   if (!swapped) {
@@ -174,6 +188,11 @@ export function shapeOf(table, swapped) {
   }
   return { rows: table.columns, columns: table.rows, cell: (r, c) => table.cells[c][r],
     rowUnit: table.column_unit, columnUnit: table.row_unit, rowChannel: table.column_channel, columnChannel: table.row_channel };
+}
+
+/** Whether the table on screen can be changed: the tune can, and the table is in use (or a person chose to change what is off). */
+export function canChange() {
+  return Boolean(app.info && app.info.edit.can && app.table && (!tableOff(app.table.parameter) || prefs().edit_off));
 }
 
 export function renderTable(problem = null) {
@@ -232,16 +251,23 @@ export function renderTable(problem = null) {
     $('grid').innerHTML = `${html}</tbody>`;
   }
 
-  const single = listed.feature && (app.info.features.find((f) => f.key === listed.bundle) || {}).tables === 1;
-  const owner = app.info.features.find((f) => f.key === listed.bundle) || {};
-  const named = single || !listed.bundle ? '' : ` \u203a ${owner.settings ? `<a href="#feature/${encodeURIComponent(listed.bundle)}">${esc(listed.feature)}</a>` : esc(listed.feature)}`;
-  $('table-crumb').innerHTML = listed.group ? `${esc(listed.group)}${named}` : '';
-  $('table-title').textContent = single ? listed.feature : table.title;
+  const place = placeOf((item) => item.table === table.parameter);
+  const above = place ? place.above.map((item) => (item.page ? `<a href="#page/${encodeURIComponent(item.id)}">${esc(item.name)}</a>` : esc(item.name))) : [];
+  $('table-crumb').innerHTML = place ? [esc(place.heading), ...above].join(' \u203a ') : esc(listed.group || '');
+  const off = listed.in_use === false;
+  $('table-title').innerHTML = `${esc(table.title)}${off ? TAGS.off(listed.why) : ''}`;
   $('table-title').title = `${table.key}, parameter ${table.parameter}`;      // FuelTech's internal name, on hover
-  if (listed.in_use === false) {
-    $('table-note').textContent = listed.why;
+  // what the rows, the columns and the cells are, in FT Manager's words
+  const axis = (name, unit) => (name ? `${name}${unit && unit.toLowerCase() !== name.toLowerCase() ? ` (${unit})` : ''}` : unit || '');
+  const told = [table.rows.length > 1 ? `rows: ${axis(table.row_name, table.row_unit)}` : '', `columns: ${axis(table.column_name, table.column_unit)}`,
+    `cells: ${axis(table.value_name, table.value_unit)}`].filter((part) => !/: $/.test(part));
+  $('table-sub').hidden = !told.length;
+  $('table-sub').textContent = told.join(' \u00b7 ');
+  if (off) {
+    $('table-note').textContent = `${listed.why || 'Not in use in this tune.'} ${prefs().edit_off ? 'It can be changed all the same, as the preferences say.' : 'It is shown as it is and is not changed from here.'}`;
     $('table-note').hidden = false;
   }
+  $('grid-wrap').classList.toggle('unused', off);
   const lines = on.lines && !curve && !on.grid && !on.surface;       // only then does the scale stand for the rows
   const rowUnit = shape.rowUnit ? ` ${shape.rowUnit}` : '';
   $('scale-low').textContent = lines ? `${fmt(shape.rows[0], rowDecimals)}${rowUnit}` : withUnit(fmt(low, table.decimals), table.value_unit);
@@ -249,9 +275,9 @@ export function renderTable(problem = null) {
   const steps = lines ? [0, 0.25, 0.5, 0.75, 1].map((share) => `rgb(${ordinalColour(share, dark).join(',')})`) : HEAT;
   $('scale-ramp').style.background = `linear-gradient(to right, ${steps.join(', ')})`;
   $('table-scale').style.visibility = span === 0 && !lines ? 'hidden' : 'visible';      // kept in place, so nothing shifts
-  const feature = app.info.features.find((f) => f.key === listed.bundle);
-  $('table-help').hidden = !(feature && feature.help);
-  $('table-help').dataset.item = listed.bundle || '';
+  const home = place && place.above.length ? place.above[0] : null;      // the entry whose help page tells about this table
+  $('table-help').hidden = !home;
+  $('table-help').dataset.item = home ? home.id : '';
   $('table-help').querySelector('div').innerHTML = '';
   $('table-swap').hidden = curve;
   $('table-view').hidden = curve;
@@ -268,7 +294,7 @@ export function renderTable(problem = null) {
   $('overlay').toggleAttribute('hidden', !app.gridShown);          // SVG elements have no .hidden of their own
   $('curve').toggleAttribute('hidden', !on.lines);
   $('curve').classList.toggle('many', on.lines && !curve);
-  $('curve').classList.toggle('can-pull', curve && app.info.edit.can);      // its points can be pulled up and down
+  $('curve').classList.toggle('can-pull', curve && canChange());      // its points can be pulled up and down
   $('surface').hidden = !on.surface;
   app.track = !curve && shape.rowChannel != null && shape.columnChannel != null && ascending(shape.rows) && ascending(shape.columns);
   fitColumns();

@@ -12,7 +12,8 @@ Read "What is and is not verified" before using it on one.
 > (for one of them it is enough that the USB link takes more than about two seconds to come back).
 > None happens in an undisturbed run on the simulator, and none is fixed yet. Some statements further
 > down and in `docs/UPDATE-SEQUENCE.md` section 7 are contradicted by it. Until they are dealt with,
-> do not run `update` on a real unit; `probe` and `backup` only read.
+> do not run `update` on a real unit; `probe` and `backup` only read. The report and the scripts that
+> show each case are in `../analysis/flasher-review-3/`.
 
 Needs: macOS, the system Python 3 (no packages), and libusb for the real link (`brew install libusb`).
 

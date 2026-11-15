@@ -3,10 +3,10 @@
 FT Manager decides in its screens what to show for a tune; that code cannot be read. The
 switches themselves are in every map file, under names that say what they are for. Each rule
 below names one such setting and the feature (FT Manager's menu item) or the tables it governs.
-Every answer carries the setting it rests on, so it can be checked against the unit's screen.
+Every answer carries the setting it rests on, so it can be checked against the ECU's screen.
 
 The rules are ours, made from FuelTech's names; FuelTech's code was not consulted for them.
-Only map files hold the settings so far: they are not read from a unit yet.
+Only map files hold the settings so far: they are not read from an ECU yet.
 """
 import re
 
@@ -20,7 +20,7 @@ SWITCHES = {
     "SEC_ITEM_ADJCMP_EGATE": ["Config/EGateCtrl_Flags/Enabled"],
     "SEC_ITEM_ADJCMP_AUTOGEARBOX": ["Config/AutoGearboxFlags/Enabled"],
     "SEC_ITEM_ADJCMP_LOCKUP": ["Config/LockupFlags/Enabled"],
-    "SEC_ITEM_ADJCMP_IDLECTRL": ["Config/IdleFlags/IdleEnabled"],
+    # (Idle control has no such switch: IdleFlags/IdleEnabled is FT Manager's "idle by timing", one way of several.)
     "SEC_ITEM_MAPINJ_LAMBDACLOSEDLOOP": ["Config/AuxOutFlags/LambdaClosedLoop_EN"],
     "SEC_ITEM_ADJCMP_PRONITRO": ["Config/ProNitroFlags/Enabled"],
     "SEC_ITEM_ADJCMP_FLEXFUEL": ["Config/AuxOutFlags4/FlexFuel_En"],
@@ -129,6 +129,20 @@ def table(tune, kind):
             return {"in_use": False,
                     "why": "%s is switched off in this tune (%s%s)." % (kind.bundle_name, rests_on, more)}
         known = True
+    for pattern, path, used_with, unused_with in TABLE_RULES:
+        if not re.search(pattern, kind.key):
+            continue
+        value = tune.setting(path)
+        if value in unused_with:
+            return {"in_use": False, "why": "Not used by this tune: %s is %s." % (_shown(path), value)}
+        known = known or value in used_with
+    return {"in_use": True, "why": None} if known else None
+
+
+def table_by_choice(tune, kind):
+    """The same for the tables that hang on a choice of the tune only (by MAP or by TPS, bank B, simple or advanced):
+    {"in_use", "why"}; None if no such choice says anything about the table."""
+    known = False
     for pattern, path, used_with, unused_with in TABLE_RULES:
         if not re.search(pattern, kind.key):
             continue

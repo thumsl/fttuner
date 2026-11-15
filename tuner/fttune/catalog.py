@@ -69,6 +69,37 @@ _TABLE_UNITS = {
 }
 
 
+# Titles of ours for the tables FT Manager shows in grids on a feature's screen, with no entry of their own in its
+# menu to be called after: by the table's internal name. They say what the name says, no more.
+_OUR_TITLES = {
+    "Inj_Main_MAP_TableA_Legacy": "Main fuel table A (by MAP, simple mode)", "Inj_Main_MAP_TableB_Legacy": "Main fuel table B (by MAP, simple mode)",
+    "Inj_Main_TPS_TableA_Legacy": "Main fuel table A (by TPS, simple mode)", "Inj_Main_TPS_TableB_Legacy": "Main fuel table B (by TPS, simple mode)",
+    "Inj_FastInjectPulse_Table": "Acceleration enrichment pulse", "Inj_DecayInjectPulse_Table": "Deceleration fuel decay",
+    "ETC_Slew_Control_Table": "Electronic throttle slew rate",
+    "Time_Based_RevLimiter_Table": "Time based rev limiter", "Time_TimingRetard_Table": "Time based ignition retard",
+    "Time_Enrichment_Table": "Time based fuel enrichment",
+    "CrkShf_TmrRetValue_Tbl": "Time based engine RPM: retard", "CrkShf_TmrRetRPM_Tbl": "Time based engine RPM: target",
+    "CrkShf_Time_RevLim_Cut": "Time based engine RPM: cut",
+    "DrvShf_TmrRetValue_Sup_Tbl": "Time based driveshaft RPM: retard (upper)",
+    "DrvShf_TmrRetValue_Inf_Tbl": "Time based driveshaft RPM: retard (lower)",
+    "DrvShf_TmrRetRPM_Sup_Tbl": "Time based driveshaft RPM: target (upper)",
+    "DrvShf_TmrRetRPM_Inf_Tbl": "Time based driveshaft RPM: target (lower)",
+    "DrvShf_RevLimiterRPM_Tbl": "Time based driveshaft RPM: rev limiter", "DrvShf_Time_RevLim_Cut": "Time based driveshaft RPM: cut",
+    "DrvShf_TmrRetSpeed_Sup_Tbl": "Time based wheel speed: target (upper)",
+    "DrvShf_TmrRetSpeed_Inf_Tbl": "Time based wheel speed: target (lower)",
+    "DrvShf_RevLimiterSpeed_Tbl": "Time based wheel speed: limiter", "DrvShf_Time_SpdLim_Cut": "Time based wheel speed: cut",
+    "Inj_LambdaLimitsMap_Table": "O2 closed loop limits (by MAP)", "Inj_LambdaLimitsTps_Table": "O2 closed loop limits (by TPS)",
+    "Inj_Lambda_Time_Limits_Tbl": "O2 closed loop limits by time",
+    "Inj_ProN_TableA": "Pro-Nitrous stages fuel", "Ign_ProN_Tbl": "Pro-Nitrous stages timing",
+    "ProN_Stages_Time_Tbl": "Pro-Nitrous stages by time", "ProN_Stages_RPM_Tbl": "Pro-Nitrous stages by RPM",
+    "ProNitro_Inj_Off_Tbl": "Pro-Nitrous fuel switch-off", "ProNitro_Ign_Off_Tbl": "Pro-Nitrous timing switch-off",
+    "LedBar_Color_Tbl": "Shift light LED colours", "LedBar_RPM_Tbl": "Shift light LED RPM",
+    "AuxPump_Pulse_Time_Tbl": "Cold start pulse by engine temperature", "LineLock_PWM_Table": "Line lock pressure PWM",
+    "MaxThrottlePos_Limit_Table": "Throttle limit by time", "Eletro1_PWM_Duty_EngTemp_Table": "Fan #1 PWM by engine temperature",
+    "Ign_MechFuel_Stages_Table": "Mechanical injection stages timing", "EV_TorquePWMOut_Table": "EV torque PWM output",
+}
+
+
 def _words(key):
     """'Inj_Aux_EngineTemp_Table' -> 'Inj Aux Engine Temp'."""
     text = re.sub(r"_?(Index|Table|Math)$", "", key)
@@ -77,7 +108,7 @@ def _words(key):
 
 
 class Channel:
-    """One live value the unit can send."""
+    """One live value the ECU can send."""
 
     def __init__(self, entry, scaling=None):
         self.id, self.key = entry["id"], entry["key"]
@@ -93,7 +124,7 @@ class Channel:
         self.hidden = not entry.get("enabled", False)
 
     def value(self, raw):
-        """The raw 16-bit number from the unit, in this channel's unit."""
+        """The raw 16-bit number from the ECU, in this channel's unit."""
         if self.floor and raw < 0:
             return 0.0
         return raw * self.factor
@@ -111,13 +142,21 @@ class TableKind:
         self.parameter, self.key, self.path = parameter, entry["key"], entry["path"]
         self.row_scale, self.column_scale, self.value_scale = entry["rows"], entry["columns"], entry["values"]
         main = _MAIN_TABLES.get(parameter)
-        # the six main tables have plain titles of our own; any other table is called what FT Manager calls the screen
-        # that shows it (data/table_names.json, generated from its code), or by its internal name if it has no screen
+        # The six main tables have plain titles of our own. Any other table is called what FT Manager calls the entry
+        # of its menu that shows it (data/table_names.json and data/screens.json, generated from its code); one that
+        # FT Manager shows through no entry of its own by a name of ours; failing all that by its internal name.
+        from . import screens                               # it needs this module in turn
         screen = _load("table_names.json")["tables"].get(str(parameter))
-        self.title = main[0] if main else screen["name"] if screen else _words(self.path.split("/")[-1])
+        said = screens.table_facts(self.path)
+        self.title = main[0] if main else screen["name"] if screen else said.get("name") or _OUR_TITLES.get(self.key) \
+            or _words(self.path.split("/")[-1])
         self.row_channel, self.column_channel = (main[1], main[2]) if main else (None, None)
         self.row_unit = "rpm" if main else ""
         self.column_unit, self.value_unit = (main[3], main[4]) if main else ("", "")
+        # what its rows, columns and cells are, in FT Manager's words (a one-row table has no rows to name)
+        self.row_name, self.column_name, self.value_name = (said.get(axis, {}).get("name", "") for axis in ("rows", "columns", "cells"))
+        if not main and said:
+            self.row_unit, self.column_unit, self.value_unit = (said.get(axis, {}).get("unit", "") for axis in ("rows", "columns", "cells"))
         if parameter in _TABLE_UNITS:
             self.row_unit, self.column_unit, self.value_unit = _TABLE_UNITS[parameter]
         self.section = {"InjTables": "Fuel", "IgnTables": "Ignition", "FuncTables": "Functions"}.get(
@@ -206,7 +245,7 @@ _cache = {}
 
 
 def channels(compat):
-    """{number: Channel} for a unit or map of the given map format (compatibility version)."""
+    """{number: Channel} for an ECU or map of the given map format (compatibility version)."""
     data = _load("measures.json")
     # "older_formats" lists only the formats that scale some channel differently from the newest one (126 to 128,
     # which send lambda in hundredths). A format that is not listed scales like the newest. A format older than any

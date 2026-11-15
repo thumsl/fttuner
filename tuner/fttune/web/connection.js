@@ -19,29 +19,29 @@ export function connection() {
     return { kind: 'critical', label: 'fttune is not running', facts: 'The program behind this page stopped answering. Start it again.' };
   }
   if (!info || info.source === 'none') {
-    return { kind: 'idle', label: 'Nothing open', facts: 'Start fttune with a unit or a map file.' };
+    return { kind: 'idle', label: 'Nothing open', facts: 'Start fttune with an ECU or a map file.' };
   }
   const map = info.map, unit = info.unit;
   // a tune file that is open: its name, and what it says it is
   const file = map ? `<b>${esc(String(map.file || '').split('/').pop() || 'a tune file')}</b> · ${esc(map.name || 'unnamed tune')} for ${esc(map.product)} · firmware ${esc(map.firmware)}` : '';
-  if (info.source === 'file') return { kind: 'idle', label: 'Tune file', facts: `${file} · no unit connected` };
+  if (info.source === 'file') return { kind: 'idle', label: 'Tune file', facts: `${file} · no ECU connected` };
   if (!info.connected) {
-    return { kind: 'critical', label: 'Not connected', facts: esc(info.problem || 'No unit found.') };
+    return { kind: 'critical', label: 'Not connected', facts: esc(info.problem || 'No ECU found.') };
   }
   const fresh = liveIsFresh();
   const slot = app.frame && app.frame.slot != null ? `map ${app.frame.slot + 1} of ${unit.map_slots} in use` : `${unit.map_slots} map slots`;
   const rate = fresh ? ` · ${Math.round(app.frame.rate)} updates a second` : '';
   // with a file open beside the unit, the top row says what is looked at: the file, and that it is not what the unit holds
-  const facts = info.viewing ? `${file} · a file, not the tune in the unit`
+  const facts = info.viewing ? `${file} · a file, not the tune in the ECU`
     : `<b>${esc(unit.product)}</b> · firmware ${esc(unit.firmware)} · ${slot}${rate}`;
   if (info.viewing) {
-    const live = info.source === 'demo' ? 'Simulated unit' : 'Connected';
+    const live = info.source === 'demo' ? 'Simulated ECU' : 'Connected';
     return fresh ? { kind: info.source === 'demo' ? 'sim' : 'good', label: live, facts } : { kind: 'warning', label: `${live}, no live values`, facts };
   }
   if (info.source === 'demo') {
     return fresh
-      ? { kind: 'sim', label: 'Simulated unit', facts: `${facts} · a made-up engine running ${esc(map ? map.name : 'a map')}` }
-      : { kind: 'warning', label: 'Simulated unit, no live values', facts };
+      ? { kind: 'sim', label: 'Simulated ECU', facts: `${facts} · a made-up engine running ${esc(map ? map.name : 'a map')}` }
+      : { kind: 'warning', label: 'Simulated ECU, no live values', facts };
   }
   return fresh ? { kind: 'good', label: 'Connected', facts } : { kind: 'warning', label: 'Connected, no live values', facts };
 }

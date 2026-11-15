@@ -56,6 +56,8 @@ class MapFile:
         self.path = path
         self.fields = {child.tag: (child.text or "").strip() for child in self._root if len(child) == 0}
         self._tables = {}               # parameter -> Table, read when first asked for
+        self._leaves = None             # place -> a setting's text, made when first asked for (see setting)
+        self.stamp = 0                  # goes up whenever a setting of this tune is changed in place (edit.Draft does)
 
     def _number(self, name, default=0):
         try:
@@ -81,8 +83,31 @@ class MapFile:
 
     def setting(self, path):
         """One stored setting by its place in the file, such as "Config/IdleFlags/IdleEnabled"; None if there is none."""
-        node = self._root.find(path)
-        return (node.text or "").strip() if node is not None and len(node) == 0 else None
+        if "[" in path or "*" in path or "." in path:       # not a plain place: looked for the slow way
+            node = self._root.find(path)
+            return (node.text or "").strip() if node is not None and len(node) == 0 else None
+        if self._leaves is None:
+            self._leaves = self._index()
+        return self._leaves.get(path)
+
+    def _index(self):
+        """{place: text} of every plain setting: looking one up in the file itself walks thousands of its neighbours.
+        Where a place names several things, the first counts, as it does when the file is searched. Tables are
+        left out. Whoever changes a setting's text sets ``_leaves`` to None."""
+        found, inside = {}, set()               # inside: places that hold other things, which are no settings
+        stack = [(child, child.tag) for child in reversed(self._root)]
+        while stack:
+            node, place = stack.pop()
+            if len(node) == 0:
+                if place not in found and place not in inside:
+                    found[place] = (node.text or "").strip()
+                continue
+            if place not in found and place not in inside:
+                inside.add(place)
+            if node.find("Tabela") is not None or node.find("Linhas") is not None:
+                continue
+            stack.extend((child, place + "/" + child.tag) for child in reversed(node))
+        return found
 
     def settings_under(self, group, wanted):
         """(place, value) of every plain setting inside those children of ``group`` whose name ``wanted`` accepts.

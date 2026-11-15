@@ -55,14 +55,17 @@ FuelTech's is in it, in any form (`.gitignore`):
   the test harness links against (`flasher/tools/oracle/lib/`).
 - What our scripts make out of FuelTech's software, which is its content in another form:
   - `tuner/fttune/data/*.json`: FT Manager's channel and table definitions, its names and
-    its help texts. Made by `tuner/tools/gen_*.py`.
+    its help texts, and (`screens.json`) its menu, its screens with their labels and rules,
+    and its tables' axes. Made by `tuner/tools/gen_*.py`. Likewise `decompiled/readable/`,
+    which `tuner/tools/ui_readable.py` writes for reading FT Manager's code.
   - `flasher/tests/golden/` and `flasher/tests/fixtures/*.ftfw`: what FuelTech's USB code
     sends and expects, recorded for the tests, and two made-up firmware files it packed.
     Made by `flasher/tools/oracle/make_golden.py`.
   - `flasher/docs/reference/`: excerpts of the decompiled update form, which
     `flasher/docs/UPDATE-SEQUENCE.md` cites. Made by `flasher/tools/reverse/proxymap.py`.
 - Build outputs, and what fttune writes while it runs (`tuner/journal/`, `tuner/backups/`,
-  `tuner/notes/`): they carry the unit's serial number and belong to the car.
+  `tuner/notes/`, `tuner/prefs.json`): they carry the unit's serial number or are your own
+  choices, and belong to the car and to you.
 
 So a fresh clone neither runs nor passes its tests until those are made again: unpack
 `SetupFTManager_v5.72.exe` into `installer-payload/`, decompile `FTManager.exe` into

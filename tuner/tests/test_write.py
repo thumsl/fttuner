@@ -1,6 +1,6 @@
-"""Writing to a unit: the requests for it, and the simulated unit that takes them.
+"""Writing to an ECU: the requests for it, and the simulated ECU that takes them.
 
-Nothing here touches USB. What a real unit answers to a write is not known; the simulated one
+Nothing here touches USB. What a real ECU answers to a write is not known; the simulated one
 answers the way FT Manager's own code expects to be answered (see the notes in fttune/demo.py).
 """
 import os

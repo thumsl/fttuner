@@ -1,4 +1,4 @@
-"""Tables: the format a unit sends them in, and FuelTech's map files."""
+"""Tables: the format an ECU sends them in, and FuelTech's map files."""
 import glob
 import os
 import unittest
@@ -12,7 +12,7 @@ FUEL = catalog.tables(189)[42]
 
 
 def wire(rows, columns, cells):
-    """A table as the unit sends it: counts, then the column values, then each row value and its cells."""
+    """A table as the ECU sends it: counts, then the column values, then each row value and its cells."""
     out = bytearray([len(rows), len(columns)])
     for c in columns:
         out += int(c).to_bytes(2, "big", signed=True)
@@ -56,7 +56,7 @@ class WireFormatTest(unittest.TestCase):
 
 
 class PatchTest(unittest.TestCase):
-    """Changing cells in the bytes of a table as a unit holds them: nothing but those cells' bytes may change."""
+    """Changing cells in the bytes of a table as an ECU holds them: nothing but those cells' bytes may change."""
 
     DATA = wire([400, 800, 1200], [-900, -500, 0], [[2517, 2638, 2763], [2542, 2675, 2799], [2615, 2755, 2878]])
 

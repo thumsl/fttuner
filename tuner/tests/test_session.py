@@ -104,7 +104,7 @@ class DemoSessionTest(unittest.TestCase):
         watched = {c["id"] for c in state["watching"]}
         self.assertEqual(state["vitals"][:3], [catalog.RPM, catalog.MAP, catalog.TPS])
         self.assertTrue(8 <= len(state["vitals"]) <= 14)
-        self.assertTrue(set(state["vitals"]) <= watched, "every one of them must be among the values the unit sends")
+        self.assertTrue(set(state["vitals"]) <= watched, "every one of them must be among the values the ECU sends")
 
     def test_state_says_which_channels_are_always_sent(self):
         self.session.watch([9])
@@ -133,7 +133,7 @@ class FeaturesOfTheTuneTest(unittest.TestCase):
         self.assertEqual((listed[42]["feature"], listed[42]["group"], listed[42]["in_use"]),
                          ("Main fuel injection table", "Injection", True))
         self.assertFalse(listed[44]["in_use"])
-        self.assertIn("MainMap", listed[44]["why"])
+        self.assertIn("Main map load is MAP", listed[44]["why"])
         self.assertEqual(listed[42]["bundle"], "SEC_ITEM_MAPINJ_MAIN")
 
     def test_features_are_listed_with_whether_they_are_switched_on(self):
@@ -155,14 +155,17 @@ class FeaturesOfTheTuneTest(unittest.TestCase):
         self.assertTrue(page["help"].startswith("Active Traction Control"))
 
     def test_search_finds_features_tables_settings_and_live_values_by_a_word(self):
-        found = self.session.search("traction")
-        self.assertTrue({"feature", "table", "setting", "channel"} <= {result["kind"] for result in found})
+        found = self.session.search("idle")
+        self.assertTrue({"page", "table", "setting", "channel"} <= {result["kind"] for result in found})
         self.assertEqual((found[0]["kind"], found[0]["title"], found[0]["go"]),
-                         ("feature", "Active traction control", "#feature/" + TRACTION))
+                         ("page", "Idle actuator", "#page/nodeConfigIdleActuator"))
 
     def test_search_looks_inside_ft_managers_help_texts(self):
+        # the page it is about is switched off in this tune: found once a person chose to find what is off
+        self.assertNotIn("Active traction control", [r["title"] for r in self.session.search("wheel speed difference")])
+        self.session.set_prefs({"show_off": True})
         found = self.session.search("wheel speed difference")
-        self.assertEqual((found[0]["kind"], found[0]["title"]), ("feature", "Active traction control"))
+        self.assertEqual((found[0]["kind"], found[0]["title"], found[0]["off"]), ("page", "Active traction control", True))
         self.assertIn("wheel speed difference", found[0]["detail"])
 
     def test_search_for_extra_finds_values_ft_manager_does_not_show(self):
@@ -226,7 +229,7 @@ def _harness_there():
 
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class SendingATuneTest(unittest.TestCase):
-    """Sending the tune file that is open to a spare map slot of the unit. The unit is always the simulated one."""
+    """Sending the tune file that is open to a spare map slot of the ECU. The ECU is always the simulated one."""
 
     def setUp(self):
         import shutil
@@ -244,7 +247,7 @@ class SendingATuneTest(unittest.TestCase):
         wait_for(lambda: session.frame()["slot"] is not None)          # it says which slot is in use four times a second
 
     def as_a_real_unit(self, **options):
-        """The simulated unit, but reached the way a real one is: nothing tells the session that it is not real."""
+        """The simulated ECU, but reached the way a real one is: nothing tells the session that it is not real."""
         from fttune import demo, mapfile
         device = demo.DemoUnit(mapfile.MapFile(SAMPLE))
         session = Session(backups=self.folder, **options)
@@ -266,7 +269,7 @@ class SendingATuneTest(unittest.TestCase):
         self.session.open_file(SAMPLE)
         send = self.session.state()["send"]
         self.assertFalse(send["can"])
-        self.assertIn("No unit", send["why"])
+        self.assertIn("No ECU", send["why"])
 
     def test_tune_the_unit_holds_itself_is_not_something_to_send(self):
         self.session.open_demo(SAMPLE)
@@ -551,7 +554,7 @@ class EditingTest(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class ChangingAUnitsTuneTest(unittest.TestCase):
-    """Changing the tables of the tune a unit runs, in its working memory. The unit is always the simulated one."""
+    """Changing the tables of the tune an ECU runs, in its working memory. The ECU is always the simulated one."""
 
     RAM, FLASH = 513, 514
 
@@ -569,7 +572,7 @@ class ChangingAUnitsTuneTest(unittest.TestCase):
         return self.session.demo
 
     def as_a_real_unit(self, running=False, **options):
-        """The simulated unit, reached the way a real one is: nothing tells the session that it is not real."""
+        """The simulated ECU, reached the way a real one is: nothing tells the session that it is not real."""
         from fttune import demo, mapfile
         device = demo.DemoUnit(mapfile.MapFile(SAMPLE))
         device.engine.stopped = not running
@@ -724,7 +727,7 @@ class ChangingAUnitsTuneTest(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class AgentChangesTest(unittest.TestCase):
-    """What an agent may change of the tune a unit runs: nothing until it is switched on, then little at a time."""
+    """What an agent may change of the tune an ECU runs: nothing until it is switched on, then little at a time."""
 
     RAM, FLASH = 513, 514
 
@@ -953,7 +956,7 @@ class AgentChangesTest(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class StayingConnectedTest(unittest.TestCase):
-    """The unit is switched off and on, or plugged in late, while the app runs."""
+    """The ECU is switched off and on, or plugged in late, while the app runs."""
 
     def setUp(self):
         self.session = Session(check_every_s=0.1, stalled_after_s=0.4)
@@ -967,8 +970,8 @@ class StayingConnectedTest(unittest.TestCase):
         self.session.open_demo(SAMPLE)
         self.assertTrue(wait_for(self.fresh))
         self.session.demo.restart()                     # as after ignition off and on: it forgot what to send
-        self.assertTrue(wait_for(lambda: not self.fresh()), "the simulated unit should have stopped sending")
-        self.assertTrue(wait_for(self.fresh, 5.0), "nobody asked the unit for its live values again")
+        self.assertTrue(wait_for(lambda: not self.fresh()), "the simulated ECU should have stopped sending")
+        self.assertTrue(wait_for(self.fresh, 5.0), "nobody asked the ECU for its live values again")
 
     def test_unit_that_stops_answering_is_reported_and_found_again(self):
         self.session.open_demo(SAMPLE)
@@ -1147,8 +1150,8 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 415)
 
     def test_search_is_served_and_includes_log_files(self):
-        _, _, body = self.get("/api/search?q=traction")
-        self.assertEqual(json.loads(body)["results"][0]["title"], "Active traction control")
+        _, _, body = self.get("/api/search?q=idle+actuator")
+        self.assertEqual(json.loads(body)["results"][0]["title"], "Idle actuator")
         _, _, body = self.get("/api/search?q=single+turbo")
         self.assertIn(("log", TURBO_LOG), [(r["kind"], r["title"]) for r in json.loads(body)["results"]])
 

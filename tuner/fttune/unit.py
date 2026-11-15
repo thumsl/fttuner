@@ -3,7 +3,7 @@
 Requests are built the way FT Manager's Device class builds them:
   status          GetStatusInfo
   one parameter   ReadRam          one parameter (a table, a block of settings) of one map slot
-  live values     ConfigBroadcast  "send me these channels", then the unit broadcasts them
+  live values     ConfigBroadcast  "send me these channels", then the ECU broadcasts them
   writing         StartWriteAdjust, WriteRamAndFlash, EndWriteAdjust, SetActiveAdjust
 The real-time packets the firmware sends unasked say which map slot is in use.
 
@@ -15,7 +15,7 @@ import random
 import threading
 import time
 
-from . import catalog, tables
+from . import catalog, scope, tables
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_RAM, REALTIME,
                    SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, Link)
 from ftflash import model, packet                                   # noqa: E402  (link made it importable)
@@ -29,11 +29,11 @@ NAME_LENGTH = 26
 
 
 class Protected(Exception):
-    """The unit sent a table encrypted: the map is password-protected."""
+    """The ECU sent a table encrypted: the map is password-protected."""
 
 
 class Refused(IOError):
-    """The unit answered a request with a refusal; ``code`` is the firmware's error number."""
+    """The ECU answered a request with a refusal; ``code`` is the firmware's error number."""
 
     def __init__(self, message, code):
         super().__init__(message)
@@ -46,18 +46,18 @@ def write_request(parameter, data, slot=0):
 
 
 def ram_write_request(parameter, data, slot=0):
-    """Write one whole parameter of one map slot to the unit's working memory, and not to its flash
+    """Write one whole parameter of one map slot to the ECU's working memory, and not to its flash
     (Device.WriteRam with x = y = -1): what FT Manager's screens send when a table is changed while connected."""
     return packet.build(ECU, SEND_RAM, int(parameter).to_bytes(2, "big") + b"\xff\xff" + bytes(data), adjust=slot)
 
 
 def start_write_request(slot, seconds=120):
-    """Tell the unit that a tune is about to be written to this slot (Device.StartWriteAdjust; FT Manager says 120)."""
+    """Tell the ECU that a tune is about to be written to this slot (Device.StartWriteAdjust; FT Manager says 120)."""
     return packet.build(ECU, START_WRITE, int(seconds).to_bytes(2, "big"), adjust=slot)
 
 
 def end_write_request(slot):
-    """Tell the unit that the tune has been written (Device.EndWriteAdjust). The unit does not answer it."""
+    """Tell the ECU that the tune has been written (Device.EndWriteAdjust). The ECU does not answer it."""
     return packet.build(ECU, END_WRITE, adjust=slot)
 
 
@@ -72,7 +72,7 @@ def _swap_pairs(data):
 
 
 def encode_name(name):
-    """A slot's name as it is kept in the unit (Device.WriteAdjustName)."""
+    """A slot's name as it is kept in the ECU (Device.WriteAdjustName)."""
     raw = name.encode("latin-1", "replace")[:NAME_LENGTH]
     return _swap_pairs(raw + bytes(NAME_LENGTH - len(raw)))
 
@@ -85,7 +85,7 @@ def decode_name(raw):
 def broadcast_request(ident, channel_ids):
     """The "send me these channels" request: an identifier, then one bit per channel number.
 
-    The unit then broadcasts that identifier followed by the channels' values in ascending
+    The ECU then broadcasts that identifier followed by the channels' values in ascending
     order of their numbers (Device.ConfigBroadcast).
     """
     wanted = sorted(set(channel_ids))
@@ -175,24 +175,24 @@ class Unit:
         raw = packet.build(ECU, READ_RAM, int(parameter).to_bytes(2, "big"), adjust=slot)
         answer = self.link.request(raw, READ_RAM)
         if answer is None:
-            raise IOError("the unit did not answer the request for %s" % what)
+            raise IOError("the ECU did not answer the request for %s" % what)
         payload = answer.payload
         if payload[:1] == bytes([NACK]):
             if payload[1:2] == bytes([ERROR_PARAMETER_NOT_FOUND]):
                 return None
-            raise Refused("the unit refused the request for %s (error %s)" % (what, payload[1:2].hex()),
+            raise Refused("the ECU refused the request for %s (error %s)" % (what, payload[1:2].hex()),
                           payload[1] if len(payload) > 1 else None)
         if payload[:1] != bytes([ACK]) or len(payload) < 3 or int.from_bytes(payload[1:3], "big") != parameter:
             raise IOError("unexpected answer to the request for %s" % what)
         return payload[3:], bool((answer.flags >> 10) & 0x07)
 
     def read_kept(self, parameter, slot=0):
-        """(the bytes of one parameter of one map slot as the unit gives them, whether it keeps them under a
+        """(the bytes of one parameter of one map slot as the ECU gives them, whether it keeps them under a
         tuner's password and so gave them enciphered). None if it has no such parameter."""
         return self._read(parameter, slot, "parameter %d" % parameter)
 
     def read_parameter(self, parameter, slot=0):
-        """The bytes of one parameter of one map slot, as the unit keeps them. None if it has no such parameter."""
+        """The bytes of one parameter of one map slot, as the ECU keeps them. None if it has no such parameter."""
         found = self.read_kept(parameter, slot)
         return None if found is None else found[0]
 
@@ -206,7 +206,7 @@ class Unit:
         return tables.decode(kind, found[0])
 
     def acknowledged(self, raw, attempts=3):
-        """Send one prepared write request (or the start of a write) and wait for the unit to acknowledge it.
+        """Send one prepared write request (or the start of a write) and wait for the ECU to acknowledge it.
 
         True: acknowledged. False: the firmware says it has no such parameter, which FT Manager takes
         as "nothing to write here" and goes on. Refused: any other refusal. IOError: no answer at all.
@@ -214,14 +214,14 @@ class Unit:
         command = packet.parse(raw).command
         answer = self.link.request(raw, command, attempts=attempts)
         if answer is None:
-            raise IOError("the unit did not answer a write request")
+            raise IOError("the ECU did not answer a write request")
         payload = answer.payload
         if payload[:1] == bytes([ACK]):
             return True
         if payload[:1] == bytes([NACK]):
             if payload[1:2] == bytes([ERROR_PARAMETER_NOT_FOUND]):
                 return False
-            raise Refused("the unit refused a write (error %s)" % payload[1:2].hex(), payload[1] if len(payload) > 1 else None)
+            raise Refused("the ECU refused a write (error %s)" % payload[1:2].hex(), payload[1] if len(payload) > 1 else None)
         raise IOError("unexpected answer to a write request: %s" % payload[:4].hex())
 
     def slot_name(self, index, active_slot):
@@ -229,8 +229,22 @@ class Unit:
         raw = self.read_parameter(SLOT_NAMES[index], slot=active_slot)
         return "" if raw is None else decode_name(raw)
 
+    def scope(self, rate, seconds, reader=None):
+        """Run the ECU's oscilloscope at ``rate`` samples a second for ``seconds`` (see scope.py). Returns
+        (what it sent, read as scans: a scope.Reader; whether it went into the mode; whether it confirmed
+        leaving it). Refused if it turns the mode down; IOError if it does not answer the request for it.
+        With a ``reader`` of the caller's, the scans can be looked at while they come."""
+        reader = reader or scope.Reader()
+        started, stopped = self.link.stream(scope.request(True, rate), scope.request(False), scope.COMMAND, seconds, reader.feed)
+        if started is None:
+            raise IOError("the ECU did not answer the request for its oscilloscope")
+        if started.payload[:1] != bytes([ACK]):
+            raise Refused("the ECU turned the oscilloscope down (error %s)" % started.payload[1:2].hex(),
+                          started.payload[1] if len(started.payload) > 1 else None)
+        return reader, True, stopped is not None and stopped.payload[:1] == bytes([ACK])
+
     def watch(self, channel_ids, wait_s=1.5):
-        """Ask the unit to broadcast these channels. True once its broadcast carries the new selection."""
+        """Ask the ECU to broadcast these channels. True once its broadcast carries the new selection."""
         wanted = sorted(set(channel_ids))
         ident = random.randrange(1, 0xFFFF)
         self.live.expect(ident, wanted)
