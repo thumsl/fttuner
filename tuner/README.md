@@ -78,9 +78,10 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   and says what it waits for. A change shows at once and is sent in turn; with an ECU each takes a
   second or two, because FuelTech's own code works out the bytes. FT Manager's help text for the page is
   folded away at its bottom; it is FuelTech's wording and not checked.
-  The page's tables in use are drawn under its blocks, one card each, and are changed there as anywhere: one
-  of them is the table worked on (a thin ring), and the tools over the page, the keys and the live mark are its;
-  a press on another makes that one the table, and goes on to the cell or curve point pressed. Grid, Lines, 3D
+  The page's tables in use are drawn under its blocks, one card each, two to a row where
+  each can be read in half the width, and are changed there as anywhere: one of them is the table worked on (a thin ring), and the tools
+  over the page, the keys and the live mark are its; a press on another makes that one the table and chooses
+  the cell pressed (a point of a curve is pulled with a second press, so picking a table changes nothing). Grid, Lines, 3D
   and Swap axes are for all of the page's tables, and Read again reads them all.
 - **Search** (⌘K on a Mac, Ctrl+K elsewhere, or /) looks through tables, pages, settings (by FT Manager's
   labels), live values, logs and FT Manager's help texts at once. A page that puts several entries together

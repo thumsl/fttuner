@@ -5,7 +5,6 @@
 import { $, api, app, esc, prefs } from './core.js';
 import { axesOf, buildTableList, clearStage, dock, helpHtml, leaveCopy, openTo, renderTable, TAGS } from './tables.js';
 import { afterEdit, dropPick, pick, pickPress, sendEdit } from './editing.js';
-import { pullStart } from './charts.js';
 import { notify } from './menu.js';
 
 // changes to settings go to the app one after another: each takes it a moment, and the next starts from its result
@@ -221,15 +220,42 @@ function fitChoices() {
 function cardHtml(table) {
   const read = app.cards.get(table.parameter);
   const empty = !read ? 'This table could not be read.' : !read.rows.length || !read.columns.length ? 'This table is empty in this tune.' : '';
+  const axes = read && !empty ? axesOf(read) : '';
   return `<section class="t-card${empty ? ' bare' : ''}" data-parameter="${table.parameter}"><header><h2>${esc(table.title)}</h2>` +
-    `<span class="sub">${esc(read && !empty ? axesOf(read) : '')}</span></header>` +
+    `<span class="sub"${tipped(axes)}>${esc(axes)}</span></header>` +
     `<div class="t-slot">${empty ? `<p class="hint">${esc(empty)}</p>` : ''}</div></section>`;
 }
 
-/** One part of a page: FT Manager's blocks of one entry, then its tables. ``named``: the page puts several together. */
+const COLUMN_PX = 34;                  // the room a column of a grid needs to be read at the grid's own size
+const TWO_FROM = 720;                  // the width of a page from which its tables go two to a row
+
+/** Which tables go two to a row: those whose grid can be read in half the width. One left without a partner, and a
+ *  wider one, take the whole row; on a narrow page every one does. Worked out on the page as it is laid out. */
+function pairCards() {
+  for (const holder of $('feature-page').querySelectorAll('.t-cards')) {
+    const cards = [...holder.children], half = (holder.clientWidth - 14) / 2;
+    const fits = cards.map((card) => {
+      const read = app.cards.get(Number(card.dataset.parameter));
+      if (!read || !read.columns.length || holder.clientWidth < TWO_FROM) return false;
+      return read.columns.length * COLUMN_PX + (read.rows.length > 1 ? 60 : 20) <= half;
+    });
+    const wide = fits.map((one) => !one);
+    let run = 0;
+    fits.forEach((one, at) => {
+      if (one) { run += 1; return; }
+      if (run % 2) wide[at - 1] = true;
+      run = 0;
+    });
+    if (run % 2) wide[cards.length - 1] = true;
+    cards.forEach((card, at) => card.classList.toggle('wide', wide[at]));
+  }
+}
+
+/** One part of a page: FT Manager's blocks of one entry (``head``), its tables to draw (``cards``), and buttons for those
+ *  it does not draw (``tail``). ``named``: the page puts several together. */
 function partHtml(part, named, can, state, pageName) {
   const offToo = prefs().show_off, editOff = prefs().edit_off;
-  let html = '';
+  let html = '', tail = '';
   const flip = part.switch ? rowHtml({ kind: 'switch', label: '', path: part.switch.path, value: String(part.switch.on) }, can, state.edit.why).replace('class="row', 'class="row own') : '';
   if (named && (part.blocks.length || !part.tables.some((table) => table.drawn)) && (part.name !== pageName || flip || part.off)) {
     // its name, with its switch where it is a feature: a part with nothing but a table is called by the table's card,
@@ -247,15 +273,12 @@ function partHtml(part, named, can, state, pageName) {
     packing.sizes.push(part.blocks.map(weigh));
   }
   const drawn = part.tables.filter((table) => table.drawn && app.cards.has(table.parameter));
-  if (drawn.length) html += `<div class="t-cards">${drawn.map(cardHtml).join('')}</div>`;
   const other = part.tables.filter((table) => !drawn.includes(table) && (offToo || !table.off));
   if (other.length) {
-    html += `${drawn.length ? '' : '<h2 class="part">Tables</h2>'}<div class="cards">${other.map((table) =>
+    tail += `${drawn.length ? '' : '<h2 class="part">Tables</h2>'}<div class="cards">${other.map((table) =>
       `<button type="button" data-parameter="${table.parameter}"${table.off ? ' class="unused"' : ''}${tipped(table.off ? table.why : '')}>${esc(table.title)}${table.off ? TAGS.off(table.why) : ''}</button>`).join('')}</div>`;
   }
-  const left = part.tables.filter((table) => table.off && !offToo).length;
-  if (left) html += `<p class="hint">${left} table${left === 1 ? '' : 's'} of this page ${left === 1 ? 'is' : 'are'} not in use with the tune as it is, and left out.</p>`;
-  return html;
+  return { head: html, cards: drawn, tail, left: part.tables.filter((table) => table.off && !offToo).length };
 }
 
 /** Draw every table of the page into its card: each in turn, leaving a copy, and the one worked on last. */
@@ -319,7 +342,19 @@ export function renderPage(keepPlace = false, focus = null) {
   if (!can && state.edit.why) html += `<p class="why">${esc(state.edit.why)}</p>`;
   packing.sizes = [];
   const parts = partsOf(page);
-  html += parts.map((part) => partHtml(part, Boolean(page.parts), can, state, page.name)).join('');
+  // the tables of parts that follow each other with nothing between them (parts that are only a table) share rows
+  let run = [], left = 0;
+  const flush = () => { if (run.length) html += `<div class="t-cards">${run.map(cardHtml).join('')}</div>`; run = []; };
+  for (const part of parts) {
+    const piece = partHtml(part, Boolean(page.parts), can, state, page.name);
+    if (piece.head) { flush(); html += piece.head; }
+    run.push(...piece.cards);
+    if (piece.tail) { flush(); html += piece.tail; }
+    left += piece.left;
+  }
+  flush();
+  // said once, at the foot, so that it comes between no tables
+  if (left) html += `<p class="hint">${left} table${left === 1 ? '' : 's'} of this page ${left === 1 ? 'is' : 'are'} not in use with the tune as it is, and left out.</p>`;
   // FT Manager's help, for each of its entries on the page
   for (const part of parts.filter((one) => one.help)) {
     html += `<details class="ft-help"><summary>FT Manager’s own help text${page.parts ? `: ${esc(part.name)}` : ''}</summary><div>${helpHtml(part.help)}</div></details>`;
@@ -328,6 +363,7 @@ export function renderPage(keepPlace = false, focus = null) {
   box.hidden = false;
   packBlocks(true);
   fitChoices();
+  pairCards();
   drawCards(focus);
   if (focus == null) box.scrollTop = place;
 }
@@ -347,8 +383,8 @@ export function wirePages() {
   const box = $('feature-page');
   // a wider or narrower window: the blocks are set out anew, and each field to choose in takes the form that fits
   new ResizeObserver(() => { packBlocks(); fitChoices(); }).observe(box);
-  // a press on the copy of a table makes it the table worked on, and goes on to what is then under the pointer: a
-  // cell to choose, a point of a curve to pull
+  // a press on the copy of a table makes it the table worked on, and goes on to the cell under the pointer, to choose
+  // it. Not to a point of a curve: pulling one changes the tune, and a press that only picks a table must not
   box.addEventListener('mousedown', (event) => {
     const card = event.target.closest('.t-card');
     if (!card || card === app.card || !card.querySelector('.copy') || event.button !== 0) return;
@@ -358,7 +394,6 @@ export function wirePages() {
     const press = { button: 0, target: under, clientX: event.clientX, clientY: event.clientY, metaKey: event.metaKey, ctrlKey: event.ctrlKey,
       shiftKey: event.shiftKey, preventDefault: () => event.preventDefault() };
     if (under.closest('#grid')) pickPress(press);
-    else if (under.closest('#curve')) pullStart(press);
   }, true);
   box.addEventListener('click', (event) => {
     const table = event.target.closest('button[data-parameter]');

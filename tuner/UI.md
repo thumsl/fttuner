@@ -56,10 +56,12 @@ than once; a change to the page keeps all of them.
   block, as low as it reaches; a long note is cut to two lines, its tip holds the whole.
 - A tip is the page's own (`data-tip`, `tips.js`), not the browser's `title`; what still has a `title` moves
   over when it is next touched.
-- A page draws its tables under its blocks, one card each, with rows of one height. One of them is the table
-  worked on (a quiet ring): the tools over the page, the keys and the live mark are its. The others show a copy
-  of how they are drawn, and a press on one makes it the table, going on to the cell or point pressed. A table
-  that is off is not drawn: with the preferences it is a button that opens it alone.
+- A page draws its tables under its blocks, one card each, with rows of one height: two to a row where each one's
+  grid can be read in half the width (one without a partner, and a wider one, take the row), one to a row on a
+  page narrower than 720 px. One of them is the table worked on (a quiet ring): the tools over the page, the keys and the live
+  mark are its. The others show a copy of how they are drawn, and a press on one makes it the table and chooses
+  the cell pressed. It never pulls a point of a curve: a press that picks a table changes nothing. A table that is
+  off is not drawn: with the preferences it is a button that opens it alone.
 
 ## Tables
 

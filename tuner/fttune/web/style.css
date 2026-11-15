@@ -863,11 +863,17 @@ body.grabbing, body.grabbing .scope-plot canvas { cursor: grabbing !important; u
 .feature .part-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 0 8px; }
 .feature > .part-head:first-child, .feature > .why:first-child + .part-head { margin-top: 2px; }
 .feature .part-head h2 { margin: 0; color: var(--ink-1); font-size: 14px; font-weight: 650; }
-.feature .t-cards { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
-.feature .t-card { min-width: 0; }
-.feature .t-card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0 2px 6px; }
-.feature .t-card h2 { margin: 0; color: var(--ink-1); font-size: 13px; font-weight: 650; }
-.feature .t-card .sub { color: var(--ink-3); font-size: 12px; }
+/* small tables two to a row, the cards of a row one height; a wide one, or one without a partner, takes the row
+   (pages.js works out which, from the width there is) */
+.feature .t-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.feature .t-card { min-width: 0; display: flex; flex-direction: column; }
+.feature .t-card.wide { grid-column: 1 / -1; }
+.feature .t-slot { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+.feature .t-slot > .grid-wrap { flex: 1 1 auto; }
+/* one line, whatever the width: what the axes are is cut short, and its tip holds the whole */
+.feature .t-card > header { display: flex; align-items: baseline; gap: 12px; margin: 0 2px 6px; min-width: 0; white-space: nowrap; }
+.feature .t-card h2 { flex: none; margin: 0; color: var(--ink-1); font-size: 13px; font-weight: 650; }
+.feature .t-card .sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); font-size: 12px; }
 .feature .t-card .grid-wrap { overflow-x: auto; overflow-y: visible; }
 /* the table worked on has a quiet ring; a copy is drawn as it is, and a press on it makes it the table */
 .feature .t-card.here .grid-wrap:not(.copy) { box-shadow: 0 0 0 1px var(--series-1); }
