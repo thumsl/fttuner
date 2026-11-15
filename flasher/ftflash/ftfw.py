@@ -7,6 +7,7 @@ addresses and checksums. The image bytes themselves are scrambled for the chip's
 bootloader and are passed on untouched.
 """
 import ctypes
+import ctypes.util
 import hashlib
 from array import array
 
@@ -40,11 +41,11 @@ def _derive_key_iv():
 
 
 def _aes_cbc_decrypt(key, iv, data):
+    """AES-256-CBC without padding removal, through macOS CommonCrypto or else OpenSSL's libcrypto."""
     try:
-        cc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-        crypt = cc.CCCrypt
+        crypt = ctypes.CDLL("/usr/lib/libSystem.B.dylib").CCCrypt
     except (OSError, AttributeError):
-        raise FtfwError("AES support (macOS CommonCrypto) is not available on this system")
+        return _openssl_cbc_decrypt(key, iv, data)
     crypt.restype = ctypes.c_int32
     crypt.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
                       ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t,
@@ -56,6 +57,40 @@ def _aes_cbc_decrypt(key, iv, data):
     if status != 0 or moved.value != len(data):
         raise FtfwError("AES decryption failed (status %d)" % status)
     return out.raw
+
+
+def _openssl_cbc_decrypt(key, iv, data):
+    name = ctypes.util.find_library("crypto")
+    try:
+        lib = ctypes.CDLL(name) if name else None
+    except OSError:
+        lib = None
+    if lib is None or not hasattr(lib, "EVP_aes_256_cbc"):
+        raise FtfwError("AES support is not available on this system (needs macOS CommonCrypto or OpenSSL's libcrypto)")
+    p = ctypes.c_void_p
+    lib.EVP_CIPHER_CTX_new.restype, lib.EVP_CIPHER_CTX_new.argtypes = p, []
+    lib.EVP_CIPHER_CTX_free.restype, lib.EVP_CIPHER_CTX_free.argtypes = None, [p]
+    lib.EVP_aes_256_cbc.restype, lib.EVP_aes_256_cbc.argtypes = p, []
+    lib.EVP_DecryptInit_ex.restype = ctypes.c_int
+    lib.EVP_DecryptInit_ex.argtypes = [p, p, p, ctypes.c_char_p, ctypes.c_char_p]
+    lib.EVP_CIPHER_CTX_set_padding.restype, lib.EVP_CIPHER_CTX_set_padding.argtypes = ctypes.c_int, [p, ctypes.c_int]
+    lib.EVP_DecryptUpdate.restype = ctypes.c_int
+    lib.EVP_DecryptUpdate.argtypes = [p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int]
+    ctx = lib.EVP_CIPHER_CTX_new()
+    if not ctx:
+        raise FtfwError("AES decryption failed (no OpenSSL context)")
+    try:
+        out = ctypes.create_string_buffer(len(data) + BLOCK)
+        moved = ctypes.c_int(0)
+        # The padding is checked by the caller, as with CommonCrypto above
+        if (lib.EVP_DecryptInit_ex(ctx, lib.EVP_aes_256_cbc(), None, key, iv) != 1
+                or lib.EVP_CIPHER_CTX_set_padding(ctx, 0) != 1
+                or lib.EVP_DecryptUpdate(ctx, out, ctypes.byref(moved), data, len(data)) != 1
+                or moved.value != len(data)):
+            raise FtfwError("AES decryption failed (OpenSSL)")
+        return out.raw[:len(data)]
+    finally:
+        lib.EVP_CIPHER_CTX_free(ctx)
 
 
 def decrypt_container(data):

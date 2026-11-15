@@ -280,6 +280,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertEqual([(s["slot"], s["in_use"]) for s in slots], [(0, True), (1, False), (2, False)])
         self.assertEqual((slots[0]["name"], slots[1]["name"]), ("VQ35DE 60-2", ""))
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_slot_in_use_is_refused_and_nothing_is_sent(self):
         self.beside_the_simulated_unit()
         with self.assertRaises(ValueError) as caught:
@@ -292,6 +293,7 @@ class SendingATuneTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.session.send_tune(3)
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_real_unit_is_locked_unless_fttune_was_started_to_allow_writing(self):
         session, device = self.as_a_real_unit()
         send = session.state()["send"]
@@ -303,6 +305,7 @@ class SendingATuneTest(unittest.TestCase):
             session.activate_slot(1)
         self.assertEqual([c for c, _ in device.requests if c in (520, 514)], [])
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_real_unit_with_its_engine_running_is_refused_even_when_writing_is_allowed(self):
         session, device = self.as_a_real_unit(allow_writes=True)
         with self.assertRaises(ValueError) as caught:
@@ -376,6 +379,7 @@ class SendingATuneTest(unittest.TestCase):
 
     WRITES = (520, 514, 521)
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_sending_can_be_rehearsed_wherever_it_could_be_sent_and_it_says_so(self):
         self.beside_the_simulated_unit()
         send = self.session.state()["send"]
@@ -383,12 +387,14 @@ class SendingATuneTest(unittest.TestCase):
         self.session.open_file(SAMPLE)                                  # no unit: nothing to rehearse with
         self.assertFalse(self.session.state()["send"]["rehearse"])
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_real_unit_that_is_locked_for_writing_can_still_be_rehearsed_with(self):
         session, device = self.as_a_real_unit()
         send = session.state()["send"]
         self.assertEqual((send["can"], send["rehearse"]), (False, True))
         self.assertIn("--allow-writes", send["why"])
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_real_unit_with_its_engine_running_is_not_rehearsed_with(self):
         session, device = self.as_a_real_unit()
         with self.assertRaises(ValueError) as caught:
@@ -396,6 +402,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertIn("engine", str(caught.exception))
         self.assertIsNone(session.sending)
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_slot_in_use_and_slot_the_unit_does_not_have_are_not_rehearsed_for(self):
         self.beside_the_simulated_unit()
         for slot, reason in ((0, "in use"), (3, "no map slot")):
@@ -1208,6 +1215,7 @@ class HttpTest(unittest.TestCase):
             self.assertIn(reason, json.loads(caught.exception.read())["error"], body)
             caught.exception.close()
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_slots_are_listed_and_a_send_that_may_not_be_is_refused_with_the_reason_over_http(self):
         with open(SAMPLE, "rb") as fh:
             self.post("/api/tune/open?name=copy.ftm", fh.read())
@@ -1230,6 +1238,7 @@ class HttpTest(unittest.TestCase):
         _, _, body = self.get("/api/unit/sending")
         self.assertIsNone(json.loads(body)["sending"])
 
+    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
     def test_rehearsal_that_may_not_be_made_is_refused_with_the_reason_over_http(self):
         with open(SAMPLE, "rb") as fh:
             self.post("/api/tune/open?name=copy.ftm", fh.read())

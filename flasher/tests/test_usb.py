@@ -85,7 +85,7 @@ class OpenTest(unittest.TestCase):
     def test_missing_libusb_is_explained_with_the_install_command(self):
         with self.assertRaises(TransportError) as caught:
             usb.load_libusb(paths=["/nonexistent/libusb-1.0.dylib"], search=False)
-        self.assertIn("brew install libusb", str(caught.exception))
+        self.assertIn(usb.INSTALL_LIBUSB, str(caught.exception))
 
 
 class TraceTest(unittest.TestCase):

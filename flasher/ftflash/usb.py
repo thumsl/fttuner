@@ -6,6 +6,7 @@ Before anything else is sent, the unit's descriptor is read and checked against 
 """
 import ctypes
 import ctypes.util
+import sys
 import time
 
 from .transport import Transport, TransportError
@@ -31,6 +32,10 @@ class _DeviceDescriptor(ctypes.Structure):
                 ("idVendor", ctypes.c_uint16), ("idProduct", ctypes.c_uint16), ("bcdDevice", ctypes.c_uint16),
                 ("iManufacturer", ctypes.c_uint8), ("iProduct", ctypes.c_uint8), ("iSerialNumber", ctypes.c_uint8),
                 ("bNumConfigurations", ctypes.c_uint8)]
+
+
+INSTALL_LIBUSB = ("Install it with:  brew install libusb" if sys.platform == "darwin" else
+                  "Install your system's libusb 1.0 package (libusb on Arch, libusb-1.0-0 on Debian and Ubuntu).")
 
 
 def load_libusb(paths=None, search=True):
@@ -67,7 +72,7 @@ def load_libusb(paths=None, search=True):
         lib.libusb_control_transfer.restype = i
         lib.libusb_error_name.argtypes, lib.libusb_error_name.restype = [i], ctypes.c_char_p
         return lib
-    raise TransportError("libusb was not found. Install it with:  brew install libusb")
+    raise TransportError("libusb was not found. " + INSTALL_LIBUSB)
 
 
 def _error(lib, code):

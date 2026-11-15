@@ -75,6 +75,25 @@ work without: command and parameter numbers, the layout of files and packets, an
 password built into FT Manager with which firmware files are wrapped
 (`flasher/ftflash/ftfw.py`). Keep the repository private.
 
+## On Linux
+
+ftflash and fttune run on Linux as well as macOS: both test suites pass on Arch Linux. FT Manager
+itself, the Wine launcher and the USB bridge are macOS-only. Install:
+
+- `python3` (3.9 or newer), `libusb` 1.0, and OpenSSL's `libcrypto`, which ftflash uses to
+  unwrap firmware files where macOS's CommonCrypto is missing. Most systems have it already.
+- `uv`, for `tuner/bin/fttune-mcp`.
+- `dotnet`, only for what runs FuelTech's own code: sending a tune, and the tests that check
+  against it. Without it those are refused or skipped.
+
+To reach a unit over USB as a normal user, allow its USB ID (`1c5e`) with a udev rule, then
+plug it in again:
+
+```sh
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="1c5e", MODE="0660", TAG+="uaccess"' |
+  sudo tee /etc/udev/rules.d/70-fueltech.rules && sudo udevadm control --reload
+```
+
 ## How it's packaged (why decompiling took work)
 
 `FTManager.exe` is a thin **SmartAssembly** shell. FuelTech's real code is stored
