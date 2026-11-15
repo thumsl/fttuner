@@ -15,6 +15,9 @@ compared with what the tune would send, and nothing is written.
 A plan only ever writes to one map slot, never the one in use (plus that slot's name, which the
 unit keeps with the slot in use). Whether a real ECU may be written to at all is decided by the
 session, not here. Nothing here has ever been tried on a real ECU.
+
+What is said here is kept for later (i18n.later): it is made in a thread of the session's own, and told
+on the page afterwards in the page's language.
 """
 import collections
 import importlib.util
@@ -25,6 +28,7 @@ import time
 
 from . import demo, mapfile
 from . import unit as units
+from .i18n import later, reason, said, tr
 from .link import ACK, END_WRITE, EP_IN, NACK, READ_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS
 from ftflash import model, packet                                   # noqa: E402
 
@@ -49,14 +53,15 @@ class Plan:
     def check(self):
         """ValueError unless this plan keeps to its one slot and leaves the slot in use alone."""
         if self.slot == self.active_slot:
-            raise ValueError("map slot %d is the one in use: a tune is only ever sent to another slot" % (self.slot + 1))
+            raise ValueError(later(lambda slot=self.slot + 1: tr("map slot %d is the one in use: a tune is only ever sent to "
+                                                                 "another slot") % slot))
         for write in self.writes:
             name_of_the_slot = write.parameter == units.SLOT_NAMES[self.slot] and write.slot == self.active_slot
             if write.slot != self.slot and not name_of_the_slot:
-                raise ValueError("the plan writes parameter %d to map slot %d, not to slot %d" % (
-                    write.parameter, write.slot + 1, self.slot + 1))
+                raise ValueError(later(lambda told=(write.parameter, write.slot + 1, self.slot + 1):
+                                       tr("the plan writes parameter %d to map slot %d, not to slot %d") % told))
             if write.parameter == units.ACTIVE_SLOT:
-                raise ValueError("the plan would change which map is in use")
+                raise ValueError(later(lambda: tr("the plan would change which map is in use")))
 
 
 class Outcome:
@@ -170,8 +175,8 @@ def run_fueltech(calls, device):
     with the link's write and read); returns its answers. SendError if it cannot be run."""
     tools = harness()
     if tools is None:
-        raise SendError("FuelTech's own code cannot be run on this computer (it needs dotnet and the built harness), "
-                        "and without it fttune does not know what to send")
+        raise SendError(later(lambda: tr("FuelTech's own code cannot be run on this computer (it needs dotnet and the built "
+                                         "harness), and without it fttune does not know what to send")))
     server = _tool("fttune_fake_device_server", os.path.join(ROOT, "flasher", "tools", "oracle",
                                                              "fake_device_server.py")).FakeDeviceServer(device)
     try:
@@ -226,12 +231,15 @@ def read_tune(unit, status_payload, slot):
         answer = run_fueltech([{"op": "read_adjust", "slot": slot, "active": slot, "save_to": path}], stand_in)[0]
         result = answer.get("result") or {}
         if stand_in.locked:
-            raise SendError("the ECU keeps parts of its tune under a tuner's password, so its settings are not read")
+            raise SendError(later(lambda: tr("the ECU keeps parts of its tune under a tuner's password, so its settings are "
+                                             "not read")))
         if stand_in.unread:
-            raise SendError("%d parts of the tune could not be read from the ECU" % len(stand_in.unread))
+            raise SendError(later(lambda count=len(stand_in.unread): tr("%d parts of the tune could not be read from the ECU")
+                                  % count))
         if "exception" in answer or not result.get("ok") or not result.get("saved"):
-            raise SendError("FuelTech's own code could not read the ECU's tune: %s"
-                            % (answer.get("exception") or result.get("save_error") or result.get("error") or "no reason given")[:300])
+            told = answer.get("exception") or result.get("save_error") or result.get("error")      # FuelTech's code's own words
+            raise SendError(later(lambda told=told: tr("FuelTech's own code could not read the ECU's tune: %s")
+                                  % (told or tr("no reason given"))[:300]))
         with open(path, "rb") as fh:
             return fh.read()
 
@@ -240,7 +248,8 @@ def buffers_of(tune_files):
     """For each tune file (its bytes), what FuelTech's own code would hold in an ECU for it: {parameter: bytes}."""
     tools = harness()
     if tools is None:
-        raise SendError("FuelTech's own code cannot be run on this computer (it needs dotnet and the built harness)")
+        raise SendError(later(lambda: tr("FuelTech's own code cannot be run on this computer (it needs dotnet and the built "
+                                         "harness)")))
     with tempfile.TemporaryDirectory(prefix="fttune-") as folder:
         calls = []
         for number, data in enumerate(tune_files):
@@ -252,7 +261,8 @@ def buffers_of(tune_files):
     found = []
     for answer in answers:
         if "exception" in answer:
-            raise SendError("FuelTech's own code could not read the tune: %s" % answer["exception"][:300])
+            raise SendError(later(lambda told=answer["exception"][:300]: tr("FuelTech's own code could not read the tune: %s")
+                                  % told))
         found.append({int(key): bytes.fromhex(value) for key, value in answer["result"].items() if key != "compat" and value})
     return found
 
@@ -268,7 +278,8 @@ def setting_bytes(before, after):
         if a == b:
             continue
         if len(a) != len(b):
-            raise SendError("the change would alter the size of a part of the tune (parameter %d)" % parameter)
+            raise SendError(later(lambda parameter=parameter: tr("the change would alter the size of a part of the tune "
+                                                                 "(parameter %d)") % parameter))
         at = [i for i in range(len(a)) if a[i] != b[i]]
         changed[parameter] = ({i: a[i] for i in at}, {i: b[i] for i in at})
     return changed
@@ -279,7 +290,8 @@ def run_ft_managers_write(path, slot, device, active_slot):
     (anything with the link's write and read); returns what it reported. SendError if it cannot be run."""
     answer = run_fueltech([{"op": "write_adjust", "path": path, "slot": slot, "active": active_slot}], device)[0]
     if "exception" in answer:
-        raise SendError("FuelTech's own code could not prepare the write: %s" % answer["exception"][:300])
+        raise SendError(later(lambda told=answer["exception"][:300]: tr("FuelTech's own code could not prepare the write: %s")
+                              % told))
     return answer["result"]
 
 
@@ -300,7 +312,8 @@ def plan_from(requests, slot, active_slot):
         if request.command in (STATUS, READ_RAM):
             continue                                    # FT Manager asking; nothing that changes the unit
         if end is not None:
-            raise SendError("FuelTech's code sent a request after closing the write (command %d)" % request.command)
+            raise SendError(later(lambda command=request.command: tr("FuelTech's code sent a request after closing the write "
+                                                                     "(command %d)") % command))
         if request.command == START_WRITE and start is None and not writes and to == slot:
             start = _raw(request)
         elif request.command == SEND_RAM_EEPROM and len(request.payload) >= 4 and request.payload[2:4] == b"\xff\xff":
@@ -308,15 +321,15 @@ def plan_from(requests, slot, active_slot):
         elif request.command == END_WRITE and to == slot:
             end = _raw(request)
         else:
-            raise SendError("FuelTech's code sent something fttune does not know how to carry out (command %d)"
-                            % request.command)
+            raise SendError(later(lambda command=request.command: tr("FuelTech's code sent something fttune does not know "
+                                                                     "how to carry out (command %d)") % command))
     if not writes:
-        raise SendError("FuelTech's code wrote nothing")
+        raise SendError(later(lambda: tr("FuelTech's code wrote nothing")))
     plan = Plan(slot, active_slot, start, writes, end)
     try:
         plan.check()
     except ValueError as exc:
-        raise SendError(str(exc))
+        raise SendError(reason(exc))
     return plan
 
 
@@ -325,19 +338,21 @@ def plan_for(path, slot, status_payload, active_slot):
     from 0) of an ECU that answers ``status_payload`` when asked what it is and has ``active_slot`` in use."""
     status = model.StatusInfo.parse(bytes(status_payload))
     if status is None:
-        raise SendError("the ECU's answer about itself could not be read")
+        raise SendError(later(lambda: tr("the ECU's answer about itself could not be read")))
     tune = mapfile.MapFile(path)
     made_for = model.StatusInfo()
     made_for.product_id = tune.product_id
     if made_for.ft_class != status.ft_class:
         # FT Manager would rewrite the tune for the other product here; that is not something to do unasked
-        raise SendError("this tune is for an FT%d and the ECU is an FT%d" % (made_for.ft_class, status.ft_class))
+        raise SendError(later(lambda classes=(made_for.ft_class, status.ft_class): tr("this tune is for an FT%d and the ECU "
+                                                                                       "is an FT%d") % classes))
     if slot == active_slot:
-        raise SendError("map slot %d is the one in use: a tune is only ever sent to another slot" % (slot + 1))
+        raise SendError(later(lambda: tr("map slot %d is the one in use: a tune is only ever sent to another slot") % (slot + 1)))
     stand_in = StandIn(status_payload)
     result = run_ft_managers_write(path, slot, stand_in, active_slot)
     if not result.get("ok"):
-        raise SendError("FuelTech's own code gave up preparing the write: %s" % (result.get("error") or "no reason given"))
+        raise SendError(later(lambda told=result.get("error"): tr("FuelTech's own code gave up preparing the write: %s")
+                              % (told or tr("no reason given"))))
     plan = plan_from(stand_in.packets, slot, active_slot)
     plan.tune_format, plan.unit_format = result.get("tune_format"), result.get("unit_format")
     return plan
@@ -362,15 +377,16 @@ def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=ti
             outcome.before[write.parameter] = unit.read_parameter(write.parameter, slot=write.slot)
             tell(stage, done + 1, total)
     except IOError as exc:
-        outcome.problem = "Nothing was written: what the slot holds could not be read first (%s)." % exc
+        outcome.problem = later(lambda detail=reason(exc): tr("Nothing was written: what the slot holds could not be read "
+                                                              "first (%s).") % said(detail))
         return outcome
 
     stage = "writing"
     try:
         if plan.start is not None and not unit.acknowledged(plan.start, attempts=attempts):
-            raise IOError("the ECU refused to open the write")
+            raise IOError(later(lambda: tr("the ECU refused to open the write")))
     except IOError as exc:
-        outcome.problem = "Nothing was written: %s." % exc
+        outcome.problem = later(lambda detail=reason(exc): tr("Nothing was written: %s.") % said(detail))
         return outcome
     try:
         for done, write in enumerate(plan.writes):
@@ -383,9 +399,10 @@ def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=ti
         outcome.stopped_at = None
         outcome.complete = True
     except IOError as exc:
-        outcome.problem = ("The write stopped at parameter %d after %d of %d: %s. Map slot %d now holds part of the "
-                           "new tune and part of what it held before: do not select it." % (
-                               outcome.stopped_at, len(outcome.written), total, exc, plan.slot + 1))
+        outcome.problem = later(lambda at=(outcome.stopped_at, len(outcome.written), total), detail=reason(exc):
+                                tr("The write stopped at parameter %d after %d of %d: %s. Map slot %d now holds part of "
+                                   "the new tune and part of what it held before: do not select it.")
+                                % (at + (said(detail), plan.slot + 1)))
     finally:
         if plan.end is not None:
             try:
@@ -444,7 +461,9 @@ def rehearse(unit, plan, progress=None, give_up_after=3):
             unread.append(write.parameter)
             unanswered += 1
             if unanswered >= give_up_after:
-                found.problem = "The rehearsal stopped at parameter %d: %s. Nothing was written." % (write.parameter, exc)
+                found.problem = later(lambda parameter=write.parameter, detail=reason(exc):
+                                      tr("The rehearsal stopped at parameter %d: %s. Nothing was written.")
+                                      % (parameter, said(detail)))
             return False
         unanswered = 0
         return kept

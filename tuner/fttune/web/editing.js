@@ -2,6 +2,7 @@
 // Changing a tune: choosing cells and the tools for them, settings, undo, and what is said about a change.
 
 import { $, api, app, COMMAND, esc, fmt, MAC, withUnit } from './core.js';
+import { t } from './i18n.js';
 import { refresh } from './connection.js';
 import { buildTableList, canChange, hideTooltip, showTable } from './tables.js';
 import { showPage } from './pages.js';
@@ -27,7 +28,8 @@ export async function afterEdit() {
   else if (app.parameter != null) await showTable(app.parameter);
 }
 
-export const READ_ONLY = ['Read-only', 'open a tune file to make changes'];
+/** What the tools say when the tune cannot be changed at all (said when shown, in the page's language). */
+export const readOnly = () => [t('Read-only'), t('open a tune file to make changes')];
 
 /** The chosen cells of the table on screen, each as "row,column" of the table itself, whichever way it is drawn. */
 export const pick = {
@@ -122,8 +124,9 @@ export function pickSummary() {
     low = Math.min(low, value);
     high = Math.max(high, value);
   }
-  if (count === 1) return ['1 cell', withUnit(shown(low), table.value_unit)];
-  return [`${count} cells`, `average ${withUnit(shown(sum / count), table.value_unit)}`, `${shown(low)} to ${shown(high)}`];
+  if (count === 1) return [t('{count} cell', { count }), withUnit(shown(low), table.value_unit)];
+  return [t('{count} cells', { count }), t('average {value}', { value: withUnit(shown(sum / count), table.value_unit) }),
+    t('{low} to {high}', { low: shown(low), high: shown(high) })];
 }
 
 /** The tools over the grid: which of them can be used right now, and the line of words at their end. */
@@ -138,10 +141,10 @@ export function paintTools() {
   }
   $('cells-number').disabled = !can;
   // one line of words; where there is no room for all of it, whole parts are left out from the end, not cut
-  const hint = [...(info.edit.live ? ['Live: each change goes to the ECU at once'] : []),
-    'Drag to choose cells', 'Shift-click takes a block', `${COMMAND}-click adds or drops a cell`];
+  const hint = [...(info.edit.live ? [t('Live: each change goes to the ECU at once')] : []),
+    t('Drag to choose cells'), t('Shift-click takes a block'), t('{command}-click adds or drops a cell', { command: COMMAND })];
   const off = info.edit.can && !can;                        // the tune can be changed, this table is not in use
-  const parts = any ? pickSummary() : can ? hint : off ? ['Not in use in this tune', 'shown, not changed'] : READ_ONLY;
+  const parts = any ? pickSummary() : can ? hint : off ? [t('Not in use in this tune'), t('shown, not changed')] : readOnly();
   const line = $('cells-picked');
   line.innerHTML = parts.map((part) => `<span>${esc(part)}</span>`).join('');
   line.title = parts.join(' · ') + (can || off ? '' : ` · ${info.edit.why}`);
@@ -166,8 +169,8 @@ export function say(message) {
 export async function changePicked(operation, more = {}) {
   if (!app.table || pick.busy) return;
   if (!app.info.edit.can) { say(app.info.edit.why); return; }
-  if (!canChange()) { say('This table is not in use in this tune, so it is not changed from here. The preferences can allow it.'); return; }
-  if (!pick.cells.size) { say('Choose the cells first: drag over them.'); return; }
+  if (!canChange()) { say(t('This table is not in use in this tune, so it is not changed from here. The preferences can allow it.')); return; }
+  if (!pick.cells.size) { say(t('Choose the cells first: drag over them.')); return; }
   pick.busy = true;
   try {
     const cells = [...pick.cells].map((key) => key.split(',').map(Number));
@@ -187,13 +190,13 @@ export function typedNumber() {
   const text = $('cells-number').value.trim();
   if (text === '') return null;
   if (/^[-+−]?(\d+\.?\d*|\.\d+)$/.test(text)) return Number(text.replace('−', '-'));
-  say(`“${text}” is not a number fttune can read. Write it with a decimal point, like 1.05.`);
+  say(t('“{text}” is not a number fttune can read. Write it with a decimal point, like 1.05.', { text }));
   return undefined;
 }
 
 /** Have the number typed for one of set, add, subtract and multiply; Enter then carries it out. */
 export function armNumber(operation) {
-  if (!canChange()) { say(app.info.edit.can ? 'This table is not in use in this tune, so it is not changed from here.' : app.info.edit.why); return; }
+  if (!canChange()) { say(app.info.edit.can ? t('This table is not in use in this tune, so it is not changed from here.') : app.info.edit.why); return; }
   pick.armed = operation;
   const box = $('cells-number');
   box.focus();
@@ -216,13 +219,14 @@ export async function undoEdit() {
   try {
     const answer = await sendEdit('undo', {});
     if (!answer) return;
-    if (!answer.undone) { say('There is nothing to take back.'); return; }
+    if (!answer.undone) { say(t('There is nothing to take back.')); return; }
     await afterEdit();
     const undone = answer.undone;
     const inSight = undone.kind === 'cells' && app.table && undone.parameter === app.table.parameter && !$('cell-tools').hidden;
     if (!inSight) {
-      say(undone.kind === 'cells' ? `Took back the change to ${undone.cells} cell${undone.cells === 1 ? '' : 's'} of ${undone.what}.`
-        : `Took back the change to ${undone.what}.`);
+      const values = { count: undone.cells, what: undone.what };
+      say(undone.kind !== 'cells' ? t('Took back the change to {what}.', values)
+        : undone.cells === 1 ? t('Took back the change to {count} cell of {what}.', values) : t('Took back the change to {count} cells of {what}.', values));
     }
   } finally {
     pick.busy = false;
@@ -295,7 +299,7 @@ export function wirePick() {
     event.preventDefault();
     event.stopPropagation();                               // the page's own Enter and Escape are not meant
     const operation = pick.armed || pick.last, number = event.key === 'Enter' ? typedNumber() : null;
-    if (event.key === 'Enter' && number === null) { say('Type the number first.'); return; }
+    if (event.key === 'Enter' && number === null) { say(t('Type the number first.')); return; }
     if (number === undefined) return;                      // not a number: it was said, and the box is there to mend it
     $('grid').focus({ preventScroll: true });              // back to the table, whose keys work again
     if (event.key === 'Enter') { pick.last = operation; changePicked(operation, { value: number }); }

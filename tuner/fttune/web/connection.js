@@ -2,6 +2,7 @@
 // What is connected: the top row, the state fetched from the app, and the engine values always in view.
 
 import { $, api, app, esc, fmt, FRESH_S, ICONS } from './core.js';
+import { t } from './i18n.js';
 import { buildTableList } from './tables.js';
 import { paintMenu } from './menu.js';
 import { buildTiles, renderDebug } from './live.js';
@@ -16,34 +17,37 @@ export function liveIsFresh() {
 export function connection() {
   const info = app.info;
   if (app.down) {
-    return { kind: 'critical', label: 'fttune is not running', facts: 'The program behind this page stopped answering. Start it again.' };
+    return { kind: 'critical', label: t('fttune is not running'), facts: t('The program behind this page stopped answering. Start it again.') };
   }
   if (!info || info.source === 'none') {
-    return { kind: 'idle', label: 'Nothing open', facts: 'Start fttune with an ECU or a map file.' };
+    return { kind: 'idle', label: t('Nothing open'), facts: t('Start fttune with an ECU or a map file.') };
   }
   const map = info.map, unit = info.unit;
   // a tune file that is open: its name, and what it says it is
-  const file = map ? `<b>${esc(String(map.file || '').split('/').pop() || 'a tune file')}</b> · ${esc(map.name || 'unnamed tune')} for ${esc(map.product)} · firmware ${esc(map.firmware)}` : '';
-  if (info.source === 'file') return { kind: 'idle', label: 'Tune file', facts: `${file} · no ECU connected` };
+  const file = map ? `<b>${esc(String(map.file || '').split('/').pop() || t('a tune file'))}</b> · ${
+    t('{tune} for {product}', { tune: esc(map.name || t('unnamed tune')), product: esc(map.product) })} · ${t('firmware {version}', { version: esc(map.firmware) })}` : '';
+  if (info.source === 'file') return { kind: 'idle', label: t('Tune file'), facts: `${file} · ${t('no ECU connected')}` };
   if (!info.connected) {
-    return { kind: 'critical', label: 'Not connected', facts: esc(info.problem || 'No ECU found.') };
+    return { kind: 'critical', label: t('Not connected'), facts: esc(info.problem || t('No ECU found.')) };
   }
   const fresh = liveIsFresh();
-  const slot = app.frame && app.frame.slot != null ? `map ${app.frame.slot + 1} of ${unit.map_slots} in use` : `${unit.map_slots} map slots`;
-  const rate = fresh ? ` · ${Math.round(app.frame.rate)} updates a second` : '';
+  const slot = app.frame && app.frame.slot != null ? t('map {slot} of {slots} in use', { slot: app.frame.slot + 1, slots: unit.map_slots })
+    : t('{count} map slots', { count: unit.map_slots });
+  const rate = fresh ? ` · ${t('{count} updates a second', { count: Math.round(app.frame.rate) })}` : '';
   // with a file open beside the unit, the top row says what is looked at: the file, and that it is not what the unit holds
-  const facts = info.viewing ? `${file} · a file, not the tune in the ECU`
-    : `<b>${esc(unit.product)}</b> · firmware ${esc(unit.firmware)} · ${slot}${rate}`;
+  const facts = info.viewing ? `${file} · ${t('a file, not the tune in the ECU')}`
+    : `<b>${esc(unit.product)}</b> · ${t('firmware {version}', { version: esc(unit.firmware) })} · ${slot}${rate}`;
   if (info.viewing) {
-    const live = info.source === 'demo' ? 'Simulated ECU' : 'Connected';
-    return fresh ? { kind: info.source === 'demo' ? 'sim' : 'good', label: live, facts } : { kind: 'warning', label: `${live}, no live values`, facts };
+    const demo = info.source === 'demo';
+    return fresh ? { kind: demo ? 'sim' : 'good', label: demo ? t('Simulated ECU') : t('Connected'), facts }
+      : { kind: 'warning', label: demo ? t('Simulated ECU, no live values') : t('Connected, no live values'), facts };
   }
   if (info.source === 'demo') {
     return fresh
-      ? { kind: 'sim', label: 'Simulated ECU', facts: `${facts} · a made-up engine running ${esc(map ? map.name : 'a map')}` }
-      : { kind: 'warning', label: 'Simulated ECU, no live values', facts };
+      ? { kind: 'sim', label: t('Simulated ECU'), facts: `${facts} · ${t('a made-up engine running {tune}', { tune: esc(map ? map.name : t('a map')) })}` }
+      : { kind: 'warning', label: t('Simulated ECU, no live values'), facts };
   }
-  return fresh ? { kind: 'good', label: 'Connected', facts } : { kind: 'warning', label: 'Connected, no live values', facts };
+  return fresh ? { kind: 'good', label: t('Connected'), facts } : { kind: 'warning', label: t('Connected, no live values'), facts };
 }
 
 export function renderConnection() {

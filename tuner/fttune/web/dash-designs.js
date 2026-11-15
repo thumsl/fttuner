@@ -2,11 +2,13 @@
 // Three designs of the dash that belong to no car: a sweeping tachometer, a race display, and next to nothing.
 
 import { ALL, arc, at, attr, dash, DEG, dial, FACE, figure, INK, n2, paintDial, put, share, written, zone } from './dash-kit.js';
+import { t } from './i18n.js';
 
+// a design's name is in the page's language, asked for when the dash is drawn
 export const MODERN = {
   // a big tachometer that sweeps three quarters of a circle, four round gauges beside it, a row of figures under it
   sweep: {
-    name: 'Sweep',
+    get name() { return t('Sweep'); },
     build() {
       const cx = 800, cy = 442, r = 332, from = 135, to = 405, length = r * (to - from) * DEG;
       const angle = (rpm) => from + (to - from) * rpm / dash.top;
@@ -38,7 +40,7 @@ export const MODERN = {
         <text id="d-speed-unit" x="${cx}" y="${cy + 224}" class="d-label" font-size="15" text-anchor="middle"></text>
         <rect x="${cx - 150}" y="${cy + 272}" width="300" height="8" rx="4" fill="#161b21"/>
         <rect id="d-tps-bar" x="${cx - 150}" y="${cy + 272}" width="0" height="8" rx="4" fill="${INK.ice}"/>
-        <text x="${cx}" y="${cy + 308}" class="d-label" font-size="15" text-anchor="middle">THROTTLE</text>
+        <text x="${cx}" y="${cy + 308}" class="d-label" font-size="15" text-anchor="middle">${t('THROTTLE')}</text>
         ${dial('map', 226, 258, 118, INK.blue)}${dial('lambda', 226, 576, 118, INK.ice)}
         ${dial('oil', 1374, 258, 118, INK.amber)}${dial('ect', 1374, 576, 118, INK.green)}
         ${['inj', 'duty', 'ign', 'iat', 'bat', 'fuel'].map((name, i) => figure(name, 300 + i * 200, 862, 46)).join('')}`;
@@ -63,7 +65,7 @@ export const MODERN = {
 
   // a race display: shift lights along the top, the revs as a bar, the gear or the revs large in the middle
   race: {
-    name: 'Race',
+    get name() { return t('Race'); },
     build() {
       let lights = '', bar = '', scale = '';
       for (let i = 0; i < 15; i += 1) {
@@ -112,7 +114,7 @@ export const MODERN = {
 
   // next to nothing: the revs, a line that fills, six figures
   minimal: {
-    name: 'Minimal',
+    get name() { return t('Minimal'); },
     marksShift: true,                     // the shift point is part of the drawing: it is drawn afresh when the point is moved
     build() {
       let ticks = '';

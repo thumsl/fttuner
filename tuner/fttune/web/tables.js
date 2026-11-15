@@ -2,30 +2,33 @@
 // The tables view: the list of tables and features, a feature's page, and a table drawn as a grid.
 
 import { $, api, app, ascending, CHART_BARE, CHART_LEAST, decimalsNeeded, esc, fmt, HEAT, inkOn, isDark, locate, prefs, rampAt, READABLE, SMALLEST, TRAIL, valueAt, withUnit } from './core.js';
+import { t } from './i18n.js';
 import { liveIsFresh } from './connection.js';
 import { drawSurface, ordinalColour, pull, renderLines } from './charts.js';
 import { dropPick, paintTools, pick } from './editing.js';
 import { working } from './menu.js';
 import { matches } from './search.js';
 
+// (both made when shown, so that they are in the page's language)
 export const TAGS = {
-  off: (why) => `<span class="tag off" data-tip="${esc(why || 'Not in use in this tune')}">off</span>`,
-  extra: '<span class="tag" data-tip="FT Manager’s own display list leaves this value out">extra</span>',
+  off: (why) => `<span class="tag off" data-tip="${esc(why || t('Not in use in this tune'))}">${t('off')}</span>`,
+  get extra() { return `<span class="tag" data-tip="${esc(t('FT Manager’s own display list leaves this value out'))}">${t('extra')}</span>`; },
 };
 
 /** Whether a table of the tune on show is in use (what is not is listed and changed only when a person chose so). */
-export const tableOff = (parameter) => Boolean(app.info && (app.info.tables.find((t) => t.parameter === parameter) || {}).in_use === false);
+export const tableOff = (parameter) => Boolean(app.info && (app.info.tables.find((one) => one.parameter === parameter) || {}).in_use === false);
 
-/** The list as the app gives it, or, from a program older than this page, the tables alone under their old headings. */
+/** The list as the app gives it, or, from a program older than this page, the tables alone under their old headings
+ *  (each heading's id is its English name, which folding goes by). */
 function menuOf(info) {
   if (info.menu && info.menu.length) return info.menu;
   const headings = new Map();
   for (const table of info.tables) {
-    const name = table.main ? 'Main' : table.group || 'Other';
-    if (!headings.has(name)) headings.set(name, []);
-    headings.get(name).push({ id: `t${table.parameter}`, name: table.title, table: table.parameter, off: table.in_use === false, why: table.why });
+    const id = table.main ? 'Main' : table.group || 'Other';
+    if (!headings.has(id)) headings.set(id, { id, name: table.main ? t('Main') : table.group || t('Other'), items: [] });
+    headings.get(id).items.push({ id: `t${table.parameter}`, name: table.title, table: table.parameter, off: table.in_use === false, why: table.why });
   }
-  return [...headings].map(([name, items]) => ({ name, items }));
+  return [...headings.values()];
 }
 
 /** What of an entry is listed: itself with what is under it, leaving out what is off (unless that is to be listed)
@@ -36,7 +39,7 @@ function listed(item, filter, offToo, above) {
   const on = [...(item.tables || []), ...(item.parts || [])].filter((thing) => offToo || !thing.off).map((thing) => thing.name);
   // ... and by FT Manager's own name for it (nodeInjFastDecayPulse), without the "node" all of them begin with
   const key = /^node[A-Z]/.test(item.id || '') ? item.id.slice(4) : '';
-  const hit = !filter || matches(filter, [item.name, above || '', ...on, key], item.off ? ['off'] : []);
+  const hit = !filter || matches(filter, [item.name, above || '', ...on, key], item.off ? ['off', t('off').toLowerCase()] : []);      // the tag's word, also as shown
   const under = (item.items || []).map((inner) => listed(inner, hit ? '' : filter, offToo, item.name)).filter(Boolean);
   const own = item.table != null || item.page;
   if (!under.length && !(own && hit)) return null;
@@ -72,7 +75,7 @@ export function pageOf(parameter) {
 function leaf(item, label) {
   const here = item.table != null ? item.table === app.parameter && app.entry == null : item.id === app.entry;
   const target = item.table != null ? `data-parameter="${item.table}"` : `data-page="${esc(item.id)}"`;
-  return `<button type="button" ${target}${item.off ? ' class="unused"' : ''} title="${esc(item.off ? item.why || 'Not in use in this tune' : label)}"` +
+  return `<button type="button" ${target}${item.off ? ' class="unused"' : ''} title="${esc(item.off ? item.why || t('Not in use in this tune') : label)}"` +
     `${here ? ' aria-current="true"' : ''}><span class="name">${esc(label)}</span>${item.off ? TAGS.off(item.why) : ''}</button>`;
 }
 
@@ -88,7 +91,7 @@ function entryHtml(item, filter) {
   let html = `<button type="button" class="bundle${item.off ? ' unused' : ''}${!open && holds ? ' holds' : ''}" data-fold="${esc(item.id)}" title="${esc(item.off ? item.why || '' : item.name)}" aria-expanded="${open}">` +
     `<span class="name">${esc(item.name)}</span><span class="quiet">${things}</span>${item.off ? TAGS.off(item.why) : ''}<span class="twist"></span></button>`;
   if (open) {
-    const own = item.shown && item.page ? leaf({ ...item, items: [] }, 'Settings') : item.shown && item.table != null ? leaf({ ...item, items: [] }, item.name) : '';
+    const own = item.shown && item.page ? leaf({ ...item, items: [] }, t('Settings')) : item.shown && item.table != null ? leaf({ ...item, items: [] }, item.name) : '';
     html += `<div class="members">${own}${item.items.map((inner) => entryHtml(inner, filter)).join('')}</div>`;
   }
   return html;
@@ -103,19 +106,20 @@ export function buildTableList() {
   for (const heading of info ? menuOf(info) : []) {
     const items = heading.items.map((item) => listed(item, filter, offToo)).filter(Boolean);
     if (!items.length) continue;
-    const open = Boolean(filter) || !app.closedGroups.has(heading.name), holds = items.some(holdsCurrent);
-    html += `<button type="button" class="group${!open && holds ? ' holds' : ''}" data-group="${esc(heading.name)}" aria-expanded="${open}"><span class="name">${esc(heading.name)}</span><span class="quiet">${items.reduce((sum, item) => sum + count(item), 0)}</span><span class="twist"></span></button>` +
+    const fold = heading.id || heading.name;              // a heading folds by its English name, kept over a change of language
+    const open = Boolean(filter) || !app.closedGroups.has(fold), holds = items.some(holdsCurrent);
+    html += `<button type="button" class="group${!open && holds ? ' holds' : ''}" data-group="${esc(fold)}" aria-expanded="${open}"><span class="name">${esc(heading.name)}</span><span class="quiet">${items.reduce((sum, item) => sum + count(item), 0)}</span><span class="twist"></span></button>` +
       (open ? `<div class="inside">${items.map((item) => entryHtml(item, filter)).join('')}</div>` : '');
   }
   if (!html) {
-    html = `<p class="none">${info && info.tables.length ? 'No table or page matches.' : 'No tune is open, so there is nothing to list.'}</p>`;
+    html = `<p class="none">${info && info.tables.length ? t('No table or page matches.') : t('No tune is open, so there is nothing to list.')}</p>`;
   }
   $('table-list').innerHTML = html;
 }
 
 /** FT Manager's help page for a feature: FuelTech's words, shown as such. */
 export function helpHtml(text) {
-  return '<p class="caution">FuelTech’s own words, copied as they are and not checked. They are known to be wrong in places.</p>' +
+  return `<p class="caution">${t('FuelTech’s own words, copied as they are and not checked. They are known to be wrong in places.')}</p>` +
     text.split('\n').map((line) => `<p>${esc(line)}</p>`).join('');
 }
 
@@ -191,8 +195,10 @@ export function leaveCopy() {
 /** What a table's rows, columns and cells are, in FT Manager's words. */
 export function axesOf(table) {
   const axis = (name, unit) => (name ? `${name}${unit && unit.toLowerCase() !== name.toLowerCase() ? ` (${unit})` : ''}` : unit || '');
-  return [table.rows.length > 1 ? `rows: ${axis(table.row_name, table.row_unit)}` : '', `columns: ${axis(table.column_name, table.column_unit)}`,
-    `cells: ${axis(table.value_name, table.value_unit)}`].filter((part) => !/: $/.test(part)).join(' · ');
+  const rowsAre = table.rows.length > 1 ? axis(table.row_name, table.row_unit) : '';
+  const columnsAre = axis(table.column_name, table.column_unit), cellsAre = axis(table.value_name, table.value_unit);
+  return [rowsAre ? t('rows: {what}', { what: rowsAre }) : '', columnsAre ? t('columns: {what}', { what: columnsAre }) : '',
+    cellsAre ? t('cells: {what}', { what: cellsAre }) : ''].filter(Boolean).join(' · ');
 }
 
 export async function showTable(parameter, fresh = false) {
@@ -208,7 +214,7 @@ export async function showTable(parameter, fresh = false) {
   try {
     table = await api(`/api/table?parameter=${parameter}${fresh ? '&fresh=1' : ''}`);
   } catch (error) {
-    problem = error.status === 404 ? 'This tune has no such table.' : `The table could not be read: ${error.message}.`;
+    problem = error.status === 404 ? t('This tune has no such table.') : t('The table could not be read: {error}.', { error: error.message });
   } finally {
     working.count -= 1;
     if (!working.count) $('busy').hidden = true;
@@ -285,14 +291,14 @@ export function renderTable(problem = null) {
   if (inCard) clearTable(); else clearStage();
   if (!table || !table.rows.length || !table.columns.length) {
     if (inCard) return;                                      // (the page says so in the card)
-    const nothing = app.info && app.info.tables.length ? 'Pick a table on the left.' : 'Tables appear here once a unit answers or a tune file is open.';
+    const nothing = app.info && app.info.tables.length ? t('Pick a table on the left.') : t('Tables appear here once an ECU answers or a tune file is open.');
     $('table-empty').hidden = false;
-    $('table-empty').textContent = problem || (table ? 'This table is empty in this tune.' : nothing);
-    $('table-title').textContent = table ? table.title : 'Tables';
-    if (table) $('table-title').title = `${table.key}, parameter ${table.parameter}`;
+    $('table-empty').textContent = problem || (table ? t('This table is empty in this tune.') : nothing);
+    $('table-title').textContent = table ? table.title : t('Tables');
+    if (table) $('table-title').title = t('{key}, parameter {parameter}', { key: table.key, parameter: table.parameter });
     return;
   }
-  const listed = app.info.tables.find((t) => t.parameter === table.parameter) || {};
+  const listed = app.info.tables.find((one) => one.parameter === table.parameter) || {};
   const curve = table.rows.length === 1;
   // a one-row table is always its curve over its row of numbers; any other shows the views that are switched on
   const on = app.on = { grid: curve || app.views.has('grid'), lines: curve || app.views.has('lines'), surface: !curve && app.views.has('surface') };
@@ -343,12 +349,12 @@ export function renderTable(problem = null) {
     const above = place ? place.above.map((item) => (item.page ? `<a href="#page/${encodeURIComponent(item.id)}">${esc(item.name)}</a>` : esc(item.name))) : [];
     $('table-crumb').innerHTML = place ? [esc(place.heading), ...above].join(' \u203a ') : esc(listed.group || '');
     $('table-title').innerHTML = `${esc(table.title)}${off ? TAGS.off(listed.why) : ''}`;
-    $('table-title').title = `${table.key}, parameter ${table.parameter}`;      // FuelTech's internal name, on hover
+    $('table-title').title = t('{key}, parameter {parameter}', { key: table.key, parameter: table.parameter });      // FuelTech's internal name, on hover
     const told = axesOf(table);                 // what the rows, the columns and the cells are, in FT Manager's words
     $('table-sub').hidden = !told;
     $('table-sub').textContent = told;
     if (off) {
-      $('table-note').textContent = `${listed.why || 'Not in use in this tune.'} ${prefs().edit_off ? 'It can be changed all the same, as the preferences say.' : 'It is shown as it is and is not changed from here.'}`;
+      $('table-note').textContent = `${listed.why || t('Not in use in this tune.')} ${prefs().edit_off ? t('It can be changed all the same, as the preferences say.') : t('It is shown as it is and is not changed from here.')}`;
       $('table-note').hidden = false;
     }
   }
@@ -540,9 +546,9 @@ export function paintCursor() {
   if (on.surface) drawSurface();
   const channel = (id) => app.channels.get(id) || { decimals: 0, unit: '' };
   const rowChannel = channel(shape.rowChannel), columnChannel = channel(shape.columnChannel);
-  $('table-readout').innerHTML = `<span class="key"></span>Engine now at <b>${withUnit(fmt(rowValue, rowChannel.decimals), rowChannel.unit)}</b> and ` +
-    `<b>${withUnit(fmt(columnValue, columnChannel.decimals), columnChannel.unit)}</b>: ${app.card ? esc(table.title) : 'this table'} gives ` +
-    `<b>${withUnit(fmt(value, table.decimals), table.value_unit)}</b> there`;
+  $('table-readout').innerHTML = `<span class="key"></span>${t('Engine now at <b>{row}</b> and <b>{column}</b>: {table} gives <b>{value}</b> there', {
+    row: withUnit(fmt(rowValue, rowChannel.decimals), rowChannel.unit), column: withUnit(fmt(columnValue, columnChannel.decimals), columnChannel.unit),
+    table: app.card ? esc(table.title) : t('this table'), value: withUnit(fmt(value, table.decimals), table.value_unit) })}`;
 }
 
 // hover readout for cells and curve points

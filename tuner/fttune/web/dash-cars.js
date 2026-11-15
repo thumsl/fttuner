@@ -8,6 +8,7 @@
 // Each is drawn on two sheets (see dash.js): `back` is everything that never moves, `face` the hands, digits and lamps.
 
 import { ALL, ALL_PATH, angle, arc, at, attr, dash, DEG, digits, FACE, GRAIN, grained, hand, marks, n2, numbers, points, put, putDigits, share, turn, written } from './dash-kit.js';
+import { t } from './i18n.js';
 
 const WHITE = '#f3f2ea', AMBER = '#ffb14a';
 const fixed = (value, decimals) => (value === undefined ? '' : value.toFixed(decimals));
@@ -72,9 +73,10 @@ function putDrum(id, count, figures) {
   for (let i = 0; i < count; i += 1) put(`${id}-${i}`, text[i] === ' ' ? '' : text[i]);
 }
 
+// what a design says of itself is in the page's language, asked for when the dash is drawn; EG and AP1 are the cars' codes
 const eg = {
   name: 'EG',
-  about: 'After the cluster of the 1992 to 1995 Civic. Lambda and timing stand in the windows of the odometer and trip meter, boost where the fuel gauge was.',
+  get about() { return t('After the cluster of the 1992 to 1995 Civic. Lambda and timing stand in the windows of the odometer and trip meter, boost where the fuel gauge was.'); },
   build() {
     const T = EG.tach, S = EG.speed, B = EG.boost, W = EG.temp, sweep = egSweep();
     const well = (g) => `<circle cx="${g.x}" cy="${g.y}" r="${g.r + 9}" fill="url(#eg-wall)"/><circle cx="${g.x}" cy="${g.y}" r="${g.r + 9}" fill="none" stroke="#000" stroke-opacity="0.8" stroke-width="2"/>
@@ -123,10 +125,10 @@ const eg = {
         <g transform="translate(${W.x + 32} ${W.y + 54}) scale(0.78)" fill="none" stroke="${WHITE}" stroke-width="2.4" stroke-linecap="round"><path d="M0 -16V4"/><circle cx="0" cy="9" r="5" fill="${WHITE}" stroke="none"/><path d="M4 -12h7M4 -6h7M-14 12q5 -4 9 0M5 12q5 -4 9 0"/></g>
       </g>
       <circle cx="${T.x + 54}" cy="${T.y + 6}" r="5" fill="#040405" stroke="#26282b" stroke-width="1.5"/>
-      ${print(T.x - 64, T.y + 58, 'GEAR', 9, { opacity: 0.6, spacing: 2 })}
-      ${print(S.x, S.y - 106, 'LAMBDA', 9, { opacity: 0.6, spacing: 2 })}${print(S.x, S.y + 114, `TIMING ${unit('ign')}`, 9, { opacity: 0.6, spacing: 2 })}
-      ${print(B.x - 32, B.y - 52, 'BOOST', 8.5, { opacity: 0.7 })}${print(B.x - 32, B.y + 76, 'bar', 8, { opacity: 0.6, spacing: 1 })}
-      ${print(W.x + 34, W.y - 52, 'TEMP', 8.5, { opacity: 0.7 })}
+      ${print(T.x - 64, T.y + 58, t('GEAR'), 9, { opacity: 0.6, spacing: 2 })}
+      ${print(S.x, S.y - 106, 'LAMBDA', 9, { opacity: 0.6, spacing: 2 })}${print(S.x, S.y + 114, `${t('TIMING')} ${unit('ign')}`, 9, { opacity: 0.6, spacing: 2 })}
+      ${print(B.x - 32, B.y - 52, t('BOOST'), 8.5, { opacity: 0.7 })}${print(B.x - 32, B.y + 76, 'bar', 8, { opacity: 0.6, spacing: 1 })}
+      ${print(W.x + 34, W.y - 52, t('TEMP'), 8.5, { opacity: 0.7 })}
       ${lamp(508, 172, 44, `<path d="M537 187h-14m0 0l7 -6m-7 6l7 6" fill="none" stroke="#1d3a25" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`)}
       ${lamp(1012, 172, 44, `<path d="M1027 187h14m0 0l-7 -6m7 6l-7 6" fill="none" stroke="#1d3a25" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`)}
       <circle cx="${S.x + 236}" cy="${S.y + 222}" r="15" fill="#000" opacity="0.6"/><circle cx="${S.x + 233}" cy="${S.y + 218}" r="13" fill="url(#eg-knob)"/>
@@ -147,7 +149,7 @@ const eg = {
       <text id="d-ect" x="${W.x + 34}" y="${W.y - 33}" ${TYPE} font-size="14" fill="${WHITE}" text-anchor="middle">–</text>
       ${['oil', 'fuel', 'bat', 'iat', 'inj', 'tps'].map((name, i) => `<text id="d-${name}" x="${330 + i * 188}" y="748" font-size="24" font-weight="600" class="d-num" fill="${WHITE}" text-anchor="middle">–</text>`).join('')}
       <rect id="eg-shift" x="1196" y="252" width="96" height="32" rx="5" fill="#070708" stroke="#000" stroke-width="2"/>
-      <text x="1244" y="273" ${TYPE} font-size="10.5" letter-spacing="2" fill="#000" opacity="0.62" text-anchor="middle">SHIFT</text>
+      <text x="1244" y="273" ${TYPE} font-size="10.5" letter-spacing="2" fill="#000" opacity="0.62" text-anchor="middle">${t('SHIFT')}</text>
       ${egHand('eg-rpm', T.x, T.y, T.r - 22, 25, sweep[0])}${egHand('eg-speed', S.x, S.y, S.r - 24, 29, EG_FAST[0])}
       ${egHand('eg-map', bx, by, 80, 12, 52)}${egHand('eg-ect', wx, wy, 80, 12, 128)}`;
     return { back, face };
@@ -218,13 +220,13 @@ const apPillX = (i) => 800 + (i - 2.5) * 236;
 
 const ap1 = {
   name: 'AP1',
-  about: 'After the digital cluster of the S2000: the revs as an arch of lit bars over the speed in large digits. Lambda and timing stand where the odometer was, boost in the bar of the fuel gauge.',
+  get about() { return t('After the digital cluster of the S2000: the revs as an arch of lit bars over the speed in large digits. Lambda and timing stand where the odometer was, boost in the bar of the fuel gauge.'); },
   build() {
     let scale = '';
     for (let rpm = 0; rpm <= dash.top; rpm += 500) {
-      const t = apT(rpm);
-      if (rpm % 1000) { const [x, y] = apAt(t, AP.wide + 17); scale += `<circle cx="${n2(x)}" cy="${n2(y)}" r="2.8" fill="${WHITE}"/>`; continue; }
-      const [x0, y0] = apAt(t, AP.wide + 9), [x1, y1] = apAt(t, AP.wide + 29), [x, y] = apAt(t, AP.wide + 66);
+      const along = apT(rpm);
+      if (rpm % 1000) { const [x, y] = apAt(along, AP.wide + 17); scale += `<circle cx="${n2(x)}" cy="${n2(y)}" r="2.8" fill="${WHITE}"/>`; continue; }
+      const [x0, y0] = apAt(along, AP.wide + 9), [x1, y1] = apAt(along, AP.wide + 29), [x, y] = apAt(along, AP.wide + 66);
       scale += `<line x1="${n2(x0)}" y1="${n2(y0)}" x2="${n2(x1)}" y2="${n2(y1)}" stroke="${WHITE}" stroke-width="6.5"/>
         <text x="${n2(x)}" y="${n2(y)}" ${heavy(WHITE, 1.5)} font-size="31" fill="${WHITE}" text-anchor="middle" dominant-baseline="central">${rpm / 1000}</text>`;
     }
@@ -257,12 +259,12 @@ const ap1 = {
         <text x="1404" y="511" ${heavy(WHITE, 0.6)} font-size="14" fill="${WHITE}" text-anchor="middle" dominant-baseline="central">${written(FACE.map.hi, FACE.map.hi % 1 ? 1 : 0)}</text>
         <path d="M1140 534H1380" stroke="${WHITE}" stroke-width="2.5"/><path d="M${n2(nought)} 534V524" stroke="${WHITE}" stroke-width="3"/>
         <text x="${n2(nought)}" y="552" ${TYPE} font-size="10" fill="${WHITE}" opacity="0.85" text-anchor="middle">0</text>
-        ${print(1352, 486, 'BOOST', 10.5, { opacity: 0.95 })}
+        ${print(1352, 486, t('BOOST'), 10.5, { opacity: 0.95 })}
       </g>
       ${apBlocks(220, 498, false)}${apBlocks(1140, 498, false)}
       ${apWindow(650, 325, 300, 186)}${apWindow(650, 517, 300, 86)}${apWindow(540, 409, 88, 102)}
-      ${print(584, 428, 'GEAR', 9, { colour: AP_PRINT, opacity: 0.9, spacing: 2 })}
-      ${print(664, 537, 'LAMBDA', 9, { colour: AP_PRINT, opacity: 0.9, anchor: 'start', spacing: 1.5 })}${print(936, 537, 'TIMING', 9, { colour: AP_PRINT, opacity: 0.9, anchor: 'end', spacing: 1.5 })}
+      ${print(584, 428, t('GEAR'), 9, { colour: AP_PRINT, opacity: 0.9, spacing: 2 })}
+      ${print(664, 537, 'LAMBDA', 9, { colour: AP_PRINT, opacity: 0.9, anchor: 'start', spacing: 1.5 })}${print(936, 537, t('TIMING'), 9, { colour: AP_PRINT, opacity: 0.9, anchor: 'end', spacing: 1.5 })}
       <text x="966" y="502" ${heavy(AP_GLOW, 0.5)} font-size="19" fill="${AP_GLOW}">km/h</text>
       <rect x="58" y="664" width="1484" height="54" rx="6" fill="url(#ap-silver)"/><rect x="58" y="665" width="1484" height="3" fill="url(#ap-sheen)"/>
       ${AP_PILLS.map((name, i) => `<rect x="${apPillX(i) - 110}" y="672" width="220" height="38" rx="19" fill="#060607" stroke="#000" stroke-width="2"/>
@@ -284,7 +286,7 @@ const ap1 = {
       ${digits('ap-big', 934, 354, 128, 3, AP_INK, 0.07, AP_GLOW)}
       ${digits('ap-gear', 612, 438, 62, 1, AP_INK, 0.07, AP_GLOW)}
       ${digits('ap-lambda', 752, 548, 40, 3, AP_INK, 0.07, AP_GLOW)}${digits('ap-ign', 934, 548, 40, 4, AP_INK, 0.07, AP_GLOW)}
-      <text id="ap-shift" x="1052" y="400" ${heavy(AP_RED, 0.8)} font-size="21" letter-spacing="3" fill="${AP_RED}" opacity="0.1" text-anchor="middle">SHIFT</text>
+      <text id="ap-shift" x="1052" y="400" ${heavy(AP_RED, 0.8)} font-size="21" letter-spacing="3" fill="${AP_RED}" opacity="0.1" text-anchor="middle">${t('SHIFT')}</text>
       <text x="340" y="562" ${TYPE} font-size="12" fill="${AP_PRINT}" text-anchor="middle"><tspan id="d-ect">–</tspan><tspan dx="5" opacity="0.75" font-size="10">${unit('ect')}</tspan></text>
       <text x="1260" y="574" ${TYPE} font-size="12" fill="${AP_PRINT}" text-anchor="middle"><tspan id="d-map">–</tspan><tspan dx="5" opacity="0.75" font-size="10">bar</tspan></text>
       ${AP_PILLS.map((name, i) => `<text id="d-${name}" x="${apPillX(i) + 93}" y="698.5" class="d-num" font-size="21" fill="${AP_INK}" text-anchor="end">–</text>`).join('')}</g>`;
@@ -341,8 +343,8 @@ function fvSmall(name, lo, hi, step, major, numbered, decimals = 0, redFrom = In
 }
 
 const five = {
-  name: 'Five dials',
-  about: 'After the five dials of the air-cooled 911, the tachometer in the middle. Boost stands where the speedometer was, lambda where the clock was.',
+  get name() { return t('Five dials'); },
+  get about() { return t('After the five dials of the air-cooled 911, the tachometer in the middle. Boost stands where the speedometer was, lambda where the clock was.'); },
   build() {
     const T = FV.rpm, y = FV_Y, boostStep = FACE.map.hi - FACE.map.lo > 2.5 ? 1 : 0.5;
     const small = [fvSmall('ect', 40, 120, 10, 20, 20, 0, 110), fvSmall('lambda', 0.6, 1.4, 0.05, 0.2, 0.2, 1),
@@ -366,7 +368,7 @@ const five = {
         ${print(T.x, y + 60, '1/min x 1000', 11.5, { opacity: 0.9, spacing: 1 })}
       </g>
       ${fvWindow(T.x, y - 100, 46, 52)}
-      ${print(T.x, y + 84, `TIMING ${unit('ign')}`, 9.5, { opacity: 0.7, spacing: 2.5 })}
+      ${print(T.x, y + 84, `${t('TIMING')} ${unit('ign')}`, 9.5, { opacity: 0.7, spacing: 2.5 })}
       <rect x="${T.x - 62}" y="${y + 92}" width="124" height="44" rx="4" fill="#020202" stroke="#303236" stroke-width="1.5"/>
       ${FV_STRIP.map((name, i) => `${print(300 + i * 200, 738, `${FACE[name].label}  <tspan opacity="0.7">${unit(name)}</tspan>`, 10, { opacity: 0.7, spacing: 2 })}
         <rect x="${300 + i * 200 - 66}" y="748" width="132" height="46" rx="5" fill="#030303" stroke="#26282b" stroke-width="1.5"/>`).join('')}

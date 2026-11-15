@@ -1,6 +1,8 @@
 // fttune, part of the page
 // What every part of the page uses: the state of the page, small helpers, colours, and asking the app behind it.
 
+import { lang } from './i18n.js';
+
 export const $ = (id) => document.getElementById(id);
 
 export const HISTORY = 240;            // live samples kept per channel: twelve seconds at twenty a second
@@ -69,9 +71,9 @@ export const app = {
 };
 
 /** What a person chose once (kept by the app, over restarts): see the Preferences. */
-export const prefs = () => (app.info && app.info.prefs) || { show_off: false, edit_off: false, agent_at_start: false, agent_level: 'normal', favourites: [] };
+export const prefs = () => (app.info && app.info.prefs) || { show_off: false, edit_off: false, agent_at_start: false, agent_level: 'normal', favourites: [], language: 'auto' };
 
-export const PAGE = 4;          // what this page needs of the program behind it (its /api/state says what it gives)
+export const PAGE = 5;          // what this page needs of the program behind it (its /api/state says what it gives)
 
 export const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -170,8 +172,11 @@ export function niceTicks(low, high, about) {
   return { ticks, decimals: Math.min(4, Math.max(0, -Math.floor(Math.log10(step) + 1e-9))) };
 }
 
-export async function api(path, options) {
-  const reply = await fetch(path, options);
+/** The headers every request to the app carries: the language the page is shown in, for the texts the app sends. */
+export const withLanguage = (headers) => ({ 'X-Language': lang(), ...headers });
+
+export async function api(path, options = {}) {
+  const reply = await fetch(path, { ...options, headers: withLanguage(options.headers) });
   if (!reply.ok) {
     let message = `${reply.status}`;
     try { message = (await reply.json()).error || message; } catch { /* not JSON */ }

@@ -17,6 +17,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from . import catalog, mapfile
+from .i18n import tr
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")      # one of a setting's named choices, as a tune file writes them
 
@@ -57,7 +58,7 @@ def new_values(table, cells, operation, value=None, along=None):
     for row, column in cells:
         cell = (int(row), int(column))
         if not (0 <= cell[0] < len(table.rows) and 0 <= cell[1] < len(table.columns)):
-            raise IndexError("%s has no cell %d, %d" % (table.kind.title, cell[0], cell[1]))
+            raise IndexError(tr("%s has no cell %d, %d") % (table.kind.title, cell[0], cell[1]))
         if cell not in chosen:
             chosen.append(cell)
     now = table.cells
@@ -65,7 +66,9 @@ def new_values(table, cells, operation, value=None, along=None):
         try:
             number = float(value)
         except (TypeError, ValueError):
-            raise ValueError("To %s, a number is needed" % operation)
+            raise ValueError({"set": tr("To set, a number is needed"), "add": tr("To add, a number is needed"),
+                              "subtract": tr("To subtract, a number is needed"),
+                              "multiply": tr("To multiply, a number is needed")}[operation])
         how = {"set": lambda old: number, "add": lambda old: old + number, "subtract": lambda old: old - number,
                "multiply": lambda old: old * number}[operation]
         return {(r, c): how(now[r][c]) for r, c in chosen}
@@ -104,18 +107,18 @@ def _interpolated(table, chosen, along):
                 else:
                     new[(line, place)] = _between(table.columns, first, last, now[line][first], now[line][last], place)
         if not new:
-            raise ValueError("Interpolating needs at least two chosen cells in a line")
+            raise ValueError(tr("Interpolating needs at least two chosen cells in a line"))
     elif along == "both":
         top, bottom = min(r for r, _ in chosen), max(r for r, _ in chosen)
         left, right = min(c for _, c in chosen), max(c for _, c in chosen)
         if top == bottom and left == right:
-            raise ValueError("Interpolating needs at least two chosen cells")
+            raise ValueError(tr("Interpolating needs at least two chosen cells"))
         for r, c in chosen:
             upper = _between(table.columns, left, right, now[top][left], now[top][right], c)
             lower = _between(table.columns, left, right, now[bottom][left], now[bottom][right], c)
             new[(r, c)] = _between(table.rows, top, bottom, upper, lower, r)
     else:
-        raise ValueError("Interpolating goes along the rows, along the columns, or both ways over a region")
+        raise ValueError(tr("Interpolating goes along the rows, along the columns, or both ways over a region"))
     return new
 
 
@@ -149,14 +152,14 @@ class Draft:
         before, value = (node.text or "").strip(), str(value).strip()
         if before in ("true", "false"):
             if value not in ("true", "false"):
-                raise ValueError("%s is either on or off" % _shown(path))
+                raise ValueError(tr("%s is either on or off") % _shown(path))
         elif _is_number(before):
             if not _is_number(value):
-                raise ValueError("%s takes a number" % _shown(path))
+                raise ValueError(tr("%s takes a number") % _shown(path))
         elif not named:
-            raise ValueError("%s has named choices, and which choices it accepts is not known to fttune yet" % _shown(path))
+            raise ValueError(tr("%s has named choices, and which choices it accepts is not known to fttune yet") % _shown(path))
         elif not _NAME.fullmatch(before) or not _NAME.fullmatch(value) or value in ("true", "false"):
-            raise ValueError("%s takes one of its named choices (it holds \"%s\" now)" % (_shown(path), before))
+            raise ValueError(tr("%s takes one of its named choices (it holds \"%s\" now)") % (_shown(path), before))
         fresh = path not in self._settings
         self._undo.append(("setting", path, node.text, fresh))
         node.text = value
@@ -184,11 +187,11 @@ class Draft:
         for (row, column), value in values.items():
             if not (0 <= row < len(table.rows) and 0 <= column < len(table.columns)) or \
                     (table.rows[row], table.columns[column]) not in nodes:
-                raise IndexError("%s has no cell %d, %d" % (kind.title, row, column))
+                raise IndexError(tr("%s has no cell %d, %d") % (kind.title, row, column))
             step = int(round(float(value) * kind.value_scale))
             if not _LOWEST <= step <= _HIGHEST:
-                raise ValueError("%s holds values from %g to %g" % (kind.title, _LOWEST / kind.value_scale,
-                                                                   _HIGHEST / kind.value_scale))
+                raise ValueError(tr("%s holds values from %g to %g") % (kind.title, _LOWEST / kind.value_scale,
+                                                                       _HIGHEST / kind.value_scale))
             steps[(row, column)] = step
         was, fresh = {}, []
         for (row, column), step in steps.items():
@@ -310,8 +313,8 @@ def check_with_fueltech(draft):
     import tempfile
     harness = _harness()
     if harness is None:
-        return {"checked": False, "summary": "FuelTech's own code cannot be run on this computer, so only fttune's "
-                                             "own checks were made.", "differs": [], "fix_up_would_alter": []}
+        return {"checked": False, "summary": tr("FuelTech's own code cannot be run on this computer, so only fttune's "
+                                                "own checks were made."), "differs": [], "fix_up_would_alter": []}
     folder = tempfile.mkdtemp(prefix="fttune-check-")
     try:
         saved, original = os.path.join(folder, "edited.ftm"), os.path.join(folder, "original.ftm")
@@ -324,20 +327,22 @@ def check_with_fueltech(draft):
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     if any("exception" in answer for answer in answers):
-        return {"checked": False, "summary": "FuelTech's own loader could not read the file: %s"
+        return {"checked": False, "summary": tr("FuelTech's own loader could not read the file: %s")
                                              % next(a["exception"] for a in answers if "exception" in a)[:160],
                 "differs": [], "fix_up_would_alter": []}
     before, after, before_fixed, after_fixed = (answer["result"] for answer in answers)
     kinds = catalog.tables(draft.tune.compat)
 
     def named(keys):
-        return [kinds[int(key)].title if int(key) in kinds else "settings block %s" % key for key in sorted(keys, key=int)]
+        return [kinds[int(key)].title if int(key) in kinds else tr("settings block %d") % int(key) for key in sorted(keys, key=int)]
 
     differs = [key for key in before if key != "compat" and before[key] != after.get(key)]
     altered = [key for key in after if key != "compat" and after[key] != after_fixed.get(key)
                and before.get(key) == before_fixed.get(key)]
-    summary = "FuelTech's own loader reads the saved file; an ECU would be sent %d parameter%s differently from the original" % (
-        len(differs), "" if len(differs) == 1 else "s")
-    summary += ". FT Manager's own tidying-up before a write would change %d more." % len(altered) if altered else \
-        ", and FT Manager's own tidying-up before a write would change nothing more."
+    summary = (tr("FuelTech's own loader reads the saved file; an ECU would be sent %d parameter differently from the "
+                  "original") if len(differs) == 1 else
+               tr("FuelTech's own loader reads the saved file; an ECU would be sent %d parameters differently from the "
+                  "original")) % len(differs)
+    summary += tr(". FT Manager's own tidying-up before a write would change %d more.") % len(altered) if altered else \
+        tr(", and FT Manager's own tidying-up before a write would change nothing more.")
     return {"checked": True, "summary": summary, "differs": named(differs), "fix_up_would_alter": named(altered)}

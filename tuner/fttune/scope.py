@@ -21,6 +21,7 @@ import threading
 import struct
 
 from . import _paths                                                # noqa: F401  (makes ftflash importable)
+from .i18n import later, tr
 from ftflash import packet                                          # noqa: E402
 from ftflash.bootmap import ECU                                     # noqa: E402
 
@@ -226,7 +227,7 @@ def describe(runs, rate):
     """What one channel shows, given its samples as unbroken runs (one for each scan): its range, and, if a
     toothed wheel shows in it, the teeth: how many, how far apart, how tall, where the wheel's gap comes by and
     how many teeth lie between two gaps. Times are in milliseconds, counted through the runs as if they followed
-    each other."""
+    each other. What it says in words is kept for later: a capture is looked at again in other requests."""
     count = sum(len(run) for run in runs)
     if not count:
         return {"samples": 0}
@@ -234,7 +235,7 @@ def describe(runs, rate):
     found = {"samples": count, "lowest": round(low, 2), "highest": round(high, 2),
              "mean": round(sum(sum(run) for run in runs) / count, 2)}
     if high - low < 0.3:
-        found["signal"] = "flat: nothing moves in it"
+        found["signal"] = later(lambda: tr("flat: nothing moves in it"))
         return found
     ms = 1000.0 / rate
     seen, between, turns, offset = [], [], [], 0
@@ -257,7 +258,7 @@ def describe(runs, rate):
         offset += len(run)
     found["teeth"] = len(seen)
     if len(seen) < 3:
-        found["signal"] = "it moves, but fewer than three teeth were made out"
+        found["signal"] = later(lambda: tr("it moves, but fewer than three teeth were made out"))
         return found
     usual = [tooth for tooth in seen if tooth["period"] and not tooth["gap"]]
     if usual:

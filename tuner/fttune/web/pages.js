@@ -3,6 +3,7 @@
 // changed in place. What FT Manager would not let be used with the tune as it is, is shown as off.
 
 import { $, api, app, esc, prefs } from './core.js';
+import { t } from './i18n.js';
 import { axesOf, buildTableList, clearStage, dock, helpHtml, leaveCopy, openTo, renderTable, TAGS } from './tables.js';
 import { afterEdit, dropPick, pick, pickPress, sendEdit } from './editing.js';
 import { notify } from './menu.js';
@@ -50,7 +51,7 @@ const tipped = (text) => (text ? ` data-tip="${esc(text)}"` : '');
 
 const toggle = (row, can, why) => {
   const on = row.value === 'true';
-  if (!can) return `<span class="toggle${on ? ' on' : ''}" role="img" aria-label="${on ? 'on' : 'off'}"${tipped(why)}><i></i></span>`;
+  if (!can) return `<span class="toggle${on ? ' on' : ''}" role="img" aria-label="${esc(on ? t('on') : t('off'))}"${tipped(why)}><i></i></span>`;
   return `<button type="button" class="toggle${on ? ' on' : ''}" data-path="${esc(row.path)}" data-to="${on ? 'false' : 'true'}" aria-pressed="${on}"` +
     `${row.gates ? ` data-gates="${esc(row.gates)}"` : ''}><i></i></button>`;
 };
@@ -58,7 +59,7 @@ const toggle = (row, can, why) => {
 // FT Manager's note on a field, or on a block: a mark that shows it, not a paragraph in the way of the fields
 const info = (text) => `<button type="button" class="info" data-tip="${esc(text)}" aria-label="${esc(text)}">i</button>`;
 
-const GATE_OFF = 'Not used while the switch beside it is off.';
+const GATE_OFF = () => t('Not used while the switch beside it is off.');      // (said when shown: in the page's language)
 const SEG_MOST = 4;                    // more choices than this are always a list
 const LONG_NOTE = 120;                 // a note longer than this is cut to two lines; the whole of it is its tip
 
@@ -71,7 +72,7 @@ const chosen = (row) => {
 /** One field: what it is called, and the thing to change it with. */
 function rowHtml(row, allowed, offWhy) {
   const can = allowed && !row.fixed, why = row.why || offWhy || '';
-  const reason = !allowed && why ? why : row.fixed ? 'Shown, not changed from here.' : '';
+  const reason = !allowed && why ? why : row.fixed ? t('Shown, not changed from here.') : '';
   let field = '';
   if (row.kind === 'switch') {
     field = toggle(row, can, reason);
@@ -92,12 +93,13 @@ function rowHtml(row, allowed, offWhy) {
   } else {
     // a box to type in, and the room for its unit whether it has one or not, so that the boxes of a block line up.
     // One that waits for a switch beside it is greyed while that is off
-    const limits = [row.min != null ? `from ${row.min}` : '', row.max != null ? `up to ${row.max}` : ''].filter(Boolean).join(' ');
+    const limits = row.min != null && row.max != null ? t('from {min} up to {max}', { min: row.min, max: row.max })
+      : row.min != null ? t('from {min}', { min: row.min }) : row.max != null ? t('up to {max}', { max: row.max }) : '';
     const waits = Boolean(row.gate && row.gate.value !== 'true');
     field = `${row.gate ? toggle({ path: row.gate.path, value: row.gate.value, gates: row.path }, can, reason) : ''}` +
       `<input class="num" data-path="${esc(row.path)}" data-was="${esc(row.value)}" value="${esc(row.value)}" inputmode="decimal" autocomplete="off" spellcheck="false"` +
       `${row.min != null ? ` data-min="${row.min}"` : ''}${row.max != null ? ` data-max="${row.max}"` : ''} data-limits="${esc(limits)}"` +
-      `${can && !waits ? '' : ' disabled'} aria-label="${esc(row.label)}"${tipped(can && waits ? GATE_OFF : limits)}>` +
+      `${can && !waits ? '' : ' disabled'} aria-label="${esc(row.label)}"${tipped(can && waits ? GATE_OFF() : limits)}>` +
       `<span class="unit">${esc(row.unit || '')}</span>`;
   }
   const kind = row.kind === 'choice' ? ` choice${row.options.length > SEG_MOST ? ' squeezed' : ''}${row.label ? '' : ' bare'}` : '';
@@ -110,8 +112,8 @@ function factHtml(row) {
   let value = row.value;
   if (row.kind === 'switch') value = row.value === 'true' ? 'on' : 'off';
   else if (row.kind === 'choice') value = chosen(row);
-  const why = row.several ? 'FT Manager sets several settings from this field; it is shown, not changed from here.'
-    : 'Shown, not changed from here.';
+  const why = row.several ? t('FT Manager sets several settings from this field; it is shown, not changed from here.')
+    : t('Shown, not changed from here.');
   return `<span class="fact"${tipped(why)}>${row.label ? `<span class="what">${esc(row.label)}</span>` : ''}` +
     `<b>${esc(value)}</b>${row.unit ? `<span class="unit">${esc(row.unit)}</span>` : ''}</span>`;
 }
@@ -219,7 +221,7 @@ function fitChoices() {
 /** A table the page draws: its card, which the table is drawn into (or a copy of it, see tables.js). */
 function cardHtml(table) {
   const read = app.cards.get(table.parameter);
-  const empty = !read ? 'This table could not be read.' : !read.rows.length || !read.columns.length ? 'This table is empty in this tune.' : '';
+  const empty = !read ? t('This table could not be read.') : !read.rows.length || !read.columns.length ? t('This table is empty in this tune.') : '';
   const axes = read && !empty ? axesOf(read) : '';
   return `<section class="t-card${empty ? ' bare' : ''}" data-parameter="${table.parameter}"><header><h2>${esc(table.title)}</h2>` +
     `<span class="sub"${tipped(axes)}>${esc(axes)}</span></header>` +
@@ -261,11 +263,11 @@ function partHtml(part, named, can, state, pageName) {
     // its name, with its switch where it is a feature: a part with nothing but a table is called by the table's card,
     // and one that has the page's name and nothing to switch needs no heading under the page's own
     html += `<div class="part-head"><h2>${esc(part.name)}${part.off ? TAGS.off(part.why) : ''}</h2>${flip}</div>`;
-    if (part.off) html += `<p class="why">${esc(part.why || '')}${editOff ? '' : ' Its settings are shown as they are; they are changed once it is on.'}</p>`;
+    if (part.off) html += `<p class="why">${esc(part.why || '')}${editOff ? '' : ` ${t('Its settings are shown as they are; they are changed once it is on.')}`}</p>`;
   } else if (!named && (part.switch || part.off)) {
     // the feature's own switch (FT Manager keeps it on its "Map options" screen): here too, so that it is switched on where it is
-    html += `<div class="feature-switch${part.off ? ' off' : ''}"><span>${part.off ? `<b>Off.</b> ${esc(part.why || '')}` : '<b>On</b> in this tune.'}` +
-      `${part.off && !editOff ? ' Its settings are shown as they are; they are changed once it is on.' : ''}</span>${flip}</div>`;
+    html += `<div class="feature-switch${part.off ? ' off' : ''}"><span>${part.off ? t('<b>Off.</b> {why}', { why: esc(part.why || '') }) : t('<b>On</b> in this tune.')}` +
+      `${part.off && !editOff ? ` ${t('Its settings are shown as they are; they are changed once it is on.')}` : ''}</span>${flip}</div>`;
   }
   const partCan = can && (editOff || !part.off);
   if (part.blocks.length) {
@@ -328,10 +330,10 @@ export function renderPage(keepPlace = false, focus = null) {
   const page = app.page, box = $('feature-page'), place = keepPlace ? box.scrollTop : 0;
   clearStage();
   if (!page) {
-    $('table-title').textContent = 'Settings';
+    $('table-title').textContent = t('Settings');
     $('table-empty').hidden = false;
     $('table-empty').textContent = app.info && app.info.unit_settings && !app.info.unit_settings.known && !app.info.viewing && app.info.connected
-      ? (app.info.unit_settings.why || 'The ECU’s settings are still being read.') : 'This tune has no such page.';
+      ? (app.info.unit_settings.why || t('The ECU’s settings are still being read.')) : t('This tune has no such page.');
     return;
   }
   const state = app.info;
@@ -354,10 +356,11 @@ export function renderPage(keepPlace = false, focus = null) {
   }
   flush();
   // said once, at the foot, so that it comes between no tables
-  if (left) html += `<p class="hint">${left} table${left === 1 ? '' : 's'} of this page ${left === 1 ? 'is' : 'are'} not in use with the tune as it is, and left out.</p>`;
+  if (left) html += `<p class="hint">${left === 1 ? t('{count} table of this page is not in use with the tune as it is, and left out.', { count: left })
+    : t('{count} tables of this page are not in use with the tune as it is, and left out.', { count: left })}</p>`;
   // FT Manager's help, for each of its entries on the page
   for (const part of parts.filter((one) => one.help)) {
-    html += `<details class="ft-help"><summary>FT Manager’s own help text${page.parts ? `: ${esc(part.name)}` : ''}</summary><div>${helpHtml(part.help)}</div></details>`;
+    html += `<details class="ft-help"><summary>${t('FT Manager’s own help text')}${page.parts ? `: ${esc(part.name)}` : ''}</summary><div>${helpHtml(part.help)}</div></details>`;
   }
   box.innerHTML = html;
   box.hidden = false;
@@ -409,7 +412,7 @@ export function wirePages() {
         const input = button.parentElement.querySelector('input.num');
         if (input) {
           input.disabled = !on;
-          input.dataset.tip = on ? input.dataset.limits : GATE_OFF;
+          input.dataset.tip = on ? input.dataset.limits : GATE_OFF();
         }
       }
       change(button.dataset.path, on ? 'true' : 'false', button);
@@ -434,7 +437,7 @@ export function wirePages() {
     // not a number, or beyond what FT Manager lets this field hold: it is not sent, and the box says so for a moment
     const beyond = (input.dataset.min !== undefined && Number(typed) < Number(input.dataset.min)) || (input.dataset.max !== undefined && Number(typed) > Number(input.dataset.max));
     if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(typed) || beyond) {
-      if (beyond) notify(`${input.getAttribute('aria-label') || 'This field'} holds ${input.dataset.limits}.`);
+      if (beyond) notify(t('{field} holds {limits}.', { field: input.getAttribute('aria-label') || t('This field'), limits: input.dataset.limits }));
       input.value = input.dataset.was;
       input.classList.add('bad');
       setTimeout(() => input.classList.remove('bad'), 900);

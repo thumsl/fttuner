@@ -1,7 +1,8 @@
 // fttune, part of the page
 // The logs view: FT Manager log files, their channels stacked over one time axis.
 
-import { $, api, app, esc, fmt, niceTicks, sized, withUnit } from './core.js';
+import { $, api, app, esc, fmt, niceTicks, sized, withLanguage, withUnit } from './core.js';
+import { t } from './i18n.js';
 import { TAGS } from './tables.js';
 import { busyWith, hideNotice, notify, openTuneFile } from './menu.js';
 import { matches } from './search.js';
@@ -31,19 +32,20 @@ export async function openLogs(wanted) {
   }
   const file = logs.list.some((entry) => entry.file === wanted) ? wanted : logs.file || (logs.list[0] && logs.list[0].file);
   if (!file) {
-    $('log-title').textContent = 'Logs';
+    $('log-title').textContent = t('Logs');
     $('log-sub').textContent = '';
     $('log-channels').innerHTML = '';
-    logMessage(`${logs.folder ? `There are no FT Manager log files (.ftml) in ${logs.folder}.` : 'No folder of log files was given.'} Open one from the menu beside the name at the top, or drop it anywhere on this page.`);
+    logMessage(`${logs.folder ? t('There are no FT Manager log files (.ftml) in {folder}.', { folder: logs.folder }) : t('No folder of log files was given.')} ${
+      t('Open one from the menu beside the name at the top, or drop it anywhere on this page.')}`);
     return;
   }
   if (file !== logs.file) await openLog(file); else drawStrips();
 }
 
 export function renderLogList() {
-  $('log-list').innerHTML = logs.list.length ? `<h3>Log files <span class="quiet">${logs.list.length}</span></h3>` + logs.list.map((entry) =>
+  $('log-list').innerHTML = logs.list.length ? `<h3>${t('Log files')} <span class="quiet">${logs.list.length}</span></h3>` + logs.list.map((entry) =>
     `<button type="button" data-file="${esc(entry.file)}"${entry.file === logs.file ? ' aria-current="true"' : ''}>${esc(entry.file.replace(/\.ftml$/i, ''))}` +
-    `<small>${fmt(entry.bytes / 1e6, 1)} MB${entry.added ? ' \u00b7 opened here' : ''}</small></button>`).join('') : '';
+    `<small>${fmt(entry.bytes / 1e6, 1)} MB${entry.added ? ` \u00b7 ${t('opened here')}` : ''}</small></button>`).join('') : '';
 }
 
 /** Hand log files picked or dropped on the page to the app, and show the last one. */
@@ -52,16 +54,16 @@ export async function addLogFiles(files) {
   if (!files.length) return;
   hideNotice();
   let last = null;
-  await busyWith(files.length === 1 ? `Opening ${files[0].name}\u2026` : `Opening ${files.length} log files\u2026`, async () => {
+  await busyWith(files.length === 1 ? t('Opening {name}…', { name: files[0].name }) : t('Opening {count} log files…', { count: files.length }), async () => {
     for (const file of files) {
       try {
         const reply = await fetch(`/api/logs/add?name=${encodeURIComponent(file.name)}`,
-          { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+          { method: 'POST', headers: withLanguage({ 'Content-Type': 'application/octet-stream' }), body: file });
         const answer = await reply.json();
-        if (!reply.ok) throw new Error(answer.error || `error ${reply.status}`);
+        if (!reply.ok) throw new Error(answer.error || t('error {status}', { status: reply.status }));
         last = answer.file;
       } catch (error) {
-        problems.push(error instanceof TypeError ? `${file.name} could not be handed to fttune (is it still running?).` : `${error.message}.`);
+        problems.push(error instanceof TypeError ? t('{name} could not be handed to fttune (is it still running?).', { name: file.name }) : `${error.message}.`);
       }
     }
   });
@@ -79,7 +81,7 @@ export async function openLog(file) {
   logs.series = [];
   renderLogList();
   $('log-title').textContent = file.replace(/\.ftml$/i, '');
-  $('log-sub').textContent = 'Reading the log…';
+  $('log-sub').textContent = t('Reading the log…');
   logMessage('');
   let summary;
   try {
@@ -87,7 +89,7 @@ export async function openLog(file) {
   } catch (error) {
     if (logs.file === file) {
       $('log-sub').textContent = '';
-      logMessage(`This log could not be read: ${error.message}.`);
+      logMessage(t('This log could not be read: {why}.', { why: error.message }));
     }
     return;
   }
@@ -99,8 +101,9 @@ export async function openLog(file) {
   if (!logs.picked.length) logs.picked = sampled.filter((channel) => channel.kind === 'analog').slice(0, 4).map((channel) => channel.id);
   const [from, to] = summary.run;
   logs.range = to > from ? [Math.max(from, summary.start_s), Math.min(to, summary.end_s)] : [summary.start_s, summary.end_s];
-  const facts = [summary.unit, summary.firmware && `firmware ${summary.firmware}`, summary.recorded && `recorded ${summary.recorded.slice(0, 16)}`,
-    `${fmt(summary.duration_s, 1)} s`, summary.tune && `tune “${summary.tune}”`].filter(Boolean);
+  const facts = [summary.unit, summary.firmware && t('firmware {version}', { version: summary.firmware }),
+    summary.recorded && t('recorded {when}', { when: summary.recorded.slice(0, 16) }),
+    `${fmt(summary.duration_s, 1)} s`, summary.tune && t('tune “{name}”', { name: summary.tune })].filter(Boolean);
   $('log-sub').textContent = facts.join(' · ');
   renderLogChannels();
   await fetchLogSeries();
@@ -111,14 +114,14 @@ export function renderLogChannels() {
   if (!summary) { $('log-channels').innerHTML = ''; return; }
   const filter = $('log-search').value.trim().toLowerCase();
   const picked = new Set(logs.picked);
-  const row = (channel) => `<label title="${esc(channel.key)}, channel ${channel.id}, every ${channel.every_ms} ms">
+  const row = (channel) => `<label title="${t('{key}, channel {id}, every {ms} ms', { key: esc(channel.key), id: channel.id, ms: channel.every_ms })}">
     <input type="checkbox" value="${channel.id}"${picked.has(channel.id) ? ' checked' : ''}>
     <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span><span class="more">${esc(channel.unit)}</span></label>`;
   const wanted = summary.channels.filter((channel) => channel.samples && matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []));
   const measured = wanted.filter((channel) => channel.kind === 'analog'), flags = wanted.filter((channel) => channel.kind !== 'analog');
-  $('log-channels').innerHTML = (measured.length ? `<h3>Measured <span class="quiet">${measured.length}</span></h3>${measured.map(row).join('')}` : '') +
-    (flags.length ? `<h3>Switches and states <span class="quiet">${flags.length}</span></h3>${flags.map(row).join('')}` : '') ||
-    '<p class="sub" style="padding:12px 8px">No channel matches.</p>';
+  $('log-channels').innerHTML = (measured.length ? `<h3>${t('Measured')} <span class="quiet">${measured.length}</span></h3>${measured.map(row).join('')}` : '') +
+    (flags.length ? `<h3>${t('Switches and states')} <span class="quiet">${flags.length}</span></h3>${flags.map(row).join('')}` : '') ||
+    `<p class="sub" style="padding:12px 8px">${t('No channel matches.')}</p>`;
 }
 
 export async function fetchLogSeries() {
@@ -126,7 +129,7 @@ export async function fetchLogSeries() {
   if (!summary) return;
   if (!logs.picked.length) {
     logs.series = [];
-    logMessage('Tick a channel on the left to see it.');
+    logMessage(t('Tick a channel on the left to see it.'));
     return;
   }
   $('strips').hidden = false;
@@ -137,7 +140,7 @@ export async function fetchLogSeries() {
   try {
     answer = await api(`/api/log/series?file=${encodeURIComponent(logs.file)}&channels=${logs.picked.join(',')}&start=${from}&end=${to}&points=${Math.round(width * 2)}`);
   } catch (error) {
-    if (asked === logs.asked) logMessage(`The readings could not be fetched: ${error.message}.`);
+    if (asked === logs.asked) logMessage(t('The readings could not be fetched: {why}.', { why: error.message }));
     return;
   }
   if (asked !== logs.asked) return;                    // a newer question is on its way
@@ -145,14 +148,14 @@ export async function fetchLogSeries() {
   const decimals = new Map(summary.channels.map((channel) => [channel.id, channel.decimals]));
   $('strips').innerHTML = logs.series.map((series) => `<div class="strip${series.kind === 'analog' ? '' : ' flag'}"><div class="head">
     <span class="label">${esc(series.label)}</span><span class="unit">${esc(series.unit)}</span>
-    <span class="span">${series.samples ? `${fmt(series.min, decimals.get(series.id))} to ${fmt(series.max, decimals.get(series.id))}` : 'nothing recorded here'}</span>
+    <span class="span">${series.samples ? t('{low} to {high}', { low: fmt(series.min, decimals.get(series.id)), high: fmt(series.max, decimals.get(series.id)) }) : t('nothing recorded here')}</span>
     <span class="now"></span></div><canvas></canvas></div>`).join('') + '<div class="time-axis"><canvas></canvas></div>';
   const nodes = [...$('strips').querySelectorAll('.strip')];
   logs.strips = logs.series.map((series, i) => ({ series, decimals: decimals.get(series.id) || 0, canvas: nodes[i].querySelector('canvas'), now: nodes[i].querySelector('.now') }));
   logs.axis = $('strips').querySelector('.time-axis canvas');
   $('log-tools').hidden = false;
   $('log-empty').hidden = true;
-  $('log-range').textContent = `${fmt(from, 2)} s to ${fmt(to, 2)} s`;
+  $('log-range').textContent = t('{low} to {high}', { low: `${fmt(from, 2)} s`, high: `${fmt(to, 2)} s` });
   const [runFrom, runTo] = summary.run;
   $('log-run').hidden = !(runTo > runFrom);
   drawStrips();
@@ -216,7 +219,7 @@ export function drawStrips() {
       ctx.strokeStyle = colours.surface;
       ctx.lineWidth = 2;
       ctx.stroke();
-      strip.now.textContent = `${withUnit(fmt(series.values[index], strip.decimals), series.unit)} at ${fmt(series.seconds[index], 2)} s`;
+      strip.now.textContent = t('{value} at {time} s', { value: withUnit(fmt(series.values[index], strip.decimals), series.unit), time: fmt(series.seconds[index], 2) });
     }
   }
   const { ctx, width } = sized(logs.axis);

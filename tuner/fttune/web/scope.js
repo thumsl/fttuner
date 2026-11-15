@@ -2,9 +2,10 @@
 // The ECU's own oscilloscope: taking a capture of its two inputs, seeing it come in, and moving about in it.
 
 import { $, api, app, fmt, post, sized } from './core.js';
+import { t } from './i18n.js';
 
 const RATES = [1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000];
-const NAMES = ['Crank trigger', 'Cam sync'];
+const inputs = () => [t('Crank trigger'), t('Cam sync')];         // the two inputs, named in the page's language
 const LEFT = 46, RIGHT = 10, TOP = 8, BOTTOM = 22;        // the room round what a plot draws, px
 const scope = {
   seen: null,              // the latest capture as the app tells of it, with all of it thinned: the timeline's picture
@@ -48,7 +49,7 @@ async function load() {
     if (scope.seen.none) scope.seen = null;                // no capture was taken yet
   } catch (error) {
     scope.seen = null;
-    scope.why = error.status === 404 ? 'The fttune running behind this page is older than the page: start it again.' : null;
+    scope.why = error.status === 404 ? t('The fttune running behind this page is older than the page: start it again.') : null;
   }
   if (scope.seen && scope.seen.window) {
     scope.ranges = [spread(scope.seen.window, 0), spread(scope.seen.window, 1)];
@@ -213,7 +214,7 @@ function strip() {
   ctx.fillStyle = app.colours.muted;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.fillText('All', LEFT - 6, height / 2);
+  ctx.fillText(t('All'), LEFT - 6, height / 2);
   if (data) {
     ctx.strokeStyle = app.colours.muted;
     ctx.lineWidth = 1;
@@ -244,22 +245,23 @@ function reading(index, at) {
   const low = channel.values || channel.low, high = channel.values || channel.high;
   const place = Math.max(0, Math.min(low.length - 1, every ? Math.round((at - data.start_ms) / data.step_ms) : Math.floor((at - data.start_ms) / data.step_ms)));
   if (!low.length) return '–';
-  return low[place] === high[place] ? `${fmt(low[place], 2)} V` : `${fmt(low[place], 2)} to ${fmt(high[place], 2)} V`;
+  return low[place] === high[place] ? `${fmt(low[place], 2)} V` : t('{low} to {high}', { low: fmt(low[place], 2), high: `${fmt(high[place], 2)} V` });
 }
 
 function readout() {
   const box = $('scope-range'), view = scope.view, coming = scope.coming;
   if (coming) {
-    box.textContent = `${fmt((coming.window ? coming.window.length_ms : 0), 0)} of ${fmt(coming.asked, 0)} ms came so far.`;
+    box.textContent = t('{done} of {asked} ms came so far.', { done: fmt((coming.window ? coming.window.length_ms : 0), 0), asked: fmt(coming.asked, 0) });
   } else if (!view) {
     box.textContent = '';
   } else if (scope.at != null && !scope.drag) {
-    const decimals = view.length < 5 ? 3 : view.length < 50 ? 2 : 1;
-    box.innerHTML = `<b>${fmt(scope.at, decimals)} ms</b> · ${NAMES[0]} ${reading(0, scope.at)} · ${NAMES[1]} ${reading(1, scope.at)}`;
+    const decimals = view.length < 5 ? 3 : view.length < 50 ? 2 : 1, [crank, cam] = inputs();
+    box.innerHTML = `<b>${fmt(scope.at, decimals)} ms</b> · ${crank} ${reading(0, scope.at)} · ${cam} ${reading(1, scope.at)}`;
   } else {
     const all = view.length >= total() - 1e-6;
-    box.textContent = `${all ? 'The whole capture' : `${fmt(view.start, 1)} to ${fmt(view.start + view.length, 1)} ms of ${fmt(total(), 0)}`}. ` +
-      'Drag to move, scroll to look closer or wider, Shift-drag to pick a stretch.';
+    box.textContent = `${all ? t('The whole capture.')
+      : t('{from} to {to} ms of {total}.', { from: fmt(view.start, 1), to: fmt(view.start + view.length, 1), total: fmt(total(), 0) })} ` +
+      t('Drag to move, scroll to look closer or wider, Shift-drag to pick a stretch.');
   }
 }
 
@@ -283,17 +285,19 @@ function paint() {
 
 /** What one input shows, in a line: its range, and its teeth if a toothed wheel shows in it. */
 function told(seen) {
-  if (!seen || !seen.samples) return 'Nothing came for this input.';
-  const parts = [`${fmt(seen.lowest, 2)} to ${fmt(seen.highest, 2)} V`];
+  if (!seen || !seen.samples) return t('Nothing came for this input.');
+  const parts = [t('{low} to {high}', { low: fmt(seen.lowest, 2), high: `${fmt(seen.highest, 2)} V` })];
   if (seen.signal) parts.push(seen.signal);
   if (seen.teeth >= 3 && seen.tooth_period_ms) {
-    parts.push(`${seen.teeth} teeth, one every ${fmt(seen.tooth_period_ms.median, 3)} ms`);
-    if (seen.tooth_peak) parts.push(`peaks ${fmt(seen.tooth_peak.lowest, 2)} to ${fmt(seen.tooth_peak.highest, 2)} V`);
+    parts.push(t('{count} teeth, one every {ms} ms', { count: seen.teeth, ms: fmt(seen.tooth_period_ms.median, 3) }));
+    if (seen.tooth_peak) parts.push(t('peaks {low} to {high} V', { low: fmt(seen.tooth_peak.lowest, 2), high: fmt(seen.tooth_peak.highest, 2) }));
     if (seen.gaps) {
-      const between = seen.teeth_between_gaps && seen.teeth_between_gaps.length ? `, ${[...new Set(seen.teeth_between_gaps)].join(' or ')} teeth between two` : '';
-      parts.push(`${seen.gaps} gap${seen.gaps === 1 ? '' : 's'}${between}`);
+      const count = seen.gaps, teeth = seen.teeth_between_gaps && seen.teeth_between_gaps.length
+        ? [...new Set(seen.teeth_between_gaps)].reduce((a, b) => t('{a} or {b}', { a, b })) : null;
+      if (teeth === null) parts.push(count === 1 ? t('{count} gap', { count }) : t('{count} gaps', { count }));
+      else parts.push(count === 1 ? t('{count} gap, {teeth} teeth between two', { count, teeth }) : t('{count} gaps, {teeth} teeth between two', { count, teeth }));
     }
-    if (seen.turns && seen.turns.length) parts.push(`about ${seen.turns[Math.floor(seen.turns.length / 2)].rpm} rpm`);
+    if (seen.turns && seen.turns.length) parts.push(t('about {rpm} rpm', { rpm: seen.turns[Math.floor(seen.turns.length / 2)].rpm }));
   }
   return parts.join(' · ');
 }
@@ -304,19 +308,25 @@ function render() {
   $('scope-plots').hidden = !shown;
   $('scope-empty').hidden = shown;
   $('scope-take').disabled = scope.busy || !there;
-  for (const index of [0, 1]) $(`scope-name-${index}`).textContent = NAMES[index];
+  inputs().forEach((name, index) => { $(`scope-name-${index}`).textContent = name; });
   if (coming) {
-    $('scope-sub').textContent = `Capturing ${fmt(coming.asked / 1000, 2)} s at ${coming.rate.toLocaleString('en-US')} samples a second… the live values stop for that time.`;
+    $('scope-sub').textContent = t('Capturing {seconds} s at {rate} samples a second… the live values stop for that time.',
+      { seconds: fmt(coming.asked / 1000, 2), rate: coming.rate.toLocaleString('en-US') });
     for (const index of [0, 1]) $(`scope-seen-${index}`).textContent = ' ';
   } else if (shown) {
-    $('scope-sub').textContent = `Taken ${seen.taken} · ${seen.samples.toLocaleString('en-US')} samples at ${seen.rate.toLocaleString('en-US')} a second (${fmt(seen.seconds * 1000, 0)} ms) · engine ${seen.engine_stopped ? 'stopped' : 'running'}` +
-      `${seen.left ? '' : ' · the ECU did not confirm leaving the oscilloscope mode'}${seen.unbroken_runs > 1 ? ` · in ${seen.unbroken_runs} runs with breaks between` : ''}`;
+    const facts = [t('Taken {when}', { when: seen.taken }),
+      t('{count} samples at {rate} a second ({ms} ms)', { count: seen.samples.toLocaleString('en-US'), rate: seen.rate.toLocaleString('en-US'), ms: fmt(seen.seconds * 1000, 0) }),
+      seen.engine_stopped ? t('engine stopped') : t('engine running')];
+    if (!seen.left) facts.push(t('the ECU did not confirm leaving the oscilloscope mode'));
+    if (seen.unbroken_runs > 1) facts.push(t('in {count} runs with breaks between', { count: seen.unbroken_runs }));
+    $('scope-sub').textContent = facts.join(' · ');
     seen.channels.forEach((channel, index) => { $(`scope-seen-${index}`).textContent = told(channel.seen); });
   } else {
-    $('scope-empty').textContent = scope.why || (!there ? 'No ECU is connected to take a capture from.'
-      : seen ? `The ECU answered with ${seen.bytes} bytes, but no samples could be read from them.`
-        : 'No capture yet. The ECU samples two of its inputs itself (what FT Manager calls its oscilloscope) and sends the samples; its live values stop for that time. On a real ECU the first capture is taken with the engine stopped, and fttune has to be started with --allow-writes.');
-    $('scope-sub').textContent = 'The ECU’s own oscilloscope: its crank trigger and cam sync inputs, sampled by the ECU itself.';
+    $('scope-empty').textContent = scope.why || (!there ? t('No ECU is connected to take a capture from.')
+      : seen ? t('The ECU answered with {count} bytes, but no samples could be read from them.', { count: seen.bytes })
+        : [t('No capture yet.'), t('The ECU samples two of its inputs itself (what FT Manager calls its oscilloscope) and sends the samples; its live values stop for that time.'),
+          t('On a real ECU the first capture is taken with the engine stopped, and fttune has to be started with --allow-writes.')].join(' '));
+    $('scope-sub').textContent = t('The ECU’s own oscilloscope: its crank trigger and cam sync inputs, sampled by the ECU itself.');
   }
   paint();
 }
@@ -326,7 +336,7 @@ function render() {
 async function take() {
   if (scope.busy) return;
   const seconds = Number($('scope-seconds').value.replace(',', '.')), rate = Number($('scope-rate').value);
-  if (!(seconds >= 0.05 && seconds <= 5)) { say('A capture takes from 0.05 to 5 seconds.'); return; }
+  if (!(seconds >= 0.05 && seconds <= 5)) { say(t('A capture takes from 0.05 to 5 seconds.')); return; }
   scope.busy = true;
   scope.coming = { asked: seconds * 1000, rate, window: null };
   scope.at = null;

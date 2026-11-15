@@ -15,6 +15,8 @@ as itself, is left out: that would say the same twice.
 import re
 import unicodedata
 
+from .i18n import tr
+
 # where a word can be found in a thing, and what it counts there: (a word whole, the start of a word, inside a
 # word, a word one or two letters from it)
 NAME, PART, KEY, PLACE, HAS, TEXT = range(6)
@@ -100,7 +102,8 @@ class Thing:
         self.named = {" ".join(words(part)) for part in parts}
         self.worth = worth + KIND_WORTH.get(kind, 0)
         self.fields = _fields(((NAME, (title,) + tuple(names)), (PART, parts), (KEY, keys),
-                               (PLACE, tuple(place) + (SAID.get(kind, kind),) + (("off",) if off else ())),
+                               (PLACE, tuple(place) + (SAID.get(kind, kind), tr(SAID.get(kind, kind))) +
+                                (("off", tr("off")) if off else ())),          # (found by these words in English and as shown)
                                (HAS, has), (TEXT, text)))
         self.spare = _fields(sorted((aside or {}).items()))
         # everything it can be found by, in one: what it has not got in here, it is not looked through for
@@ -270,7 +273,7 @@ def _told(thing, how, asked):
         if field in (PART, HAS):
             said = next((text for text in texts if _fit(word, " %s " % " ".join(words(text)), (run_together(text),)) is not None), None)
             if said:
-                return "%s \u00b7 has %s" % (detail, said)
+                return tr("%s \u00b7 has %s") % (detail, said)
     for field, texts, _, word in how:
         if field == KEY:
             if word is not None and any(_fit(word, said, runs) is not None for where, _, said, runs in thing.fields

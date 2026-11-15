@@ -11,8 +11,10 @@ DEFAULTS = {
     "agent_at_start": False,    # an agent may change the ECU's tune as soon as an ECU is there, without being asked each time
     "agent_level": "normal",    # how far an agent may move a cell at a time: careful, normal or free
     "favourites": [],           # the live values kept at the front of the live data page (channel numbers)
+    "language": "auto",         # the page's language: en, es or pt; auto is the system's (the browser says which)
 }
 _LEVELS = ("careful", "normal", "free")
+_LANGUAGES = ("auto", "en", "es", "pt")
 
 
 class Prefs:
@@ -39,6 +41,9 @@ class Prefs:
                     self.values[name] = value
             elif name == "agent_level":
                 if value in _LEVELS:
+                    self.values[name] = value
+            elif name == "language":
+                if value in _LANGUAGES:
                     self.values[name] = value
             elif name == "favourites":
                 try:

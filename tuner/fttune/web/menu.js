@@ -1,7 +1,8 @@
 // fttune, part of the page
 // The menu beside the name, the note under the top bar, the busy line, and opening a tune file.
 
-import { $, api, app, MAC } from './core.js';
+import { $, api, app, MAC, withLanguage } from './core.js';
+import { t } from './i18n.js';
 import { refresh } from './connection.js';
 import { afterEdit, sendEdit, undoEdit } from './editing.js';
 import { addLogFiles } from './logs.js';
@@ -42,7 +43,7 @@ export async function busyWith(words, work) {
 /** Which entries of the menu can be used right now, and the count of changes that are not saved. */
 export function paintMenu() {
   const info = app.info, edit = info ? info.edit : { can: false, changes: [], undo: 0 };
-  const changes = edit.changes.length, some = edit.can && changes > 0;
+  const changes = edit.changes.length, some = edit.can && changes > 0, count = changes;
   // live: what is on show is the ECU's own tune, and a change goes to the ECU as it is made. Then there is no
   // file to save or check; the changes are saved to the ECU (its flash), or the ECU is put back.
   const live = Boolean(edit.live), agent = info ? info.agent : null, there = Boolean(info && info.connected);
@@ -58,22 +59,23 @@ export function paintMenu() {
       entry.hidden = !there;
       if (usable.send) {
         // always there with an ECU: when a tune cannot be sent yet, choosing it says what is missing
-        entry.textContent = info.viewing ? 'Send this tune to the ECU…' : 'Send a tune to the ECU…';
-        entry.title = info.send.can ? 'Into a map slot that is not in use; checked by reading it back'
-          : info.send.rehearse ? 'Writing to this ECU is locked; a sending can be rehearsed, which only reads' : info.send.why || '';
+        entry.textContent = info.viewing ? t('Send this tune to the ECU…') : t('Send a tune to the ECU…');
+        entry.title = info.send.can ? t('Into a map slot that is not in use; checked by reading it back')
+          : info.send.rehearse ? t('Writing to this ECU is locked; a sending can be rehearsed, which only reads') : info.send.why || '';
       }
     }
     if (entry.dataset.act === 'agent') {
       // an agent (over MCP) changes nothing of the ECU's tune until this is switched on, here or by the preferences
       entry.hidden = !usable.agent;
-      entry.textContent = agent && agent.on ? '✓ Agent may change the tune…' : 'Agent…';
-      entry.title = !agent ? '' : !agent.can ? agent.why || '' : `${howFar(agent.limits)}; in the ECU’s working memory only`;
+      entry.textContent = agent && agent.on ? t('✓ Agent may change the tune…') : t('Agent…');
+      entry.title = !agent ? '' : !agent.can ? agent.why || '' : t('{limits}; in the ECU’s working memory only', { limits: howFar(agent.limits) });
     }
     if (entry.dataset.act === 'discard') {
-      entry.classList.toggle('sure', menu.sure && some);
-      const many = `${changes} change${changes === 1 ? '' : 's'}`;
-      entry.textContent = live ? (menu.sure && some ? `Put back ${many} on the ECU? Press again` : 'Put the ECU back as it was')
-        : menu.sure && some ? `Discard ${many}? Press again` : 'Discard all changes';
+      const asking = menu.sure && some;
+      entry.classList.toggle('sure', asking);
+      entry.textContent = live
+        ? (asking ? (count === 1 ? t('Put back {count} change on the ECU? Press again', { count }) : t('Put back {count} changes on the ECU? Press again', { count })) : t('Put the ECU back as it was'))
+        : (asking ? (count === 1 ? t('Discard {count} change? Press again', { count }) : t('Discard {count} changes? Press again', { count })) : t('Discard all changes'));
     }
   }
   const part = $('menu-list').querySelector('[data-part="ecu"]');
@@ -81,39 +83,43 @@ export function paintMenu() {
   $('unsaved').hidden = changes === 0;
   $('unsaved').classList.toggle('live', live);
   // the count stays whatever the width; the words go when the window is narrow (see .roomy in the style sheet)
-  $('unsaved').innerHTML = `${changes}<span class="roomy">${live ? ` change${changes === 1 ? '' : 's'} not saved` : ` unsaved change${changes === 1 ? '' : 's'}`}</span>`;
-  $('unsaved').setAttribute('aria-label', live ? `${changes} change${changes === 1 ? '' : 's'} not saved` : `${changes} unsaved change${changes === 1 ? '' : 's'}`);
-  $('unsaved').title = live ? 'The engine runs on them already, from the ECU’s working memory: gone when the ignition is switched off, unless saved. Click to see them'
-    : 'Click to see what was changed';
+  $('unsaved').innerHTML = live
+    ? (count === 1 ? t('{count}<span class="roomy"> change not saved</span>', { count }) : t('{count}<span class="roomy"> changes not saved</span>', { count }))
+    : (count === 1 ? t('{count}<span class="roomy"> unsaved change</span>', { count }) : t('{count}<span class="roomy"> unsaved changes</span>', { count }));
+  $('unsaved').setAttribute('aria-label', $('unsaved').textContent);      // the same words, also where they are not shown
+  $('unsaved').title = live ? t('The engine runs on them already, from the ECU’s working memory: gone when the ignition is switched off, unless saved. Click to see them')
+    : t('Click to see what was changed');
   // saving them to the ECU: one press, and always in the same place while the ECU's tune can be changed
-  const save = $('save-unit');
+  const save = $('save-unit'), keys = MAC ? '⌘S' : 'Ctrl+S';
   save.hidden = !live;
   save.disabled = !some || menu.saving;
-  save.title = some ? `Write the ${changes === 1 ? 'change' : `${changes} changes`} into the ECU’s flash, so that ${changes === 1 ? 'it outlasts' : 'they outlast'} the ignition (${MAC ? '⌘S' : 'Ctrl+S'})`
-    : 'No changes to save';
+  save.title = !some ? t('No changes to save') : count === 1
+    ? t('Write the change into the ECU’s flash, so that it outlasts the ignition ({keys})', { keys })
+    : t('Write the {count} changes into the ECU’s flash, so that they outlast the ignition ({keys})', { count, keys });
   $('agent-on').hidden = !(agent && agent.on);
   repaintOpen();
 }
 
 /** How far an agent may move a cell, in words. */
 export function howFar(limits, short = false) {
-  if (limits.free) return short ? 'no limit' : 'no limit on how far a cell is moved';
-  return short ? `${limits.step} % / ${limits.degrees}° a change`
-    : `a cell by ${limits.step} % (ignition ${limits.degrees}°) at a time, ${limits.total} % (${limits.degrees_total}°) in all`;
+  if (limits.free) return short ? t('no limit') : t('no limit on how far a cell is moved');
+  return short ? t('{step} % / {degrees}° a change', { step: limits.step, degrees: limits.degrees })
+    : t('a cell by {step} % (ignition {degrees}°) at a time, {total} % ({degrees_total}°) in all',
+      { step: limits.step, degrees: limits.degrees, total: limits.total, degrees_total: limits.degrees_total });
 }
 
 /** Save the changes made to the unit's tune: write them into its flash. */
 async function saveToUnit() {
   if (menu.saving) return;
-  if (!app.info || !app.info.edit.live || !app.info.edit.changes.length) { notify('There are no changes to save.'); return; }
+  if (!app.info || !app.info.edit.live || !app.info.edit.changes.length) { notify(t('There are no changes to save.')); return; }
   menu.saving = true;
   paintMenu();
   try {
-    const answer = await busyWith('Saving to the ECU\u2026', () => sendEdit('keep', {}));
-    const said = answer ? null : $('cells-said').textContent || 'The changes could not be saved to the ECU.';
+    const answer = await busyWith(t('Saving to the ECU…'), () => sendEdit('keep', {}));
+    const said = answer ? null : $('cells-said').textContent || t('The changes could not be saved to the ECU.');
     await afterEdit();                                      // what is saved and what is not, as the ECU has it now
     if (said) { notify(said); return; }
-    const done = answer.kept_on_unit.length ? `Saved to the ECU: ${answer.kept_on_unit.join(', ')}.` : 'There was nothing to save.';
+    const done = answer.kept_on_unit.length ? t('Saved to the ECU: {what}.', { what: answer.kept_on_unit.join(', ') }) : t('There was nothing to save.');
     notify(done);
     setTimeout(() => hideNotice(done), 5000);               // that it went well need not stay; that it did not, does
   } finally {
@@ -135,16 +141,16 @@ export function openMenu(open) {
 
 /** Have FuelTech's own code read the changed tune, and say what it makes of it. */
 export async function checkEdit() {
-  const waiting = 'Checking with FuelTech’s own code…';
+  const waiting = t('Checking with FuelTech’s own code…');
   notify(waiting);
   $('busy').hidden = false;
   working.count += 1;
   try {
     const found = await api('/api/edit/check');
-    notify(found.summary + (found.differs.length ? ` Sent differently: ${found.differs.join(', ')}.` : '') +
-      (found.fix_up_would_alter.length ? ` FT Manager would also change: ${found.fix_up_would_alter.join(', ')}.` : ''));
+    notify(found.summary + (found.differs.length ? ` ${t('Sent differently: {what}.', { what: found.differs.join(', ') })}` : '') +
+      (found.fix_up_would_alter.length ? ` ${t('FT Manager would also change: {what}.', { what: found.fix_up_would_alter.join(', ') })}` : ''));
   } catch (error) {
-    notify(`The check could not be made: ${error.message}.`);
+    notify(t('The check could not be made: {error}.', { error: error.message }));
   } finally {
     working.count -= 1;
     if (!working.count) $('busy').hidden = true;
@@ -154,7 +160,7 @@ export async function checkEdit() {
 /** Download the tune with its changes as a tune file. */
 export function saveTune() {
   if (app.info && app.info.edit.live) { saveToUnit(); return; }      // no file: what is saved is the unit
-  if (!app.info || !app.info.edit.can || !app.info.edit.changes.length) { notify('There are no changes to save.'); return; }
+  if (!app.info || !app.info.edit.can || !app.info.edit.changes.length) { notify(t('There are no changes to save.')); return; }
   const link = document.createElement('a');
   link.href = '/api/edit/save';
   link.download = '';
@@ -182,7 +188,7 @@ export async function menuAct(what) {
   else if (what === 'undo') await undoEdit();
   else if (what === 'discard') { if (await sendEdit('revert', {})) await afterEdit(); }
   else if (what === 'close-tune') {
-    try { await fetch('/api/tune/close', { method: 'POST' }); } catch { /* refresh shows what is true */ }
+    try { await fetch('/api/tune/close', { method: 'POST', headers: withLanguage() }); } catch { /* refresh shows what is true */ }
     await refresh();
   }
 }
@@ -190,7 +196,7 @@ export async function menuAct(what) {
 export function wireMenu() {
   // the keys as this computer has them: ⌘ on a Mac, Ctrl elsewhere
   for (const key of document.querySelectorAll('[data-keys]')) key.textContent = MAC ? `⌘${key.dataset.keys}` : `Ctrl+${key.dataset.keys}`;
-  $('spot-open').title = `Search everything (${MAC ? '⌘K' : 'Ctrl+K'} or /)`;
+  $('spot-open').title = t('Search everything ({keys} or /)', { keys: MAC ? '⌘K' : 'Ctrl+K' });
   $('menu-open').addEventListener('click', () => openMenu($('menu-list').hidden));
   $('unsaved').addEventListener('click', openChanges);            // what was changed, laid out: not the menu
   $('agent-on').addEventListener('click', () => openAgent());     // its switch and its limits: a click alone stops nothing
@@ -238,14 +244,14 @@ export function wireMenu() {
 /** Hand a tune file picked or dropped on the page to the app and show it. */
 export async function openTuneFile(file) {
   hideNotice();
-  await busyWith(`Opening ${file.name}\u2026`, async () => {
+  await busyWith(t('Opening {name}…', { name: file.name }), async () => {
     try {
       const reply = await fetch(`/api/tune/open?name=${encodeURIComponent(file.name)}`,
-        { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+        { method: 'POST', headers: withLanguage({ 'Content-Type': 'application/octet-stream' }), body: file });
       const answer = await reply.json();
-      if (!reply.ok) throw new Error(answer.error || `error ${reply.status}`);
+      if (!reply.ok) throw new Error(answer.error || t('error {status}', { status: reply.status }));
     } catch (error) {
-      notify(error instanceof TypeError ? `${file.name} could not be handed to fttune (is it still running?).` : `${error.message}.`);
+      notify(error instanceof TypeError ? t('{name} could not be handed to fttune (is it still running?).', { name: file.name }) : `${error.message}.`);
       return;
     }
     if (!window.location.hash.startsWith('#tables')) window.location.hash = '#tables';

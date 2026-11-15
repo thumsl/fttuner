@@ -16,6 +16,7 @@ import threading
 import time
 
 from . import catalog, scope, tables
+from .i18n import later, tr
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_RAM, REALTIME,
                    SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, Link)
 from ftflash import model, packet                                   # noqa: E402  (link made it importable)
@@ -171,25 +172,27 @@ class Unit:
         return None
 
     def _read(self, parameter, slot, what):
-        """(bytes, encrypted) of one parameter of one map slot; None if the firmware has no such parameter."""
+        """(bytes, encrypted) of one parameter of one map slot; None if the firmware has no such parameter.
+        ``what()`` says what was asked for, in words, when that went wrong. What went wrong is kept for later: it is
+        also met in threads of the session's own (a sending), and told on the page afterwards."""
         raw = packet.build(ECU, READ_RAM, int(parameter).to_bytes(2, "big"), adjust=slot)
         answer = self.link.request(raw, READ_RAM)
         if answer is None:
-            raise IOError("the ECU did not answer the request for %s" % what)
+            raise IOError(later(lambda: tr("the ECU did not answer the request for %s") % what()))
         payload = answer.payload
         if payload[:1] == bytes([NACK]):
             if payload[1:2] == bytes([ERROR_PARAMETER_NOT_FOUND]):
                 return None
-            raise Refused("the ECU refused the request for %s (error %s)" % (what, payload[1:2].hex()),
+            raise Refused(later(lambda code=payload[1:2].hex(): tr("the ECU refused the request for %s (error %s)") % (what(), code)),
                           payload[1] if len(payload) > 1 else None)
         if payload[:1] != bytes([ACK]) or len(payload) < 3 or int.from_bytes(payload[1:3], "big") != parameter:
-            raise IOError("unexpected answer to the request for %s" % what)
+            raise IOError(later(lambda: tr("unexpected answer to the request for %s") % what()))
         return payload[3:], bool((answer.flags >> 10) & 0x07)
 
     def read_kept(self, parameter, slot=0):
         """(the bytes of one parameter of one map slot as the ECU gives them, whether it keeps them under a
         tuner's password and so gave them enciphered). None if it has no such parameter."""
-        return self._read(parameter, slot, "parameter %d" % parameter)
+        return self._read(parameter, slot, lambda: tr("parameter %d") % parameter)
 
     def read_parameter(self, parameter, slot=0):
         """The bytes of one parameter of one map slot, as the ECU keeps them. None if it has no such parameter."""
@@ -198,7 +201,7 @@ class Unit:
 
     def read_table(self, kind, slot=0):
         """One table of one map slot. None if the firmware has no such table."""
-        found = self._read(kind.parameter, slot, "table %s" % kind.key)
+        found = self._read(kind.parameter, slot, lambda: tr("table %s") % kind.key)
         if found is None:
             return None
         if found[1]:
@@ -214,15 +217,16 @@ class Unit:
         command = packet.parse(raw).command
         answer = self.link.request(raw, command, attempts=attempts)
         if answer is None:
-            raise IOError("the ECU did not answer a write request")
+            raise IOError(later(lambda: tr("the ECU did not answer a write request")))
         payload = answer.payload
         if payload[:1] == bytes([ACK]):
             return True
         if payload[:1] == bytes([NACK]):
             if payload[1:2] == bytes([ERROR_PARAMETER_NOT_FOUND]):
                 return False
-            raise Refused("the ECU refused a write (error %s)" % payload[1:2].hex(), payload[1] if len(payload) > 1 else None)
-        raise IOError("unexpected answer to a write request: %s" % payload[:4].hex())
+            raise Refused(later(lambda code=payload[1:2].hex(): tr("the ECU refused a write (error %s)") % code),
+                          payload[1] if len(payload) > 1 else None)
+        raise IOError(later(lambda start=payload[:4].hex(): tr("unexpected answer to a write request: %s") % start))
 
     def slot_name(self, index, active_slot):
         """The name of map slot ``index`` (counted from 0), read the way FT Manager reads it: through the slot in use."""
@@ -237,10 +241,10 @@ class Unit:
         reader = reader or scope.Reader()
         started, stopped = self.link.stream(scope.request(True, rate), scope.request(False), scope.COMMAND, seconds, reader.feed)
         if started is None:
-            raise IOError("the ECU did not answer the request for its oscilloscope")
+            raise IOError(later(lambda: tr("the ECU did not answer the request for its oscilloscope")))
         if started.payload[:1] != bytes([ACK]):
-            raise Refused("the ECU turned the oscilloscope down (error %s)" % started.payload[1:2].hex(),
-                          started.payload[1] if len(started.payload) > 1 else None)
+            raise Refused(later(lambda code=started.payload[1:2].hex(): tr("the ECU turned the oscilloscope down (error %s)")
+                                % code), started.payload[1] if len(started.payload) > 1 else None)
         return reader, True, stopped is not None and stopped.payload[:1] == bytes([ACK])
 
     def watch(self, channel_ids, wait_s=1.5):

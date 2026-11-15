@@ -2,6 +2,8 @@
 // What the designs of the dash are drawn with: the values and their ranges, colours, and the parts of an instrument
 // (arcs, marks, numbers, hands, lit-segment digits). Every design is drawn on one 1600 x 900 sheet.
 
+import { t } from './i18n.js';
+
 export const DEG = Math.PI / 180;
 
 // what is shown, by the unit's own name for the channel
@@ -10,21 +12,22 @@ export const KEYS = {
   ign: 'IgnAdvanceIndex', ect: 'EngineTempIndex', iat: 'AirTempIndex', bat: 'VBatIndex', oil: 'OilPressureIndex',
   fuel: 'FuelPressureIndex', gear: 'ActualGearIndex', speed: 'WheelSpeed_RearIndex',
 };
-// how each is written on a gauge: its range, its unit, how many decimals. The ranges are the dash's own, chosen to
-// suit most engines; the top of the boost gauge is taken from the tune's main table where there is one.
+// how each is written on a gauge: its name, its range, its unit, how many decimals. The ranges are the dash's own, chosen
+// to suit most engines; the top of the boost gauge is taken from the tune's main table where there is one. A name is in
+// the page's language, asked for each time a design is drawn (lambda is lambda in every language).
 export const FACE = {
-  map: { label: 'BOOST', unit: 'bar', lo: -1, hi: 2, decimals: 2 },
+  map: { get label() { return t('BOOST'); }, unit: 'bar', lo: -1, hi: 2, decimals: 2 },
   lambda: { label: 'LAMBDA', unit: 'λ', lo: 0.6, hi: 1.4, decimals: 2, middle: 1 },
-  oil: { label: 'OIL', unit: 'bar', lo: 0, hi: 8, decimals: 1 },
-  ect: { label: 'WATER', unit: '°C', lo: 0, hi: 130, decimals: 0 },
-  fuel: { label: 'FUEL', unit: 'bar', lo: 0, hi: 8, decimals: 1 },
-  bat: { label: 'BATTERY', unit: 'V', lo: 8, hi: 16, decimals: 1 },
-  tps: { label: 'THROTTLE', unit: '%', lo: 0, hi: 100, decimals: 0 },
-  iat: { label: 'AIR', unit: '°C', lo: -10, hi: 80, decimals: 0 },
-  ign: { label: 'TIMING', unit: '°', lo: -10, hi: 50, decimals: 1 },
-  inj: { label: 'INJECTION', unit: 'ms', lo: 0, hi: 20, decimals: 2 },
-  duty: { label: 'DUTY', unit: '%', lo: 0, hi: 100, decimals: 0 },
-  speed: { label: 'SPEED', unit: 'km/h', lo: 0, hi: 300, decimals: 0 },
+  oil: { get label() { return t('OIL'); }, unit: 'bar', lo: 0, hi: 8, decimals: 1 },
+  ect: { get label() { return t('WATER'); }, unit: '°C', lo: 0, hi: 130, decimals: 0 },
+  fuel: { get label() { return t('FUEL'); }, unit: 'bar', lo: 0, hi: 8, decimals: 1 },
+  bat: { get label() { return t('BATTERY'); }, unit: 'V', lo: 8, hi: 16, decimals: 1 },
+  tps: { get label() { return t('THROTTLE'); }, unit: '%', lo: 0, hi: 100, decimals: 0 },
+  iat: { get label() { return t('AIR'); }, unit: '°C', lo: -10, hi: 80, decimals: 0 },
+  ign: { get label() { return t('TIMING'); }, unit: '°', lo: -10, hi: 50, decimals: 1 },
+  inj: { get label() { return t('INJECTION'); }, unit: 'ms', lo: 0, hi: 20, decimals: 2 },
+  duty: { get label() { return t('DUTY'); }, unit: '%', lo: 0, hi: 100, decimals: 0 },
+  speed: { get label() { return t('SPEED'); }, unit: 'km/h', lo: 0, hi: 300, decimals: 0 },
 };
 export const INK = { bright: '#f4f7fa', soft: '#c3ccd5', dim: '#6c7682', faint: '#1a1f25', track: '#12161b', blue: '#2f9bff', ice: '#7fd3ff',
   green: '#35d07f', amber: '#ffb020', red: '#ff3b30' };

@@ -8,6 +8,7 @@
 // The one thing it judges is the shift point, which is yours to set.
 
 import { $, api, app, store } from './core.js';
+import { t } from './i18n.js';
 import { liveIsFresh } from './connection.js';
 import { dash, FACE, KEYS } from './dash-kit.js';
 import { MODERN } from './dash-designs.js';
@@ -145,7 +146,7 @@ export function wireDash() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else view.requestFullscreen().catch(() => {});
   });
-  document.addEventListener('fullscreenchange', () => { $('dash-full').textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen'; });
+  document.addEventListener('fullscreenchange', () => { $('dash-full').textContent = document.fullscreenElement ? t('Leave full screen') : t('Full screen'); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') stayAwake(); });
   document.addEventListener('keydown', (event) => {
     if (!dash.on || event.metaKey || event.ctrlKey || event.altKey) return;

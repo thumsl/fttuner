@@ -18,6 +18,7 @@ import time
 import zlib
 
 from . import catalog, mapfile, nrbf
+from .i18n import tr
 
 _KINDS = ("analog", "digital", "cut", "gear")           # DataloggerChannel.ChannelValueTypeEnum
 _LOG_CLASS = "FTManager_Bll.FTDatalogger.DataloggerFile"
@@ -52,11 +53,16 @@ class Channel:
 
     def __init__(self, number, kind, every_ms, values, shown, described):
         self.id, self.kind, self.every_ms, self.values, self.shown = number, kind, every_ms, values, shown
+        self._described = described     # what is known of the channel (catalog.Channel), or None
         self.key = described.key if described else "Channel%d" % number
-        self.label = described.label if described else "Channel %d" % number
         self.unit = described.unit if described else ""
         self.decimals = described.decimals if described else 2
         self.hidden = bool(described.hidden) if described else False       # FT Manager's display list leaves it out
+
+    @property
+    def label(self):
+        """What the channel is called, in the language of this request: a log is opened once and asked in many."""
+        return self._described.label if self._described else tr("Channel %d") % self.id
 
     def time(self, index, zero_s):
         return (index + 1) * self.every_ms / 1000.0 - zero_s
@@ -122,9 +128,9 @@ class LogFile:
         try:
             root = nrbf.load(zlib.decompress(raw, -15))
         except (zlib.error, ValueError):
-            raise ValueError("%s is not an FT Manager log file (.ftml)" % path)
+            raise ValueError(tr("%s is not an FT Manager log file (.ftml)") % path)
         if not isinstance(root, nrbf.Obj) or root.class_name != _LOG_CLASS:
-            raise ValueError("%s is not an FT Manager log file (.ftml)" % path)
+            raise ValueError(tr("%s is not an FT Manager log file (.ftml)") % path)
         self.path = path
         self.name = os.path.splitext(os.path.basename(path))[0]
         self.file_version = root.get("FileVersion") or 0
@@ -189,19 +195,19 @@ class LogFile:
         """
         tune = self.tune
         if tune is None:
-            raise ValueError("this log does not carry a readable tune")
+            raise ValueError(tr("this log does not carry a readable tune"))
         table = tune.table(parameter)
         if table is None:
             raise KeyError(parameter)
         kind = table.kind
         if table.empty or kind.row_channel is None or kind.column_channel is None:
-            raise ValueError("it is not known which measured values run along the axes of %s" % kind.title)
+            raise ValueError(tr("it is not known which measured values run along the axes of %s") % kind.title)
         what = self.channel(number)
         if what is None:
             raise KeyError(number)
         along = [self.channel(kind.row_channel), self.channel(kind.column_channel)]
         if along[0] is None or along[1] is None or not len(along[0].values) or not len(along[1].values):
-            raise ValueError("the log did not record what runs along the axes of %s" % kind.title)
+            raise ValueError(tr("the log did not record what runs along the axes of %s") % kind.title)
 
         def at(channel, moment):                        # that channel's reading nearest to a moment
             index = int(round((moment + self.zero_s) * 1000.0 / channel.every_ms)) - 1

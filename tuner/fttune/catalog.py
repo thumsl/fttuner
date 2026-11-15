@@ -10,6 +10,8 @@ import json
 import os
 import re
 
+from .i18n import lang, tr
+
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 
 # Device.ConfigBroadcast: the channels FT Manager always asks the unit to send, in its order
@@ -181,10 +183,15 @@ class Channel:
         self.minimum, self.maximum = entry.get("min"), entry.get("max")
         self.group, self.order = entry.get("group", 99), entry.get("order", 9999)
         self.shown_by_default = bool(entry.get("visible"))
-        self.label = fueltech_names()["channels"].get(self.key) or _CHANNEL_NAMES.get(self.key) or _words(self.key)
+        self._label = fueltech_names()["channels"].get(self.key) or _CHANNEL_NAMES.get(self.key) or _words(self.key)
         self.unit = _UNIT_SPELLINGS.get(entry.get("unit", ""), entry.get("unit", ""))
         # FT Manager's own list of what to display switches this channel off (or does not have it at all)
         self.hidden = not entry.get("enabled", False)
+
+    @property
+    def label(self):
+        """What the channel is called, in the language of the request."""
+        return tr(self._label)
 
     def value(self, raw):
         """The raw 16-bit number from the ECU, in this channel's unit."""
@@ -211,20 +218,21 @@ class TableKind:
         from . import screens                               # it needs this module in turn
         screen = _load("table_names.json")["tables"].get(str(parameter))
         said = screens.table_facts(self.path)
-        self.title = main[0] if main else screen["name"] if screen else said.get("name") or _OUR_TITLES.get(self.key) \
+        self._title = main[0] if main else screen["name"] if screen else said.get("name") or _OUR_TITLES.get(self.key) \
             or _words(self.path.split("/")[-1])
+        self._told = []                     # what tells it apart from tables of its feature called the same (_tell_apart)
         self.row_channel, self.column_channel = (main[1], main[2]) if main else (None, None)
         self.row_unit = "rpm" if main else ""
         self.column_unit, self.value_unit = (main[3], main[4]) if main else ("", "")
         # what its rows, columns and cells are, in FT Manager's words (a one-row table has no rows to name)
-        self.row_name, self.column_name, self.value_name = (said.get(axis, {}).get("name", "") for axis in ("rows", "columns", "cells"))
+        self._names = tuple(said.get(axis, {}).get("name", "") for axis in ("rows", "columns", "cells"))
         if not main and said:
             self.row_unit, self.column_unit, self.value_unit = (said.get(axis, {}).get("unit", "") for axis in ("rows", "columns", "cells"))
         if parameter in _TABLE_UNITS:
             self.row_unit, self.column_unit, self.value_unit = _TABLE_UNITS[parameter]
         if parameter in _TABLE_NAMES:
-            self.row_name, self.column_name, self.value_name = _TABLE_NAMES[parameter]
-        self.section = {"InjTables": "Fuel", "IgnTables": "Ignition", "FuncTables": "Functions"}.get(
+            self._names = _TABLE_NAMES[parameter]
+        self._section = {"InjTables": "Fuel", "IgnTables": "Ignition", "FuncTables": "Functions"}.get(
             self.path.split("/")[0], "Other")
         self.decimals = len(str(self.value_scale)) - 1
         # where FT Manager's menu puts it: the item (a feature, such as traction control) and that item's menu
@@ -235,8 +243,17 @@ class TableKind:
             item = next((home for pattern, home in PLACED_BY_NAME if re.search(pattern, self.key)), None)
             self.placed_by_name = item is not None
         self.bundle = item
-        self.bundle_name = names["menu_items"][item] if item else "Not grouped"
-        self.group_name = _groups()[item] if item else "Other"
+        self._bundle_name = names["menu_items"][item] if item else "Not grouped"
+        self._group_name = _groups()[item] if item else "Other"
+
+    # What is said of it is kept in English (FT Manager's words and ours) and said in the language of the request.
+    title = property(lambda self: tr(self._title) + (" (%s)" % ", ".join(tr(part) for part in self._told) if self._told else ""))
+    row_name = property(lambda self: tr(self._names[0]))
+    column_name = property(lambda self: tr(self._names[1]))
+    value_name = property(lambda self: tr(self._names[2]))
+    section = property(lambda self: tr(self._section))
+    bundle_name = property(lambda self: tr(self._bundle_name))
+    group_name = property(lambda self: tr(self._group_name))
 
 
 # FT Manager's own list gives these tables no menu item; they are put with the feature their name says they
@@ -281,11 +298,16 @@ def fueltech_names():
 
 
 def fueltech_help(item):
-    """FT Manager's own help page for a feature of its menu, as plain text; None if it has none.
+    """FT Manager's own help page for a feature of its menu, as plain text, in the language of the request (FT Manager
+    has every page in English, Spanish and Portuguese; the English one where the other was not made here); None if
+    it has none.
 
     FuelTech's words, unchecked: show them as such.
     """
-    found = _load("help_en.json")["features"].get(item)
+    found = None
+    if lang() != "en" and os.path.exists(os.path.join(DATA, "help_%s.json" % lang())):
+        found = _load("help_%s.json" % lang())["features"].get(item)
+    found = found or _load("help_en.json")["features"].get(item)
     return found["text"] if found else None
 
 
@@ -302,8 +324,8 @@ def _groups():
 
 
 def group_order():
-    """The menus in the order FT Manager lists them."""
-    return [_group_title(group["name"]) for group in fueltech_names()["groups"]] + ["Other"]
+    """The menus in the order FT Manager lists them, by their names in the language of the request."""
+    return [tr(_group_title(group["name"])) for group in fueltech_names()["groups"]] + [tr("Other")]
 
 
 _cache = {}
@@ -355,7 +377,7 @@ def _tell_apart(kinds):
     that the others' do not."""
     shared = {}
     for kind in kinds:
-        shared.setdefault((kind.bundle, kind.title), []).append(kind)
+        shared.setdefault((kind.bundle, kind._title), []).append(kind)
     for alike in shared.values():
         if len(alike) < 2:
             continue
@@ -364,4 +386,4 @@ def _tell_apart(kinds):
             others = [parts[other.parameter] for other in alike if other is not kind]
             own = [part for part in parts[kind.parameter] if not all(part in theirs for theirs in others)]
             if own:
-                kind.title += " (%s)" % ", ".join(_TELLS.get(part, part) for part in own)
+                kind._told = [_TELLS.get(part, part) for part in own]

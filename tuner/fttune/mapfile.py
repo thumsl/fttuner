@@ -12,6 +12,7 @@ import hashlib
 import xml.etree.ElementTree as ET
 
 from . import aes, catalog
+from .i18n import later, said, tr
 from .tables import Table
 
 # ProcessFile.ID1: the mark near the end of a wrapped file; the key is its SHA-256 (AES128.Decrypt's fixed IV below)
@@ -26,14 +27,15 @@ def _unwrap(raw, path):
     try:
         plain = aes.decrypt_cbc(body, hashlib.sha256(_WRAPPED_MARK).digest(), _IV)
     except ValueError:
-        raise ValueError("%s is not a readable map file" % path)
+        raise ValueError(later(lambda: tr("%s is not a readable map file") % said(path)))
     return gzip.decompress(plain) if plain[:2] == b"\x1f\x8b" else plain
 
 
 class MapFile:
     def __init__(self, path, text=None, data=None):
         """The map in the file at ``path``. Given ``data`` (a file's bytes) or ``text`` (its XML), the map in
-        those; ``path`` then only names it."""
+        those; ``path`` then only names it. Why a map cannot be read is kept for later (i18n.later): an ECU's
+        tune is read in a thread of the session's own."""
         if text is None:
             raw = data
             if raw is None:
@@ -46,13 +48,13 @@ class MapFile:
             elif raw[-36:-20] == _WRAPPED_MARK and len(raw) > 36:
                 text = _unwrap(raw, path)
             else:
-                raise ValueError("%s is not a FuelTech map file" % path)
+                raise ValueError(later(lambda: tr("%s is not a FuelTech map file") % said(path)))
         try:
             self._root = ET.fromstring(text)
         except ET.ParseError as exc:
-            raise ValueError("%s is not a readable map file (%s)" % (path, exc))
+            raise ValueError(later(lambda detail=str(exc): tr("%s is not a readable map file (%s)") % (said(path), detail)))
         if self._root.tag != "Adjust":
-            raise ValueError("%s is not a FuelTech map file" % path)
+            raise ValueError(later(lambda: tr("%s is not a FuelTech map file") % said(path)))
         self.path = path
         self.fields = {child.tag: (child.text or "").strip() for child in self._root if len(child) == 0}
         self._tables = {}               # parameter -> Table, read when first asked for

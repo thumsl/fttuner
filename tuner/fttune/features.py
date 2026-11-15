@@ -11,6 +11,7 @@ Only map files hold the settings so far: they are not read from an ECU yet.
 import re
 
 from . import catalog
+from .i18n import tr
 
 # feature (menu item) -> the settings that switch it on; it is on if any of them is
 SWITCHES = {
@@ -76,26 +77,30 @@ SETTINGS_OF = {
     "SEC_ITEM_ALERTS": r"^Alertas",
 }
 
-# Readable names for switches, where a feature has more than one. They are ours: FuelTech's files do not say what
-# FT Manager calls a setting on its screens. A feature's only switch is named after the feature itself.
-SWITCH_LABELS = {
-    "Config/AuxOutFlags/TimeBasedRetard_EN": "Time based timing retard enabled",
-    "Config/AuxOutFlags/TimeBasedEnrich_EN": "Time based enrichment enabled",
-    "Config/AuxOutFlags/CrankShaftTimeBasedRetard_EN": "Crankshaft time based retard enabled",
-    "Config/AuxOutFlags/DriveShaftTimeBasedRetard_EN": "Driveshaft time based retard enabled",
-    "Config/AuxOutFlags/DriveShaftTimeBasedRevLimiter_EN": "Driveshaft time based rev limiter enabled",
-    "Config/AuxOutFlags2/Wheelie_RetardStage_EN": "Wheelie retard stage enabled",
-    "Config/AuxOutFlags2/Wheelie_CutStage_EN": "Wheelie cut stage enabled",
-}
+def _switch_labels():
+    """Readable names for switches, where a feature has more than one, in the language of this request. They are
+    ours: FuelTech's files do not say what FT Manager calls a setting on its screens. A feature's only switch is
+    named after the feature itself."""
+    return {
+        "Config/AuxOutFlags/TimeBasedRetard_EN": tr("Time based timing retard enabled"),
+        "Config/AuxOutFlags/TimeBasedEnrich_EN": tr("Time based enrichment enabled"),
+        "Config/AuxOutFlags/CrankShaftTimeBasedRetard_EN": tr("Crankshaft time based retard enabled"),
+        "Config/AuxOutFlags/DriveShaftTimeBasedRetard_EN": tr("Driveshaft time based retard enabled"),
+        "Config/AuxOutFlags/DriveShaftTimeBasedRevLimiter_EN": tr("Driveshaft time based rev limiter enabled"),
+        "Config/AuxOutFlags2/Wheelie_RetardStage_EN": tr("Wheelie retard stage enabled"),
+        "Config/AuxOutFlags2/Wheelie_CutStage_EN": tr("Wheelie cut stage enabled"),
+    }
+
 
 _OFF = ("false", "disabled")
 
 
 def _switch_label(item, path):
-    if path in SWITCH_LABELS:
-        return SWITCH_LABELS[path]
-    name = catalog.fueltech_names()["menu_items"].get(item, "")
-    return "%s %s" % (name, "mode" if path.endswith("_Mode") else "enabled") if name else None
+    labels = _switch_labels()
+    if path in labels:
+        return labels[path]
+    name = catalog.fueltech_names()["menu_items"].get(item, "")         # FT Manager's own, which it says in other languages
+    return (tr("%s mode") if path.endswith("_Mode") else tr("%s enabled")) % tr(name) if name else None
 
 
 def _shown(path):
@@ -124,17 +129,17 @@ def table(tune, kind):
     state = feature(tune, kind.bundle) if kind.bundle else None
     if state is not None:
         if not state["on"]:
-            rests_on = ", ".join("%s is %s" % (s["setting"], s["value"]) for s in state["settings"][:2])
-            more = " and %d more" % (len(state["settings"]) - 2) if len(state["settings"]) > 2 else ""
+            rests_on = ", ".join(tr("%s is %s") % (s["setting"], s["value"]) for s in state["settings"][:2])
+            more = tr(" and %d more") % (len(state["settings"]) - 2) if len(state["settings"]) > 2 else ""
             return {"in_use": False,
-                    "why": "%s is switched off in this tune (%s%s)." % (kind.bundle_name, rests_on, more)}
+                    "why": tr("%s is switched off in this tune (%s%s).") % (kind.bundle_name, rests_on, more)}
         known = True
     for pattern, path, used_with, unused_with in TABLE_RULES:
         if not re.search(pattern, kind.key):
             continue
         value = tune.setting(path)
         if value in unused_with:
-            return {"in_use": False, "why": "Not used by this tune: %s is %s." % (_shown(path), value)}
+            return {"in_use": False, "why": tr("Not used by this tune: %s is %s.") % (_shown(path), value)}
         known = known or value in used_with
     return {"in_use": True, "why": None} if known else None
 
@@ -148,7 +153,7 @@ def table_by_choice(tune, kind):
             continue
         value = tune.setting(path)
         if value in unused_with:
-            return {"in_use": False, "why": "Not used by this tune: %s is %s." % (_shown(path), value)}
+            return {"in_use": False, "why": tr("Not used by this tune: %s is %s.") % (_shown(path), value)}
         known = known or value in used_with
     return {"in_use": True, "why": None} if known else None
 

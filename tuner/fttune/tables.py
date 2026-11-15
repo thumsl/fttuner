@@ -5,6 +5,8 @@ The layout on the wire and the scaling follow FT Manager's map converters
 """
 import bisect
 
+from .i18n import tr
+
 
 class Table:
     def __init__(self, kind, rows, columns, cells):
@@ -65,7 +67,7 @@ def decode(kind, data):
     n, m = data[0], data[1]
     needed = (n + 1) * (m + 1) * 2
     if len(data) < needed:
-        raise ValueError("table %s: %d bytes received, %d needed for %d rows of %d" % (kind.key, len(data), needed, n, m))
+        raise ValueError(tr("table %s: %d bytes received, %d needed for %d rows of %d") % (kind.key, len(data), needed, n, m))
     number = lambda i, j: int.from_bytes(data[(i * (m + 1) + j) * 2:(i * (m + 1) + j) * 2 + 2], "big", signed=True)
     columns, rows = [], []
     for j in range(1, m + 1):
@@ -110,17 +112,18 @@ def patch(kind, data, values):
     """
     table = decode(kind, data)                                  # ValueError if cut short
     if table.empty:
-        raise ValueError("%s: there is no table in these bytes" % kind.key)
+        raise ValueError(tr("%s: there is no table in these bytes") % kind.key)
     n, m = data[0], data[1]
     if (len(table.rows), len(table.columns)) != (n, m):
-        raise ValueError("%s repeats an axis value, so it is not changed in place" % kind.title)
+        raise ValueError(tr("%s repeats an axis value, so it is not changed in place") % kind.title)
     out, kept = bytearray(data), {}
     for (row, column), value in values.items():
         if not (0 <= row < n and 0 <= column < m):
-            raise IndexError("%s has no cell %d, %d" % (kind.title, row, column))
+            raise IndexError(tr("%s has no cell %d, %d") % (kind.title, row, column))
         step = int(round(float(value) * kind.value_scale))
         if not -32768 <= step <= 32767:
-            raise ValueError("%s holds values from %g to %g" % (kind.title, -32768 / kind.value_scale, 32767 / kind.value_scale))
+            raise ValueError(tr("%s holds values from %g to %g") % (kind.title, -32768 / kind.value_scale,
+                                                                    32767 / kind.value_scale))
         at = ((row + 1) * (m + 1) + column + 1) * 2
         out[at:at + 2] = step.to_bytes(2, "big", signed=True)
         kept[(row, column)] = step / kind.value_scale

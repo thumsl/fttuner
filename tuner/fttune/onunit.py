@@ -18,6 +18,7 @@ use when this was made.
 """
 from . import catalog, edit, tables
 from . import unit as units
+from .i18n import english, said, tr
 
 
 class LiveError(ValueError):
@@ -47,13 +48,13 @@ class Limits:
             self.step, self.total = float(step), float(total)
             self.degrees, self.degrees_total = float(degrees), float(degrees_total)
         except (TypeError, ValueError):
-            raise ValueError("The limits for an agent are numbers: per cent and degrees.")
+            raise ValueError(tr("The limits for an agent are numbers: per cent and degrees."))
         if not (0 < self.step <= 50 and self.step <= self.total <= 300):
-            raise ValueError("An agent's limit for one change is between 0 and 50 per cent, the one for all changes "
-                             "together between that and 300 per cent.")
+            raise ValueError(tr("An agent's limit for one change is between 0 and 50 per cent, the one for all changes "
+                                "together between that and 300 per cent."))
         if not (0 < self.degrees <= 10 and self.degrees <= self.degrees_total <= 40):
-            raise ValueError("An agent's limit for one change of ignition is between 0 and 10 degrees, the one for all "
-                             "changes together between that and 40 degrees.")
+            raise ValueError(tr("An agent's limit for one change of ignition is between 0 and 10 degrees, the one for all "
+                                "changes together between that and 40 degrees."))
 
     @classmethod
     def of(cls, level):
@@ -61,7 +62,7 @@ class Limits:
         if level == "free":
             return cls(free=True)
         if level not in cls.LEVELS:
-            raise ValueError("The levels are careful, normal and free.")
+            raise ValueError(tr("The levels are careful, normal and free."))
         return cls(*cls.LEVELS[level])
 
     @property
@@ -154,7 +155,12 @@ class Block:
     """A part of the ECU's tune that is not a table: one of its blocks of settings."""
 
     def __init__(self, parameter):
-        self.parameter, self.title = parameter, "Settings (block %d)" % parameter
+        self.parameter = parameter
+
+    @property
+    def title(self):
+        """What it is called, in the language of this request."""
+        return tr("Settings (block %d)") % self.parameter
 
 
 class Changes:
@@ -185,11 +191,11 @@ class Changes:
         try:
             kept = self.unit.read_kept(kind.parameter, slot=self.slot)
         except IOError as exc:
-            raise LiveError("%s could not be read from the ECU: %s" % (kind.title, exc))
+            raise LiveError(tr("%s could not be read from the ECU: %s") % (kind.title, said(exc)))
         if kept is None:
-            raise LiveError("The ECU has no %s." % kind.title)
+            raise LiveError(tr("The ECU has no %s.") % kind.title)
         if kept[1]:
-            raise LiveError("The ECU keeps %s under a password, so it is not changed." % kind.title)
+            raise LiveError(tr("The ECU keeps %s under a password, so it is not changed.") % kind.title)
         return kept[0]
 
     def _current(self, kind):
@@ -199,9 +205,9 @@ class Changes:
         if kind.parameter in self._now and data != self._now[kind.parameter]:
             self._doubt(kind)
             self._forget(kind.parameter)
-            raise LiveError("%s has changed on the ECU since fttune last wrote it (on its own screen, or the ignition was "
-                            "switched off and on). Nothing was written; what fttune remembered of its changes to that table "
-                            "is dropped. Look at the table as it is now before changing it again." % kind.title)
+            raise LiveError(tr("%s has changed on the ECU since fttune last wrote it (on its own screen, or the ignition was "
+                               "switched off and on). Nothing was written; what fttune remembered of its changes to that "
+                               "table is dropped. Look at the table as it is now before changing it again.") % kind.title)
         return data
 
     def _doubt(self, kind):
@@ -276,16 +282,17 @@ class Changes:
         try:
             taken = self.unit.acknowledged(request(kind.parameter, data, self.slot))
         except units.Refused as exc:
-            raise LiveError("The ECU refused the change to %s (%s). Nothing was changed." % (kind.title, exc))
+            raise LiveError(tr("The ECU refused the change to %s (%s). Nothing was changed.") % (kind.title, said(exc)))
         except IOError as exc:
             self._doubt(kind)
-            raise LiveError("%s: %s. Whether the change was made is not known: read the table again." % (kind.title, exc))
+            raise LiveError(tr("%s: %s. Whether the change was made is not known: read the table again.")
+                            % (kind.title, said(exc)))
         if not taken:
-            raise LiveError("The ECU says it has no %s to write to." % kind.title)
+            raise LiveError(tr("The ECU says it has no %s to write to.") % kind.title)
         back = self._read(kind)
         if back != data and not self._taken(kind, data, back, was):
             self._doubt(kind)
-            raise _ReadsBackDifferently("%s reads back from the ECU differently from what was sent%s."
+            raise _ReadsBackDifferently(tr("%s reads back from the ECU differently from what was sent%s.")
                                         % (kind.title, self._how_differently(kind, data, back)))
         return back
 
@@ -295,14 +302,14 @@ class Changes:
         differing = sum(1 for a, b in zip(back, sent) if a != b) + abs(len(back) - len(sent))
         try:
             asked, held = tables.decode(kind, sent), tables.decode(kind, back)
-            cells = ["row %d column %d: sent %g, holds %g" % (r, c, asked.cells[r][c], held.cells[r][c])
+            cells = [tr("row %d column %d: sent %g, holds %g") % (r, c, asked.cells[r][c], held.cells[r][c])
                      for r in range(len(asked.rows)) for c in range(len(asked.columns)) if asked.cells[r][c] != held.cells[r][c]]
         except Exception:
             cells = []
         if not cells:
-            return " (%d bytes)" % differing
-        return (" (%s%s). The ECU keeps some tables in another form and gives back what it makes of them: change the "
-                "cells of such a table together, in proportion" % ("; ".join(cells[:6]), "; \u2026" if len(cells) > 6 else ""))
+            return tr(" (%d bytes)") % differing
+        return (tr(" (%s%s). The ECU keeps some tables in another form and gives back what it makes of them: change the "
+                   "cells of such a table together, in proportion") % ("; ".join(cells[:6]), "; \u2026" if len(cells) > 6 else ""))
 
     def _cells(self, kind, before, after):
         """The cells in which two versions of a table's bytes differ: [{row, column, before, after}]."""
@@ -363,7 +370,8 @@ class Changes:
             self._order.append(parameter)
         self._now[parameter] = after
         self._undo.append((parameter, before, len(changed), None))
-        self._note({"what": "change", "parameter": parameter, "table": kind.title, "operation": operation, "cells": changed})
+        self._note({"what": "change", "parameter": parameter, "table": english(lambda: kind.title), "operation": operation,
+                    "cells": changed})                  # the journal is kept in English, whatever the page is shown in
         return {"cells": len(changed), "kept_at": kept_at, "changed": changed}
 
     def set_bytes(self, parameter, expected, wanted, setting, group=None):
@@ -378,19 +386,20 @@ class Changes:
         names (an FT550's idle timing limits: parameter 301 is two bytes of block 283).
         """
         if parameter in self.kinds:
-            raise LiveError("This setting is kept in a table (%s): change the table." % self.kinds[parameter].title)
+            raise LiveError(tr("This setting is kept in a table (%s): change the table.") % self.kinds[parameter].title)
         kind = self._blocks.get(parameter) or Block(parameter)
         before = self._current(kind)
         if not wanted or max(wanted) >= len(before) or set(wanted) != set(expected):
-            raise LiveError("%s is not laid out in the ECU the way FuelTech's code lays it out. Nothing was changed." % setting["what"])
+            raise LiveError(tr("%s is not laid out in the ECU the way FuelTech's code lays it out. Nothing was changed.")
+                            % setting["what"])
         if all(before[at] == byte for at, byte in wanted.items()):
             return False
         if any(before[at] != byte for at, byte in expected.items()):
             self.settings_doubtful = True
             places = sorted(expected)
-            raise LiveError("%s is not what fttune read from the ECU earlier: it was changed on the ECU meanwhile "
-                            "(parameter %d holds %s where fttune expected %s). Nothing was changed; the ECU's settings "
-                            "are being read again, so look the setting up again and then change it."
+            raise LiveError(tr("%s is not what fttune read from the ECU earlier: it was changed on the ECU meanwhile "
+                               "(parameter %d holds %s where fttune expected %s). Nothing was changed; the ECU's settings "
+                               "are being read again, so look the setting up again and then change it.")
                             % (setting["what"], parameter, bytes(before[at] for at in places).hex(),
                                bytes(expected[at] for at in places).hex()))
         after = bytearray(before)
@@ -401,7 +410,7 @@ class Changes:
         try:
             self._send(kind, after)
         except _ReadsBackDifferently as exc:
-            raise LiveError("%s %s Do not rely on the ECU's settings until they have been looked at."
+            raise LiveError(tr("%s %s Do not rely on the ECU's settings until they have been looked at.")
                             % (exc, self._put_back(kind, before)))
         listed = self._settings.setdefault(parameter, {})
         was = {path: list(entry) for path, entry in listed.items()}
@@ -429,8 +438,8 @@ class Changes:
         try:
             self._send(kind, data)
         except LiveError as exc:
-            return "fttune tried to put back what the table held and could not (%s)." % str(exc).rstrip(".")
-        return "Nothing was changed: fttune put back what the table held before."
+            return tr("fttune tried to put back what the table held and could not (%s).") % str(exc).rstrip(".")
+        return tr("Nothing was changed: fttune put back what the table held before.")
 
     # ---- taking back, keeping --------------------------------------------------------------------------------
 
@@ -449,14 +458,15 @@ class Changes:
             held = self._send(kind, before, was=now)
         except _ReadsBackDifferently as exc:
             self._forget(parameter)
-            raise LiveError("%s Look at that table on the ECU before going on." % exc)
+            raise LiveError(tr("%s Look at that table on the ECU before going on.") % exc)
         self._undo.pop()
         self._now[parameter] = held
         if setting is not None:
             self._settings[parameter] = setting[1]
         if before == self._first[parameter] and not any(entry[0] == parameter for entry in self._undo):
             self._forget(parameter)
-        noted = {"what": "undo", "parameter": parameter, "table": kind.title, "cells": self._cells(kind, now, before)}
+        noted = {"what": "undo", "parameter": parameter, "table": english(lambda: kind.title),
+                 "cells": self._cells(kind, now, before)}
         if setting is not None:
             noted.update(setting=setting[0], before=setting[4], after=setting[3])
         self._note(noted)
@@ -480,8 +490,10 @@ class Changes:
                     self._send(kind, first, was=now)
                 except _ReadsBackDifferently as exc:
                     self._forget(parameter)
-                    raise LiveError("%s Look at that table on the ECU. Put back before it: %s." % (exc, ", ".join(done) or "none"))
-                self._note({"what": "revert", "parameter": parameter, "table": kind.title, "cells": self._cells(kind, now, first)})
+                    raise LiveError(tr("%s Look at that table on the ECU. Put back before it: %s.") % (exc, ", ".join(done))
+                                    if done else tr("%s Look at that table on the ECU. Put back before it: none.") % exc)
+                self._note({"what": "revert", "parameter": parameter, "table": english(lambda: kind.title),
+                            "cells": self._cells(kind, now, first)})
             self._forget(parameter)
             done.append(kind.title)
         return done
@@ -500,8 +512,10 @@ class Changes:
                     now = self._send(kind, now, flash=True)
                 except _ReadsBackDifferently as exc:
                     self._forget(parameter)
-                    raise LiveError("%s Look at that table on the ECU. Kept before it: %s." % (exc, ", ".join(done) or "none"))
-                self._note({"what": "keep", "parameter": parameter, "table": kind.title, "cells": self._cells(kind, first, now)})
+                    raise LiveError(tr("%s Look at that table on the ECU. Kept before it: %s.") % (exc, ", ".join(done))
+                                    if done else tr("%s Look at that table on the ECU. Kept before it: none.") % exc)
+                self._note({"what": "keep", "parameter": parameter, "table": english(lambda: kind.title),
+                            "cells": self._cells(kind, first, now)})
                 done.append(kind.title)
             self._forget(parameter)
         return done

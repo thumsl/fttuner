@@ -2,6 +2,7 @@
 // The live data view: a tile per channel with its trace, and the list for asking for more channels.
 
 import { $, api, app, esc, fmt, HISTORY, prefs } from './core.js';
+import { t } from './i18n.js';
 import { setPrefs } from './dialogs.js';
 import { paintNumbers, refresh } from './connection.js';
 import { TAGS } from './tables.js';
@@ -35,8 +36,10 @@ export function buildTiles() {
   const shown = watched.filter((channel) => matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []))
     .sort((a, b) => place(a) - place(b) || a.group - b.group || a.order - b.order || a.id - b.id);
   const star = (channel) => (first.includes(channel.id) ? '' : `<button type="button" class="star${starred.includes(channel.id) ? ' on' : ''}" data-star="${channel.id}" ` +
-    `aria-pressed="${starred.includes(channel.id)}" aria-label="Keep ${esc(channel.label)} at the front" title="${starred.includes(channel.id) ? 'A favourite: kept at the front. Click to let it go' : 'Keep at the front'}">★</button>`);
-  box.innerHTML = shown.map((channel) => `<div class="tile${starred.includes(channel.id) && !first.includes(channel.id) ? ' fav' : ''}" title="${esc(channel.key)}, channel ${channel.id}">
+    `aria-pressed="${starred.includes(channel.id)}" aria-label="${t('Keep {name} at the front', { name: esc(channel.label) })}" title="${
+      starred.includes(channel.id) ? t('A favourite: kept at the front. Click to let it go') : t('Keep at the front')}">★</button>`);
+  box.innerHTML = shown.map((channel) => `<div class="tile${starred.includes(channel.id) && !first.includes(channel.id) ? ' fav' : ''}" title="${
+    t('{key}, channel {id}', { key: esc(channel.key), id: channel.id })}">
     ${star(channel)}<div class="label">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</div>
     <div class="value"><span class="number">–</span><span class="unit">${esc(channel.unit)}</span></div>
     <div class="range">&nbsp;</div><canvas></canvas></div>`).join('');
@@ -46,11 +49,13 @@ export function buildTiles() {
   });
   const sub = $('live-sub');
   if (!info || !info.connected) {
-    sub.textContent = info && info.source === 'file' ? 'A map file has no live values. Connect an ECU to see them.' : 'No ECU is connected.';
+    sub.textContent = info && info.source === 'file' ? t('A map file has no live values. Connect an ECU to see them.') : t('No ECU is connected.');
   } else {
-    const hidden = watched.length - shown.length;
-    sub.textContent = `${watched.length} values the ${info.source === 'demo' ? 'simulated ECU' : 'ECU'} is sending` +
-      (hidden ? `, ${shown.length} shown` : '') + '. Lowest and highest are since this page was opened.';
+    const hidden = watched.length - shown.length, demo = info.source === 'demo', values = { count: watched.length, shown: shown.length };
+    const sending = hidden
+      ? (demo ? t('{count} values the simulated ECU is sending, {shown} shown.', values) : t('{count} values the ECU is sending, {shown} shown.', values))
+      : (demo ? t('{count} values the simulated ECU is sending.', values) : t('{count} values the ECU is sending.', values));
+    sub.textContent = `${sending} ${t('Lowest and highest are since this page was opened.')}`;
   }
   $('live-add').hidden = !info || !info.connected;
 }
@@ -93,7 +98,7 @@ export function paintTiles(withSparks) {
     const kept = app.history.get(String(tile.channel.id));
     if (kept) {
       const low = fmt(kept.low, tile.channel.decimals), high = fmt(kept.high, tile.channel.decimals);
-      const span = low === high ? '\u00a0' : `${low} to ${high}`;      // a value that never moved has no range worth showing
+      const span = low === high ? '\u00a0' : t('{low} to {high}', { low, high });      // a value that never moved has no range worth showing
       if (span !== tile.span) { tile.span = span; tile.range.textContent = span; }
     }
     if (withSparks) drawSpark(tile.canvas, kept);
@@ -121,10 +126,10 @@ export function renderPicker() {
   const rows = [...app.channels.values()]
     .filter((channel) => matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []))
     .sort((a, b) => Number(standard.has(b.id)) - Number(standard.has(a.id)) || a.label.localeCompare(b.label));
-  $('picker-list').innerHTML = rows.map((channel) => `<label title="${esc(channel.key)}, channel ${channel.id}">
+  $('picker-list').innerHTML = rows.map((channel) => `<label title="${t('{key}, channel {id}', { key: esc(channel.key), id: channel.id })}">
     <input type="checkbox" value="${channel.id}"${watched.has(channel.id) ? ' checked' : ''}${standard.has(channel.id) ? ' disabled' : ''}>
-    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span><span class="more">${standard.has(channel.id) ? 'always sent' : esc(channel.unit)}</span></label>`).join('') ||
-    '<p class="sub" style="padding:12px 8px">No channel matches.</p>';
+    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span><span class="more">${standard.has(channel.id) ? t('always sent') : esc(channel.unit)}</span></label>`).join('') ||
+    `<p class="sub" style="padding:12px 8px">${t('No channel matches.')}</p>`;
 }
 
 export async function pickerChanged() {

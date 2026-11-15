@@ -12,12 +12,16 @@ of each table are. Here those rules are worked out for one tune:
 
 A rule that cannot be worked out (it reads something not known here) decides nothing: what it would
 have hidden or disabled stays as it was.
+
+The rules are worked out on FT Manager's English texts. A View speaks one language, the one of the request it
+was made in (i18n): its list and pages say FT Manager's words and ours in it, changed last.
 """
 import re
 import json
 import os
 
 from . import catalog
+from .i18n import tr
 
 # ---- the headings of the list, and which of FT Manager's entries go under each ------------------------
 # The headings and the sorting are ours. An entry not named here goes where its FT Manager menu goes.
@@ -411,10 +415,10 @@ class View:
             if (path, value) not in seen and path != "Config/AuxOutFlags7/vehicleMode":
                 seen.append((path, value))
         if not seen:
-            return "FT Manager does not show this for this tune."
+            return tr("FT Manager does not show this for this tune.")
         features = self._feature_names()
-        return "Not in use with this tune: %s." % ", ".join(
-            "%s is %s" % (features.get(path) or self.label_of(path, short=True) or _place(path), self.value_said(path, value))
+        return tr("Not in use with this tune: %s.") % ", ".join(
+            tr("%s is %s") % (tr(features.get(path)) or self.label_of(path, short=True) or tr(_place(path)), self.value_said(path, value))
             for path, value in seen[:3])
 
     def table_use(self, kind):
@@ -543,7 +547,7 @@ class View:
                     sum(1 for table in tables if not table["off"]) > MOST_TABLES:
                 continue
             key = OURS + re.sub(r"[^a-z0-9]+", "-", ("%s %s" % (heading, name)).lower()).strip("-")
-            together = {"id": key, "name": name, "off": not used, "page": True, "tables": tables,
+            together = {"id": key, "name": tr(name), "off": not used, "page": True, "tables": tables,
                         "parts": [{"id": part["id"], "name": part["name"], "off": part["off"]} for part in parts]}
             if not used:
                 together["why"] = parts[0].get("why")
@@ -576,7 +580,7 @@ class View:
             under = [found for found in (item(name, below) for name, below in children) if found is not None]
             tables = self._tables_of(entry)
             page = self._has_page(entry)
-            listed = {"id": entry, "name": names.get(entry, entry), "off": off}
+            listed = {"id": entry, "name": tr(names.get(entry, entry)), "off": off}
             if off:
                 listed["why"] = self.why_not(entry)
             leaves = []
@@ -613,7 +617,8 @@ class View:
                     found = item(at, deeper)
                     if found is not None and self._heading(at) in headings:
                         headings[self._heading(at)].append(self._gathered(found, table_state))
-        return [{"name": heading, "items": self._together_in(heading, items, table_state)} for heading, items in headings.items() if items]
+        return [{"id": heading, "name": tr(heading), "items": self._together_in(heading, items, table_state)}
+                for heading, items in headings.items() if items]
 
     # ---- a page ----------------------------------------------------------------------------------------
 
@@ -667,24 +672,24 @@ class View:
             if not parts:
                 return None
             off = all(part["off"] for part in parts)
-            return {"id": entry, "name": together["name"], "heading": together["heading"], "off": off,
+            return {"id": entry, "name": tr(together["name"]), "heading": tr(together["heading"]), "off": off,
                     "why": parts[0]["why"] if off else None, "switch": None, "blocks": [], "tables": [], "parts": parts}
         if self.found is None or entry not in self.found["names"] and entry not in self.found["opens"]:
             return None
         key = self.found["opens"].get(entry)
-        blocks = self._blocks(key, entry == MAP_OPTIONS) if key else []
+        blocks = self._said_blocks(key, entry == MAP_OPTIONS) if key else []
         tables = self.page_tables(entry, table_state)
         if not blocks and not tables:
             return None
         off = self.shown(entry) is False
-        return {"id": entry, "name": self.found["names"].get(entry, entry), "heading": self._heading(entry),
+        return {"id": entry, "name": tr(self.found["names"].get(entry, entry)), "heading": tr(self._heading(entry)),
                 "off": off, "why": self.why_not(entry) if off else None, "switch": self.switch_of(entry),
                 "blocks": blocks, "tables": tables}
 
     def value_said(self, path, value):
         """A setting's value as FT Manager's screens say it: the label of its choice, on and off for a switch."""
         self.label_of(path)
-        return getattr(self, "_choices_said", {}).get((path, value), _said(value))
+        return getattr(self, "_choices_said", {}).get((path, value)) or tr(_said(value))
 
     def label_of(self, path, short=False):
         """What a setting is called on FT Manager's screens: "Page \u203a block \u203a field" (``short``: without the
@@ -697,7 +702,7 @@ class View:
                 key = self.found["opens"].get(entry)
                 if key is None or not self._has_page(entry):
                     continue
-                name = self.found["names"].get(entry, entry)
+                name = tr(self.found["names"].get(entry, entry))
 
                 def walk(blocks, above):
                     for block in blocks:
@@ -710,10 +715,10 @@ class View:
                             for option in row.get("options", []):
                                 self._choices_said.setdefault((row["path"], option["value"]), option["label"])
                             if row.get("gate"):
-                                self._labels.setdefault(row["gate"]["path"], said + " \u203a on")
+                                self._labels.setdefault(row["gate"]["path"], said + " \u203a " + tr("on"))
                         walk(block.get("blocks", []), title)
 
-                walk(self._blocks(key, entry == MAP_OPTIONS), "")
+                walk(self._said_blocks(key, entry == MAP_OPTIONS), "")
         return (self._short_labels if short else self._labels).get(path)
 
     def _blocks(self, key, feature_names=False):
@@ -726,11 +731,11 @@ class View:
             by_name[control["n"]] = control
         labels = {}                             # setting -> what its field is called here
 
-        def called(control):
+        def called(control):                    # (said to a person, in a "why": in the language of the request)
             holder = by_name.get(control.get("in"), {})
             if control["k"] == "radio":         # one of several to choose from: the setting is called after their block
-                return holder.get("text") or control.get("text") or control["n"]
-            return " › ".join(text for text in (holder.get("text"), control.get("text")) if text) or control["n"]
+                return tr(holder.get("text")) or tr(control.get("text")) or control["n"]
+            return " › ".join(tr(text) for text in (holder.get("text"), control.get("text")) if text) or control["n"]
 
         heard = {}
         for control in screen["controls"]:
@@ -759,11 +764,11 @@ class View:
                 if (path, value) not in seen:
                     seen.append((path, value))
             if not seen:
-                return "FT Manager does not let this be changed with the tune as it is."
+                return tr("FT Manager does not let this be changed with the tune as it is.")
             features = self._feature_names()        # a feature's own switch is called after the feature
-            return "Not used while %s." % ", ".join(
-                "%s is %s" % (labels.get(path) or features.get(path) or self.label_of(path, short=True) or _place(path),
-                              said_as.get((path, value)) or self.value_said(path, value))
+            return tr("Not used while %s.") % ", ".join(
+                tr("%s is %s") % (labels.get(path) or tr(features.get(path)) or self.label_of(path, short=True) or tr(_place(path)),
+                                  tr(said_as.get((path, value))) or self.value_said(path, value))
                 for path, value in seen[:2])
 
         def build(parent, disabled, reason):
@@ -778,9 +783,10 @@ class View:
                 said = reason if disabled else why(rules.get("enabled", [])) if off else None
                 kind = control["k"]
                 if kind == "label":
-                    text = " ".join(control.get("text", "").replace("\\n", " ").replace("\\r", " ").split())
+                    flat = lambda said: " ".join(said.replace("\\n", " ").replace("\\r", " ").split())
+                    text = flat(control.get("text", ""))
                     if control["n"] != "lblTitulo" and len(text) > 12:
-                        notes.append(text)
+                        notes.append(flat(tr(control.get("text", ""))))     # (FT Manager's own text is what is looked up)
                 elif kind == "group":
                     inner, inner_notes = build(control["n"], off, said)
                     if control.get("text") and inner:
@@ -810,6 +816,11 @@ class View:
         elif notes:
             blocks[0].setdefault("notes", []).extend(notes)
         return blocks
+
+    def _said_blocks(self, key, feature_names=False):
+        """A screen's blocks as _blocks works them out, then said in the language of the request: what is called after
+        FT Manager's texts (or ours) changes last, after the rules that look at those texts in English."""
+        return _localized(self._blocks(key, feature_names))
 
     @staticmethod
     def _block(title, things, notes, off, said):
@@ -905,6 +916,19 @@ class View:
         if kind == "bool" or like in ("true", "false"):
             return "true" if number else "false"
         return str(number)
+
+
+def _localized(blocks):
+    """Blocks with the titles of blocks, the labels of fields and the labels of choices in the language of the request
+    (notes and the reasons a field is greyed are said in it as they are made)."""
+    for block in blocks:
+        block["title"] = tr(block["title"])
+        for row in block["rows"] + ([block["switch"]] if block.get("switch") else []):
+            row["label"] = tr(row["label"])
+            for option in row.get("options", []):
+                option["label"] = tr(option["label"])
+        _localized(block.get("blocks", []))
+    return blocks
 
 
 def _choices(things):

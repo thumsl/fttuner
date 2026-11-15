@@ -69,7 +69,7 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   for each; the list follows at once. The preferences can have what is off listed and found all the
   same, greyed and tagged "off". A table that is off is greyed and is not changed, by a person or an
   agent, unless the preferences allow that too.
-- **A page of settings** is FT Manager's own screen for it: the same blocks, labels (in English) and
+- **A page of settings** is FT Manager's own screen for it: the same blocks, labels and
   units, each field showing the setting FT Manager shows there. The blocks are set in rows that fill
   the width, the blocks of a row one height; a wide block sets its fields in columns. A switch is a switch, a number is a box
   to type in (Enter or leaving the box sends it), one of a few choices is a row of buttons. A block
@@ -92,6 +92,13 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   and a thing found by what its name does not say tells what that was (the piece of help, FT Manager's name).
   A page that puts several entries together is found by the words of each of them, and a table on a page
   opens that page at the table. The list's own filter finds an entry by FT Manager's key too.
+- **Languages**: English, Spanish and Brazilian Portuguese. The page starts in the language the computer
+  is set to (English when it is none of the three); the preferences can choose one. FT Manager's own
+  words (names of channels, tables and menu entries, the labels of its screens, its help pages) are
+  FT Manager's own translations, made from its program by `tools/gen_texts.py` and `tools/gen_help.py`;
+  where FT Manager has no translation of a text, it stays as FT Manager has it. Everything of ours (the
+  page, the headings of the list, our table titles, what the program says to a person) is translated in
+  `fttune/web/lang/es.json` and `pt.json`. The agent tools stay in English. Numbers keep the decimal point.
 - **A table** can be shown as a grid coloured by value (cool colours for low, hot for high), as lines
   (one per row) or as a 3D surface that turns when dragged. The grid and one of the two charts can be
   shown side by side. In all of them a ring marks where the engine is right now. The grid always shares
@@ -336,7 +343,16 @@ Taken from FuelTech's own files, so right by construction: the names of 1,278 of
 and of the menu's features (FT Manager's English texts), which feature each table belongs to (the
 list FT Manager writes into its log files; 61 tables it leaves out are placed by their name), which
 channels FT Manager's display list switches off, and its help pages (103 of its menu's items have
-one; a page is matched to an item by their having the same name in the same part of the menu).
+one, in each of the three languages; a page is matched to an item by their having the same name in
+the same part of the menu).
+
+FT Manager's Spanish and Portuguese are its own: one text has the same name in its English, Spanish and
+Portuguese resources, and `tools/gen_texts.py` pairs them by that name (6,339 English texts have a
+Portuguese one, 5,772 a Spanish one). The page then looks each English text up. Where FT Manager says one
+English text in several ways on different screens ("Enabled": "Habilitado", "Habilitada", "Ativado"), the
+way it uses most is taken, so a label can differ in a word from the one on that screen of FT Manager. A
+few of FT Manager's translations are wrong ("Timer" as "Stage"); those of ours in `web/lang/` count over
+them.
 
 What is "off" (a feature that is switched off, a table that is not used) is FT Manager's own rule for
 showing the entry, read out of its program (`tools/gen_screens.py`, applied in `fttune/screens.py`) and
@@ -420,6 +436,7 @@ fttune/screens.py             FT Manager's own menu, screens and rules applied t
 fttune/features.py            the rules of ours for what FT Manager's do not cover (bank B, simple mode), and an older view of features
 fttune/prefs.py               what a person chose once, kept in prefs.json
 fttune/finding.py             how the search finds and ranks: names, FT Manager's own names, where things are, help texts
+fttune/i18n.py                the language of a request, and the translations: ours (web/lang/) over FT Manager's (data/texts.json)
 fttune/tables.py, mapfile.py  tables on the wire and in .ftm files
 fttune/edit.py                changes to a tune file: cells, settings, the tools for several cells, undo
 fttune/link.py, unit.py       the USB conversation (framing and USB code come from ../flasher)
@@ -430,8 +447,10 @@ fttune/session.py, server.py  what is open; the local web server and its JSON in
 fttune/nrbf.py, logfile.py    .NET binary format and FT Manager's log files
 fttune/agent.py, mcp_server.py  the agent tools
 fttune/web/                   the page: plain HTML, CSS and JavaScript modules, no framework, no build step
+fttune/web/lang/              the translations of everything of ours, the page's and the program's: English text -> Spanish, Portuguese
 tools/gen_*.py, fueltech.py   make data/*.json from FuelTech's code and files
 tools/gen_screens.py          FT Manager's menu, screens, rules and table axes, read out of its program (data/screens.json)
+tools/gen_texts.py            FT Manager's texts in Spanish and Portuguese, for each English one (data/texts.json)
 tools/ui_code.py              follows the methods of FT Manager's scrambled program, for gen_screens.py
 tools/ui_readable.py          writes its decompiled code out readably (beside the decompiled code, never in the repository)
 tools/ui_look.py              prints what FT Manager's screens say of a screen or of a table, for reading by hand what the generator does not
@@ -453,8 +472,8 @@ columns and cells of 329 tables. What FT Manager's screens do beyond showing and
 sets another tick) is not carried over: such a field is shown as FT Manager would disable it, and the
 other setting is yours to change.
 
-The page's modules: `core.js` (helpers, colours), `app.js` (start, routing, the loop that paints live
-values), `connection.js`, `tables.js` (the list and a table), `pages.js` (a page of settings),
+The page's modules: `core.js` (helpers, colours), `i18n.js` (the language, `t()`, the texts of
+`index.html`), `app.js` (start, routing, the loop that paints live values), `connection.js`, `tables.js` (the list and a table), `pages.js` (a page of settings),
 `dialogs.js` (the changes, the preferences, the agent's panel), `charts.js`, `editing.js`, `menu.js`,
 `sending.js`, `live.js`, `scope.js`, `logs.js`, `search.js`, and for the dash `dash.js` (the view), `dash-kit.js` (what designs are drawn
 with), `dash-designs.js` (the plain designs) and `dash-cars.js` (the three after real clusters). A dash

@@ -2,13 +2,19 @@
 // Search everything, and the filter the lists share.
 
 import { $, api, esc, prefs } from './core.js';
+import { t } from './i18n.js';
 import { route } from './app.js';
 import { menuAct } from './menu.js';
 
 // all: everything found is shown, not only the best (pressed "Show all"); more: how many were not shown
 export const spot = { results: [], at: 0, asked: 0, all: false, more: 0 };
 
-export const SPOT_KINDS = { page: 'page', feature: 'page', table: 'table', setting: 'setting', channel: 'live value', log: 'log', view: 'view', menu: 'menu' };
+// what kind of thing each result is, as its tag says it (said when shown, so that it is in the page's language)
+export const SPOT_KINDS = {
+  get page() { return t('page'); }, get feature() { return t('page'); }, get table() { return t('table'); },
+  get setting() { return t('setting'); }, get channel() { return t('live value'); }, get log() { return t('log'); },
+  get view() { return t('view'); }, get menu() { return t('menu'); },
+};
 
 // the entries of the menu that the search opens: those that open something, not those that change the tune or put it back
 const OPENS = ['open-tune', 'open-log', 'save', 'check', 'changes', 'send', 'agent', 'prefs'];
@@ -42,11 +48,11 @@ function nameScore(words, title) {
 /** The page's own views and the entries of the menu that can be used now, found by their names. */
 function ownFound(words) {
   const own = [...document.querySelectorAll('.views a[data-view]')].map((link) => ({
-    kind: 'view', title: link.textContent.trim(), detail: link.dataset.tip || link.title || 'In the top row', go: link.getAttribute('href') }));
+    kind: 'view', title: link.textContent.trim(), detail: link.dataset.tip || link.title || t('In the top row'), go: link.getAttribute('href') }));
   for (const entry of $('menu-list').querySelectorAll('[data-act]')) {
     if (!OPENS.includes(entry.dataset.act) || entry.disabled || entry.hidden) continue;
     const title = [...entry.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('').trim();
-    own.push({ kind: 'menu', title, detail: entry.dataset.tip || entry.title || 'In the menu', act: entry.dataset.act });
+    own.push({ kind: 'menu', title, detail: entry.dataset.tip || entry.title || t('In the menu'), act: entry.dataset.act });
   }
   return own.map((thing) => ({ ...thing, score: nameScore(words, thing.title) })).filter((thing) => thing.score > 0);
 }
@@ -86,15 +92,17 @@ export function renderSpot(answer = { results: [] }, at = 0) {
   spot.at = Math.min(at, Math.max(0, spot.results.length - 1));
   const offToo = prefs().show_off, off = answer.off || 0;
   const nothing = !words.length
-    ? 'Pages, tables, settings, live values, logs and the menu: by their names, by FT Manager’s own names for them (such as InjFastDecayPulse or Config/IdleIgnMin) and by what FT Manager’s help says.'
-    : offToo || !off ? `Nothing found${offToo ? '' : ' among what is in use in this tune'}.`
-      : `Nothing in use in this tune. ${off} found among what is off: the preferences can list ${off === 1 ? 'it' : 'them'}.`;
-  $('spot-hint').textContent = `↑ ↓ to move · Enter to open · Esc to close${offToo ? ' · what is off is found too, and marked'
-    : off ? ` · ${off} found ${off === 1 ? 'is' : 'are'} off in this tune and left out (see Preferences)` : ' · what is off in this tune is left out (see Preferences)'}`;
+    ? t('Pages, tables, settings, live values, logs and the menu: by their names, by FT Manager’s own names for them (such as InjFastDecayPulse or Config/IdleIgnMin) and by what FT Manager’s help says.')
+    : offToo ? t('Nothing found.') : !off ? t('Nothing found among what is in use in this tune.')
+      : off === 1 ? t('Nothing in use in this tune. {count} found among what is off: the preferences can list it.', { count: off })
+        : t('Nothing in use in this tune. {count} found among what is off: the preferences can list them.', { count: off });
+  $('spot-hint').textContent = `${t('↑ ↓ to move · Enter to open · Esc to close')} · ${offToo ? t('what is off is found too, and marked')
+    : off === 1 ? t('{count} found is off in this tune and left out (see Preferences)', { count: off })
+      : off ? t('{count} found are off in this tune and left out (see Preferences)', { count: off }) : t('what is off in this tune is left out (see Preferences)')}`;
   const rows = spot.results.map((result, i) => `<button type="button" data-at="${i}"${i === spot.at ? ' aria-current="true"' : ''}${result.off ? ' class="unused"' : ''}>` +
-    `<span class="what">${marked(result.title, words)}<span class="tag">${SPOT_KINDS[result.kind] || esc(result.kind)}</span>${result.off ? '<span class="tag off">off</span>' : ''}</span>` +
+    `<span class="what">${marked(result.title, words)}<span class="tag">${SPOT_KINDS[result.kind] || esc(result.kind)}</span>${result.off ? `<span class="tag off">${t('off')}</span>` : ''}</span>` +
     `<span class="detail">${marked(result.detail, words)}</span></button>`);
-  if (spot.more) rows.push(`<button type="button" class="more" data-at="${rows.length}">Show all ${spot.results.length + spot.more}</button>`);
+  if (spot.more) rows.push(`<button type="button" class="more" data-at="${rows.length}">${t('Show all {count}', { count: spot.results.length + spot.more })}</button>`);
   $('spot-results').innerHTML = rows.join('') || `<p class="none">${nothing}</p>`;
   if (spot.at) $('spot-results').querySelector('[aria-current]').scrollIntoView({ block: 'nearest' });
 }

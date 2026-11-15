@@ -1,7 +1,8 @@
 // fttune, the page
 // The page: its views, its theme, the loop that draws live values, and wiring everything up at the start.
 
-import { $, api, app, isDark, PAGE, readColours, store } from './core.js';
+import { $, api, app, esc, isDark, PAGE, readColours, store } from './core.js';
+import { choose, t, useLanguage } from './i18n.js';
 import { paintNumbers, refresh, renderConnection } from './connection.js';
 import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, pageOf, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
 import { renderPage, showPage, wirePages } from './pages.js';
@@ -76,7 +77,7 @@ export function route() {
       window.location.replace(`#page/${encodeURIComponent(home)}/${asked}`);
       return;
     }
-    const parameter = listed.some((t) => t.parameter === asked) ? asked : app.parameter != null ? app.parameter : listed.length ? listed[0].parameter : null;
+    const parameter = listed.some((one) => one.parameter === asked) ? asked : app.parameter != null ? app.parameter : listed.length ? listed[0].parameter : null;
     if (parameter == null) { app.table = null; renderTable(); }
     else if (parameter !== app.parameter || !app.table) showTable(parameter);
     else measureGrid();
@@ -96,7 +97,7 @@ export function route() {
 }
 
 export function themeChanged() {
-  $('theme').textContent = isDark() ? 'Light' : 'Dark';
+  $('theme').textContent = isDark() ? t('Light') : t('Dark');
   readColours();
   if (app.entry != null || app.table) redraw();
   if (app.view === 'live') paintTiles(true);
@@ -104,6 +105,10 @@ export function themeChanged() {
 }
 
 export async function start() {
+  // the language first, before anything is drawn: the one chosen in the preferences, else the system's
+  let language = 'auto';
+  try { language = (await api('/api/prefs')).language; } catch { /* the program does not answer yet: the system's */ }
+  await useLanguage(choose(language));
   const theme = store.get('fttune-theme');
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
   app.swapped = store.get('fttune-swapped') === '1';
@@ -160,8 +165,8 @@ export async function start() {
     if (!note.open || box.innerHTML) return;
     try {
       const page = await api(`/api/page?entry=${encodeURIComponent(note.dataset.item)}`);
-      box.innerHTML = page.help ? helpHtml(page.help) : '<p>FT Manager has no help text for this.</p>';
-    } catch { box.innerHTML = '<p>The help text could not be fetched.</p>'; }
+      box.innerHTML = page.help ? helpHtml(page.help) : `<p>${t('FT Manager has no help text for this.')}</p>`;
+    } catch { box.innerHTML = `<p>${t('The help text could not be fetched.')}</p>`; }
   });
   for (const handle of document.querySelectorAll('.resizer')) {
     handle.addEventListener('mousedown', (event) => {
@@ -185,7 +190,7 @@ export async function start() {
     const r = Number(cell.dataset.r), c = Number(cell.dataset.c), swapped = app.swapped && app.table.rows.length > 1;
     const was = cell.textContent, typed = was.replace('\u2212', '-').replace(/,/g, '');
     hideTooltip();
-    cell.innerHTML = `<input value="${esc(typed)}" aria-label="New value">`;
+    cell.innerHTML = `<input value="${esc(typed)}" aria-label="${esc(t('New value'))}">`;
     const input = cell.querySelector('input');
     input.select();
     let finished = false;
@@ -291,7 +296,7 @@ export async function start() {
 
   await refresh();
   if (app.info && app.info.page !== PAGE) {
-    notify('This page is newer than the fttune running behind it: stop fttune and start it again. Until then some of the page will not work.');
+    notify(t('This page is newer than the fttune running behind it: stop fttune and start it again. Until then some of the page will not work.'));
   }
   if (!app.info) route();
   listen();

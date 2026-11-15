@@ -78,6 +78,8 @@ than once; a change to the page keeps all of them.
 - "ECU", never "unit": a unit is a unit of measurement.
 - Plain names, no hedging: "Crank trigger", not "taken to be the crank trigger". A doubt belongs in the README.
 - Key labels follow the platform: ⌘ on a Mac, Ctrl elsewhere.
+- Every text is said in English, Spanish and Brazilian Portuguese (`web/lang/`, FT Manager's own words from its
+  program). A label fits in all three: Portuguese and Spanish run longest, so the narrow window is checked in one.
 
 ## What lies over the page
 

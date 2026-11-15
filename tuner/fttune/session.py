@@ -15,11 +15,12 @@ import threading
 import time
 import urllib.parse
 
-from . import catalog, demo, edit, features, finding, mapfile, onunit, screens, sending
+from . import catalog, demo, edit, features, finding, i18n, mapfile, onunit, screens, sending
 from . import prefs as prefs_module
 from . import scope as scope_module
 from . import tables as tables_module
 from . import unit as units
+from .i18n import english, later, reason, said, tr
 from .link import Link
 from .unit import Protected, Unit
 from ftflash import model                                           # noqa: E402  (link made it importable)
@@ -27,7 +28,7 @@ from ftflash.transport import TransportError                        # noqa: E402
 
 
 def _product(product_id):
-    return model.PRODUCT_NAMES.get(product_id, "product %d" % product_id)
+    return model.PRODUCT_NAMES[product_id] if product_id in model.PRODUCT_NAMES else tr("product %d") % product_id
 
 
 BACKUPS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backups")
@@ -90,14 +91,14 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 4                                # what the page needs of this program: it says so when it is given less
+PAGE = 5                                # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
     """Every field of a page's blocks: (the field, the title of its block)."""
     for block in blocks:
         own = block["title"] or title
-        for row in block["rows"] + ([dict(block["switch"], label=block["switch"]["label"] or "Enabled")] if block.get("switch") else []):
+        for row in block["rows"] + ([dict(block["switch"], label=block["switch"]["label"] or tr("Enabled"))] if block.get("switch") else []):
             yield row, own
         yield from _rows_of(block.get("blocks", []), own)
 
@@ -125,8 +126,10 @@ class Session:
                  settings_from_unit=False, notes=NOTES, prefs=None):
         self._lock = threading.RLock()
         self.prefs = prefs or prefs_module.Prefs(None)      # what a person chose once (kept in a file by the app)
-        self._seen = None                       # the tune on show as FT Manager would show it, kept until the tune changes
-        self._found = None                      # what the search looks through, for what is on show: (its key, finding.Index)
+        self._seen = {}                         # the tune on show as FT Manager would show it, kept until the tune changes:
+        #                                         one for each language it is shown in
+        self._found = {}                        # what the search looks through, for what is on show: (its key, finding.Index),
+        #                                         one for each language
         self.notes_folder = notes               # where what was learned about a car is written down for the next session
         self._notes_here = []                   # the same for a simulated unit: kept only while fttune runs
         # The settings of the tune a unit runs: FuelTech's own code reads the whole tune out of the unit, in the
@@ -233,9 +236,14 @@ class Session:
         """The tune on show, seen the way FT Manager would show it: its menu, its pages, what is in use."""
         tune, compat = self._shown_tune(), self._shown_compat()
         key = (id(tune), getattr(tune, "stamp", 0), compat)
-        if self._seen is None or self._seen[0] != key:
-            self._seen = (key, screens.View(tune, compat), tune)        # the tune is held on to, so its place is not given to another
-        return self._seen[1]
+        seen = self._seen.get(i18n.lang())
+        if seen is None or seen[0] != key:
+            # in the language of this request (the page's, or English for an agent), so that one does not throw the
+            # other's away; those of another tune are gone with it
+            seen = (key, screens.View(tune, compat), tune)              # the tune is held on to, so its place is not given to another
+            self._seen = {lang: kept for lang, kept in self._seen.items() if kept[0] == key}
+            self._seen[i18n.lang()] = seen
+        return seen[1]
 
     def _table_state(self, kind):
         """{"in_use", "why"} for a table of the tune on show. FT Manager's own rules for what it shows say it; the
@@ -262,9 +270,9 @@ class Session:
             return
         state = self._table_state(kind)
         if state["in_use"] is False:
-            raise ValueError("%s is not in use in this tune, so changing it changes nothing the engine does. %s To change it "
-                             "all the same, switch on \"Change what is off\" in fttune's preferences."
-                             % (kind.title, state["why"] or ""))
+            raise ValueError(tr("%s is not in use in this tune, so changing it changes nothing the engine does. %s To change "
+                                "it all the same, switch on \"%s\" in fttune's preferences.")
+                             % (kind.title, state["why"] or "", tr("Change what is off")))
 
     def set_prefs(self, changes):
         """Take over what a person chose (see prefs.DEFAULTS); returns all the choices."""
@@ -281,8 +289,8 @@ class Session:
     def _draft(self):
         base = self._file_shown()
         if base is None:
-            raise ValueError("There is no tune file open. Changes to the tune an ECU runs are made on the ECU, and "
-                             "kept there from the menu; they are not a file to save or check.")
+            raise ValueError(tr("There is no tune file open. Changes to the tune an ECU runs are made on the ECU, and "
+                                "kept there from the menu; they are not a file to save or check."))
         if self.draft is None or self.draft.original is not base:
             self.draft = edit.Draft(base)
         return self.draft
@@ -293,14 +301,14 @@ class Session:
     def _live_state(self):
         """(whether tables of the tune the ECU runs can be changed, why not)."""
         if self.unit is None or self.status is None:
-            return False, ("Only a tune file, or the tune of a connected unit, can be changed: open a file from the menu "
-                           "beside the name (Open tune file\u2026).")
+            return False, (tr("Only a tune file, or the tune of a connected unit, can be changed: open a file from the "
+                              "menu beside the name (%s).") % tr("Open tune file\u2026"))
         if self.source == "usb" and not self.allow_writes:
-            return False, ("Changing the tune a real ECU runs is locked: it has never been tried on one. fttune has to be "
-                           "started with --allow-writes for it. A tune file can be changed without that: open one from "
-                           "the menu beside the name.")
+            return False, tr("Changing the tune a real ECU runs is locked: it has never been tried on one. fttune has to "
+                             "be started with --allow-writes for it. A tune file can be changed without that: open one "
+                             "from the menu beside the name.")
         if self._slot_in_use() is None:
-            return False, "The ECU has not said which of its map slots is in use."
+            return False, tr("The ECU has not said which of its map slots is in use.")
         return True, None
 
     def _live_changes(self):
@@ -316,7 +324,7 @@ class Session:
         if not can:
             raise ValueError(why)
         if self.sending is not None and self.sending["stage"] not in OVER:
-            raise ValueError("A tune is being sent, or a sending rehearsed: nothing else is written to the ECU meanwhile.")
+            raise ValueError(tr("A tune is being sent, or a sending rehearsed: nothing else is written to the ECU meanwhile."))
         if self._live_changes() is None:
             self.live = onunit.Changes(self.unit, self._slot_in_use(), catalog.tables(self.compat), note=self._journal_entry)
         return self.live
@@ -365,8 +373,8 @@ class Session:
                 except onunit.LiveError:
                     continue                    # it could not be read now: the journal has it for the next time
                 if counted == 0:
-                    self._journal_entry({"what": "lost", "parameter": parameter, "table": live.kinds[parameter].title,
-                                         "who": "fttune", "slot": slot + 1})
+                    self._journal_entry({"what": "lost", "parameter": parameter,     # the journal is kept in English
+                                         "table": english(lambda: live.kinds[parameter].title), "who": "fttune", "slot": slot + 1})
             self._revision += 1
 
     def _carried_settings(self, unit, slot, tune, tracked):
@@ -439,7 +447,8 @@ class Session:
                 return
             self._reading_tune = True
             self.unit_tune = self._unit_tune_base = None
-            self._unit_tune_why = "The ECU's settings are still being read (it takes some seconds after connecting)."
+            self._unit_tune_why = later(lambda: tr("The ECU's settings are still being read (it takes some seconds after "
+                                                   "connecting)."))
             self._revision += 1
         threading.Thread(target=self._read_unit_tune, args=(unit, slot), name="fttune-settings", daemon=True).start()
 
@@ -449,9 +458,9 @@ class Session:
             simulated = self.demo
             if self.source == "demo" and simulated is not None and not simulated.whole:
                 simulated.load(sending.buffers_of([edit.saved(self.tune)])[0])      # so that it has settings to read
-            tune = mapfile.MapFile("the ECU's tune", data=sending.read_tune(unit, unit.status_payload, slot))
+            tune = mapfile.MapFile(later(lambda: tr("the ECU's tune")), data=sending.read_tune(unit, unit.status_payload, slot))
         except Exception as exc:                # whatever it is, the tables do not depend on it
-            why = "The ECU's settings could not be read: %s." % str(exc).rstrip(".")
+            why = later(lambda detail=reason(exc): tr("The ECU's settings could not be read: %s.") % said(detail).rstrip("."))
         with self._lock:
             live = self._live_changes() if self.unit is unit else None
             if live is not None and live.slot == slot:
@@ -474,8 +483,8 @@ class Session:
                     except onunit.LiveError:
                         pass                    # the block could not be read now: the journal has it for the next time
                 for parameter in gone:
-                    self._journal_entry({"what": "lost", "parameter": parameter, "table": onunit.Block(parameter).title,
-                                         "who": "fttune", "slot": slot + 1})
+                    self._journal_entry({"what": "lost", "parameter": parameter,
+                                         "table": english(lambda: onunit.Block(parameter).title), "who": "fttune", "slot": slot + 1})
             self.unit_tune, self._unit_tune_base, self._unit_tune_why = tune, tune, why
             before = live.settings_before() if live is not None and live.slot == slot else {}
             if tune is not None and before:     # changes that are not saved: counted from what the unit held before them
@@ -517,8 +526,9 @@ class Session:
             self._live()
             tune, base = self.unit_tune, self._unit_tune_base
             if tune is None:
-                raise ValueError(self._unit_tune_why or "The settings of the tune an ECU runs are not read from it here: "
-                                                        "only its tables can be changed. A tune file's settings can be.")
+                raise ValueError(said(self._unit_tune_why) or tr("The settings of the tune an ECU runs are not read from it "
+                                                                 "here: only its tables can be changed. A tune file's "
+                                                                 "settings can be."))
             was = tune.setting(path)
             if isinstance(value, bool):
                 value = "true" if value else "false"
@@ -537,20 +547,21 @@ class Session:
             changed = sending.setting_bytes(*files)     # FuelTech's own code, a second or two: not while everything waits
         except sending.SendError as exc:
             if not edit._is_number(after) and after not in ("true", "false"):
-                raise ValueError("%s: FuelTech's own code does not take \"%s\" for it (it holds \"%s\"). The names are "
-                                 "FuelTech's own, as the tune writes them. Nothing was changed." % (what, after, before))
-            raise ValueError("%s: what to change in the ECU could not be worked out (%s)." % (what, exc))
+                raise ValueError(tr("%s: FuelTech's own code does not take \"%s\" for it (it holds \"%s\"). The names are "
+                                    "FuelTech's own, as the tune writes them. Nothing was changed.") % (what, after, before))
+            raise ValueError(tr("%s: what to change in the ECU could not be worked out (%s).") % (what, said(exc)))
         if not changed:
-            raise ValueError("%s is not something the ECU holds: changing it changes nothing in the ECU's memory." % what)
+            raise ValueError(tr("%s is not something the ECU holds: changing it changes nothing in the ECU's memory.") % what)
         # Usually one block of settings. Some settings are kept in two parts: the block goes first, for on the units
         # seen the other part is the setting's own parameter, another name for the same bytes, which follows by itself.
         parts = sorted(changed.items(), key=lambda part: (-max(part[1][1]), part[0]))
         if len(parts) > 4 or sum(len(wanted) for _, (_, wanted) in parts) > 16:
-            raise ValueError("%s is kept in more of the ECU's memory than fttune changes for one setting (%d bytes in %d "
-                             "parts). Nothing was changed." % (what, sum(len(w) for _, (_, w) in parts), len(parts)))
+            raise ValueError(tr("%s is kept in more of the ECU's memory than fttune changes for one setting (%d bytes in %d "
+                                "parts). Nothing was changed.") % (what, sum(len(w) for _, (_, w) in parts), len(parts)))
         with self._lock:
             if self.unit_tune is not tune:
-                raise _TuneMoved("The ECU's tune changed while %s was being worked out. Nothing was changed; try again." % what)
+                raise _TuneMoved(tr("The ECU's tune changed while %s was being worked out. Nothing was changed; try again.")
+                                 % what)
             setting = {"path": path, "what": what, "before": before, "after": after}
             self._setting_groups = group = getattr(self, "_setting_groups", 0) + 1
 
@@ -564,7 +575,8 @@ class Session:
                         try:
                             live.undo()
                         except onunit.LiveError as more:
-                            raise onunit.LiveError("%s And the part of it already written could not be taken back: %s" % (exc, more))
+                            raise onunit.LiveError(tr("%s And the part of it already written could not be taken back: %s")
+                                                   % (exc, more))
                     raise
                 if not written:                 # the unit holds it that way already (set on its own screen, say):
                     live.settings_doubtful = True       # what fttune has of its settings is behind, and is read again
@@ -581,7 +593,7 @@ class Session:
         with self._lock:
             unit = self.unit
             if unit is None or self.status is None or not self.settings_from_unit:
-                raise ValueError(self._unit_tune_why or "There is no ECU here whose settings could be read again.")
+                raise ValueError(said(self._unit_tune_why) or tr("There is no ECU here whose settings could be read again."))
             self._unit_tune_of = None
         self._want_unit_tune(unit)
         until = time.monotonic() + wait_s
@@ -590,7 +602,7 @@ class Session:
                 if self.unit is not unit or (not self._reading_tune and self._unit_tune_of is not None):
                     return
             time.sleep(0.05)
-        raise ValueError("The ECU's settings are still being read: ask again in a moment.")
+        raise ValueError(tr("The ECU's settings are still being read: ask again in a moment."))
 
     def find_settings(self, query, limit=80, fresh=False):
         """The settings of the tune on show (an ECU's, once read, or a file's) whose place contains every word of
@@ -603,7 +615,7 @@ class Session:
             tune = self._shown_tune()
             why = self._unit_tune_why
         if tune is None:
-            raise ValueError(why or "The settings of this tune are not known.")
+            raise ValueError(said(why) or tr("The settings of this tune are not known."))
         found = [{"setting": edit._shown(path), "path": path, "value": value}
                  for path, value in tune.every_setting() if all(word in path.lower() for word in words)]
         return {"settings": found[:limit], "more": max(0, len(found) - limit)}
@@ -623,7 +635,7 @@ class Session:
         ``check`` (for a change to an ECU's tune only, see onunit.Changes.apply) may refuse it before anything is sent.
         """
         if not isinstance(cells, (list, tuple)) or not all(isinstance(cell, (list, tuple)) and len(cell) == 2 for cell in cells):
-            raise ValueError("cells are given as [row, column] pairs")
+            raise ValueError(tr("cells are given as [row, column] pairs"))
         chosen = [(int(row), int(column)) for row, column in cells]
         with self._lock:
             self._must_be_in_use(parameter)
@@ -660,7 +672,7 @@ class Session:
         Whether the engine runs is not asked (the owner's decision, 2026-11-14: a FuelTech saves while it runs)."""
         with self._lock:
             if self._file_shown() is not None:
-                raise ValueError("A tune file is saved as a file, not to an ECU: use Save tune file\u2026 in the menu.")
+                raise ValueError(tr("A tune file is saved as a file, not to an ECU: use %s in the menu.") % tr("Save tune file\u2026"))
             self._live()
             as_saved = self.unit_tune
             done = self._changing(who, lambda live: live.keep())
@@ -673,7 +685,7 @@ class Session:
         with self._lock:
             draft = self._draft()
             stem = os.path.splitext(os.path.basename(draft.original.path))[0]
-            return "%s (edited).ftm" % stem, draft.save()
+            return tr("%s (edited).ftm") % stem, draft.save()
 
     def edit_check(self):
         """What FuelTech's own code makes of the tune with its changes (see edit.check_with_fueltech)."""
@@ -735,10 +747,10 @@ class Session:
                 try:
                     chosen = [int(parameter) for parameter in tables]
                 except (TypeError, ValueError):
-                    raise ValueError("Tables are named by their parameter numbers.")
+                    raise ValueError(tr("Tables are named by their parameter numbers."))
                 unknown = [parameter for parameter in chosen if parameter not in kinds]
                 if unknown:
-                    raise ValueError("This ECU has no table %s." % ", ".join(str(p) for p in unknown))
+                    raise ValueError(tr("This ECU has no table %s.") % ", ".join(str(p) for p in unknown))
                 self._agent_tables = chosen
             self._agent_limits, self._agent_on = limits, True
             return self.agent_state()
@@ -848,13 +860,13 @@ class Session:
         with self._lock:
             unit, compat = self.unit, self.compat
             if unit is None or compat is None or self.opened is not None:
-                raise ValueError("There is no ECU whose tune is on show to lay live values over.")
+                raise ValueError(tr("There is no ECU whose tune is on show to lay live values over."))
             shown = self.table(int(parameter))
         if shown is None:
             raise KeyError(parameter)
         if shown["row_channel"] is None or shown["column_channel"] is None or not shown["rows"] or not shown["columns"]:
-            raise ValueError("It is not known which live values run along the axes of %s, so nothing can be laid over it. "
-                             "That is known for the six main tables." % shown["title"])
+            raise ValueError(tr("It is not known which live values run along the axes of %s, so nothing can be laid over "
+                                "it. That is known for the six main tables.") % shown["title"])
         known = catalog.channels(compat)
         along = (known[shown["row_channel"]], known[shown["column_channel"]])
         wanted = [known[int(number)] for number in channels if int(number) in known]
@@ -941,24 +953,25 @@ class Session:
         when it cannot be taken; a real ECU's first capture is one with the engine stopped."""
         seconds, rate = float(seconds), int(rate)
         if rate not in scope_module.RATES:
-            raise ValueError("The oscilloscope samples at one of these rates a second: %s." % ", ".join(map(str, scope_module.RATES)))
+            raise ValueError(tr("The oscilloscope samples at one of these rates a second: %s.")
+                             % ", ".join(map(str, scope_module.RATES)))
         if not 0.05 <= seconds <= 5.0:
-            raise ValueError("A capture takes from 0.05 to 5 seconds.")
+            raise ValueError(tr("A capture takes from 0.05 to 5 seconds."))
         with self._lock:
             if self.unit is None or self.status is None:
-                raise ValueError("No ECU is connected to take a capture from.")
+                raise ValueError(tr("No ECU is connected to take a capture from."))
             if self.source == "usb" and not self.allow_writes:
-                raise ValueError("The oscilloscope switches a real ECU into another mode for the time of a capture. fttune "
-                                 "does that only when it was started with --allow-writes.")
+                raise ValueError(tr("The oscilloscope switches a real ECU into another mode for the time of a capture. "
+                                    "fttune does that only when it was started with --allow-writes."))
             if self._scoping or (self.sending is not None and self.sending["stage"] not in OVER):
-                raise ValueError("The ECU is busy with a capture or with a tune being sent: try again when that is over.")
+                raise ValueError(tr("The ECU is busy with a capture or with a tune being sent: try again when that is over."))
             unit, rpm = self.unit, self._rpm_now()
             stopped = rpm is not None and rpm < 50
             if self.source == "usb" and not stopped and not self._scope_tried():
-                raise ValueError("The oscilloscope has not been run on this ECU yet. Its first capture is taken with the "
-                                 "engine stopped and the ignition on: that shows the ECU goes into the mode and comes out "
-                                 "of it again, before a running engine depends on it. After that it can be used with the "
-                                 "engine running.")
+                raise ValueError(tr("The oscilloscope has not been run on this ECU yet. Its first capture is taken with the "
+                                    "engine stopped and the ignition on: that shows the ECU goes into the mode and comes "
+                                    "out of it again, before a running engine depends on it. After that it can be used "
+                                    "with the engine running."))
             reader = scope_module.Reader()
             samples = scope_module.Samples(rate, seconds, 400 <= self.status.product_id < 500)
             self._scoping = True
@@ -966,7 +979,7 @@ class Session:
         try:
             _, _, left = unit.scope(rate, seconds, reader)
         except (IOError, TransportError) as exc:
-            raise ValueError("The oscilloscope could not be run: %s." % str(exc).rstrip("."))
+            raise ValueError(tr("The oscilloscope could not be run: %s.") % said(exc).rstrip("."))
         finally:
             with self._lock:
                 self._scoping = False
@@ -986,8 +999,8 @@ class Session:
             self._journal_entry({"what": "scope", "rate": rate, "seconds": seconds, "scans": len(reader.scans),
                                  "bytes": reader.received, "left": left, "stopped": stopped, "who": who})
             if not left:
-                self.problem = ("The ECU did not confirm leaving its oscilloscope mode. If no live values come, switch "
-                                "the ignition off and on.")
+                self.problem = later(lambda: tr("The ECU did not confirm leaving its oscilloscope mode. If no live values "
+                                                "come, switch the ignition off and on."))
             self._revision += 1
         return self.scope_seen(points=0)
 
@@ -1013,13 +1026,14 @@ class Session:
         with self._lock:
             capture = self._scope
         if capture is None:
-            raise ValueError("No capture has been taken with the oscilloscope yet.")
+            raise ValueError(tr("No capture has been taken with the oscilloscope yet."))
         rate, total = capture["rate"], len(capture["whole"][0])
         found = {name: capture[name] for name in ("taken", "rate", "asked_seconds", "left", "engine_stopped", "bytes",
                                                   "bytes_not_understood", "unfinished")}
         found.update(samples=total, seconds=round(total / float(rate), 4), scans=len(capture["scans"]),
                      unbroken_runs=capture["runs"], first_scans=capture["scans"][:4],
-                     channels=[{"channel": name, "seen": seen} for name, seen in zip(scope_module.CHANNELS, capture["seen"])])
+                     channels=[{"channel": name, "seen": said(seen)}             # what it shows, in words of this request's language
+                               for name, seen in zip(scope_module.CHANNELS, capture["seen"])])
         if not capture["scans"]:
             found["first_bytes"] = capture["first_bytes"]       # for whoever has to work out what the unit sent instead
         if int(points) > 0 and total:
@@ -1123,49 +1137,53 @@ class Session:
         """(whether there is a tune file open and an ECU with a spare map slot for it, why not): what a sending
         needs, and a rehearsal of one."""
         if self.unit is None or self.status is None:
-            return False, "No ECU is connected to send a tune to."
+            return False, tr("No ECU is connected to send a tune to.")
         if self.opened is None:
-            return False, "Open the tune file to send first: what is shown now is the tune the ECU itself holds."
+            return False, tr("Open the tune file to send first: what is shown now is the tune the ECU itself holds.")
         if self._slot_in_use() is None:
-            return False, "The ECU has not said which of its map slots is in use."
+            return False, tr("The ECU has not said which of its map slots is in use.")
         if _slot_count(self.status) < 2:
-            return False, "This ECU has one map slot only, so there is no spare one to send a tune to."
+            return False, tr("This ECU has one map slot only, so there is no spare one to send a tune to.")
         if self._harness is None:
             self._harness = sending.harness() is not None
         if not self._harness:
-            return False, ("FuelTech's own code cannot be run on this computer (it needs dotnet and the built harness), "
-                           "and without it fttune does not know what to send.")
+            return False, tr("FuelTech's own code cannot be run on this computer (it needs dotnet and the built harness), "
+                             "and without it fttune does not know what to send.")
         return True, None
 
     def _send_state(self):
         """(whether the tune file that is open can be sent to the ECU, why not)."""
         can, why = self._reach_state()
         if can and self.source == "usb" and not self.allow_writes:
-            return False, ("Writing to a real ECU is locked: it has never been tried on one. Read \"Sending a tune to a "
-                           "unit\" in the README first; fttune then has to be started with --allow-writes.")
+            return False, tr("Writing to a real ECU is locked: it has never been tried on one. Read \"Sending a tune to a "
+                             "unit\" in the README first; fttune then has to be started with --allow-writes.")
         return can, why
 
-    def _engine_must_be_stopped(self, unit, rule="A tune is only sent, and a map only selected, with the engine stopped."):
-        """ValueError unless a real ECU's engine is known to stand still. (The simulated engine is not asked.)"""
+    def _engine_must_be_stopped(self, unit, rule=None):
+        """ValueError unless a real ECU's engine is known to stand still. (The simulated engine is not asked.)
+        ``rule``: why it has to, in words; by default that a tune is only sent, and a map selected, with it stopped."""
         if self.source != "usb":
             return
         raw, age, _, _ = unit.live.snapshot()
         if age is None or age > self._stalled_after_s or catalog.RPM not in raw:
-            raise ValueError("fttune cannot see the engine speed right now, so it cannot tell that the engine is stopped.")
+            raise ValueError(tr("fttune cannot see the engine speed right now, so it cannot tell that the engine is stopped."))
         if raw[catalog.RPM] != 0:
-            raise ValueError("The engine is running. %s" % rule)
+            raise ValueError(tr("The engine is running. %s")
+                             % (rule or tr("A tune is only sent, and a map only selected, with the engine stopped.")))
 
     def _named(self, parameters):
-        """Parameters by what they are called on the page."""
+        """Parameters by what they are called on the page: kept for later, as a sending names them in a thread of
+        its own and the page asks for them in its language."""
         kinds = catalog.tables(self.compat) if self.compat is not None else {}
-        return [kinds[n].title if n in kinds else "settings block %d" % n for n in parameters]
+        return [later(lambda kind=kinds[n]: kind.title) if n in kinds else later(lambda n=n: tr("settings block %d") % n)
+                for n in parameters]
 
     def unit_slots(self):
         """The map slots of the ECU: [{slot (counted from 0), name, in_use}]. ValueError without an ECU."""
         with self._lock:
             unit, status = self.unit, self.status
         if unit is None or status is None:
-            raise ValueError("No ECU is connected.")
+            raise ValueError(tr("No ECU is connected."))
         active = unit.live.snapshot()[3]
         slots = []
         for index in range(_slot_count(status)):
@@ -1187,13 +1205,13 @@ class Session:
             if not can:
                 raise ValueError(why)
             if self.sending is not None and self.sending["stage"] not in OVER:
-                raise ValueError("A tune is being sent already.")
+                raise ValueError(tr("A tune is being sent already."))
             unit, active, slot = self.unit, self._slot_in_use(), int(slot)
             if not 0 <= slot < _slot_count(self.status):
-                raise ValueError("The ECU has no map slot %d." % (slot + 1))
+                raise ValueError(tr("The ECU has no map slot %d.") % (slot + 1))
             if slot == active:
-                raise ValueError("Map slot %d is the one in use. A tune is only ever sent to another slot, so that the map "
-                                 "the engine runs on stays as it is." % (slot + 1))
+                raise ValueError(tr("Map slot %d is the one in use. A tune is only ever sent to another slot, so that the map "
+                                    "the engine runs on stays as it is.") % (slot + 1))
             self._engine_must_be_stopped(unit)
             draft = self.draft if self.draft is not None and self.draft.original is self.opened else edit.Draft(self.opened)
             data, name = draft.save(), os.path.basename(self.opened.path)
@@ -1219,15 +1237,15 @@ class Session:
             if not can:
                 raise ValueError(why)
             if self.sending is not None and self.sending["stage"] not in OVER:
-                raise ValueError("A tune is being sent, or a sending rehearsed, already.")
+                raise ValueError(tr("A tune is being sent, or a sending rehearsed, already."))
             unit, active, slot = self.unit, self._slot_in_use(), int(slot)
             if not 0 <= slot < _slot_count(self.status):
-                raise ValueError("The ECU has no map slot %d." % (slot + 1))
+                raise ValueError(tr("The ECU has no map slot %d.") % (slot + 1))
             if slot == active:
-                raise ValueError("Map slot %d is the one in use. A tune is only ever sent to another slot, so there is "
-                                 "no sending to it to rehearse." % (slot + 1))
-            self._engine_must_be_stopped(unit, "A rehearsal asks the ECU for several hundred parameters in a few seconds: "
-                                               "it is made with the engine stopped.")
+                raise ValueError(tr("Map slot %d is the one in use. A tune is only ever sent to another slot, so there is "
+                                    "no sending to it to rehearse.") % (slot + 1))
+            self._engine_must_be_stopped(unit, tr("A rehearsal asks the ECU for several hundred parameters in a few "
+                                                  "seconds: it is made with the engine stopped."))
             draft = self.draft if self.draft is not None and self.draft.original is self.opened else edit.Draft(self.opened)
             data, name = draft.save(), os.path.basename(self.opened.path)
             self.sending = {"slot": slot, "file": name, "stage": "preparing", "done": 0, "total": 0, "problem": None,
@@ -1253,7 +1271,8 @@ class Session:
             found = sending.rehearse(unit, plan, progress=tell)
             problem = found.problem
         except (sending.SendError, ValueError, IOError) as exc:
-            problem = "The rehearsal could not be made: %s. Nothing was written." % str(exc).rstrip(".")
+            problem = later(lambda detail=reason(exc): tr("The rehearsal could not be made: %s. Nothing was written.")
+                            % said(detail).rstrip("."))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         result = None
@@ -1290,7 +1309,7 @@ class Session:
                                         settle_s=0 if self.source == "demo" else sending.SETTLE_S)
             problem = outcome.problem
         except (sending.SendError, ValueError, IOError) as exc:
-            problem = "Nothing was written: %s." % str(exc).rstrip(".")
+            problem = later(lambda detail=reason(exc): tr("Nothing was written: %s.") % said(detail).rstrip("."))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         result = None
@@ -1336,15 +1355,15 @@ class Session:
                 raise ValueError(why)
             slot = int(slot)
             if slot != self._checked_slot:
-                raise ValueError("Only the slot a tune was just sent to, and read back the same, can be selected from here. "
-                                 "Any slot can be selected on the ECU's own screen.")
+                raise ValueError(tr("Only the slot a tune was just sent to, and read back the same, can be selected from "
+                                    "here. Any slot can be selected on the ECU's own screen."))
             unit, active = self.unit, self._slot_in_use()
             self._engine_must_be_stopped(unit)
         try:
             if not unit.acknowledged(units.activate_request(slot, active)):
-                raise ValueError("The ECU says it has no setting for the map in use.")
+                raise ValueError(tr("The ECU says it has no setting for the map in use."))
         except IOError as exc:
-            raise ValueError("The ECU did not take the change: %s." % exc)
+            raise ValueError(tr("The ECU did not take the change: %s.") % said(exc))
         deadline = time.monotonic() + 3.0
         while unit.live.snapshot()[3] != slot and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -1372,7 +1391,8 @@ class Session:
             problem = transport.layout_problem()
             if problem:
                 transport.shutdown()
-                raise IOError("this ECU's USB interface is not what FT Manager expects: %s" % problem)
+                raise IOError(later(lambda problem=problem: tr("this ECU's USB interface is not what FT Manager expects: %s")
+                                    % problem))
             return transport
 
         self.follow(plug, "usb")
@@ -1391,12 +1411,12 @@ class Session:
         status = unit.status()
         with self._lock:
             self.link, self.unit = link, unit
-            self._adopt(status, "The ECU's firmware does not answer (ignition on?).")
+            self._adopt(status, later(lambda: tr("The ECU's firmware does not answer (ignition on?).")))
             if self.status:
                 self._rewatch()
 
     def _adopt(self, status, problem):
-        """Take in the ECU's answer to "who are you", or the lack of one."""
+        """Take in the ECU's answer to "who are you", or the lack of one (``problem`` says what that means, kept for later)."""
         was_there = self.status is not None
         self.status = status if status is not None and status.product_id in model.VALID_PRODUCT_IDS else None
         if self.status:
@@ -1440,7 +1460,7 @@ class Session:
                     self._attach(opener())
                 except (TransportError, IOError) as exc:
                     with self._lock:
-                        self.problem = str(exc)
+                        self.problem = reason(exc)
             return
         if self._scoping or (self.sending is not None and self.sending["stage"] not in OVER):
             return                                      # a tune is being sent, or a capture taken: nothing else is asked of the unit
@@ -1457,7 +1477,7 @@ class Session:
             if self.unit is not unit:
                 return                                  # closed meanwhile
             was_away = self.status is None
-            self._adopt(status, "The ECU stopped answering (ignition off, or the cable?).")
+            self._adopt(status, later(lambda: tr("The ECU stopped answering (ignition off, or the cable?).")))
             if self.status:
                 if was_away:
                     self._tables = {}                   # its map may have been changed while it was away
@@ -1489,7 +1509,7 @@ class Session:
             channels = catalog.channels(self.compat) if self.compat is not None else {}
             by_key = {channel.key: number for number, channel in channels.items()}
             state = {
-                "source": self.source, "connected": self.connected, "problem": self.problem,
+                "source": self.source, "connected": self.connected, "problem": said(self.problem),
                 "unit": None, "map": None,
                 "tables": [self._listed(k, tune) for k in ordered],
                 # (None where what tools/gen_screens.py reads out of FT Manager was never made on this computer:
@@ -1501,10 +1521,10 @@ class Session:
                 "viewing": {"file": os.path.basename(self.opened.path)} if self.opened is not None else None,
                 "edit": self._edit_state(),
                 "agent": self.agent_state(),
-                "unit_settings": {"known": self.unit_tune is not None, "why": self._unit_tune_why},
+                "unit_settings": {"known": self.unit_tune is not None, "why": said(self._unit_tune_why)},
                 "revision": self._revision,
                 "send": dict(zip(("can", "why"), self._send_state()), rehearse=self._reach_state()[0]),
-                "sending": dict(self.sending) if self.sending is not None else None,
+                "sending": said(dict(self.sending)) if self.sending is not None else None,     # made in its own thread
                 "watching": [channels[i].describe() for i in self._watched() if i in channels],
                 "standard": sorted(i for i in catalog.STANDARD_BROADCAST if i in channels),
                 "vitals": [by_key[key] for key in catalog.VITALS if key in by_key],
@@ -1517,7 +1537,7 @@ class Session:
                                                              model.version_text(s.boot_ui)),
                                  "map_slots": _slot_count(s)}
             if tune is not None:
-                state["map"] = {"name": tune.name, "file": tune.path,
+                state["map"] = {"name": tune.name, "file": said(tune.path),
                                 "product": _product(tune.product_id), "map_format": tune.compat,
                                 "firmware": model.version_text(tune.firmware_version)}
             return state
@@ -1538,15 +1558,17 @@ class Session:
         with self._lock:
             index, off_too = self._findable(), bool(self.prefs.get("show_off"))
         return index.rank(query, limit, off_too, more=[
-            finding.Thing("log", name, "log file", "#logs/" + urllib.parse.quote(name), keys=[name]) for name in logs])
+            finding.Thing("log", name, tr("log file"), "#logs/" + urllib.parse.quote(name), keys=[name]) for name in logs])
 
     def _findable(self):
-        """What the search looks through (a finding.Index), made again when what is on show changes."""
+        """What the search looks through (a finding.Index), made again when what is on show changes; one for each
+        language it is said in, as the View it is made from."""
         compat = self._shown_compat()
         view = self._view() if compat is not None else None
-        key = (self._seen[0] if view is not None else None, self.compat)
-        if self._found is not None and self._found[0] == key:
-            return self._found[1]
+        key = (self._seen[i18n.lang()][0] if view is not None else None, self.compat)
+        kept = self._found.get(i18n.lang())
+        if kept is not None and kept[0] == key:
+            return kept[1]
         things = []
         if view is not None:
             kinds = catalog.tables(compat)
@@ -1563,7 +1585,7 @@ class Session:
                     off = entry["off"] or off_above
                     where = heading if above is None else "%s \u203a %s" % (heading, above)
                     if entry.get("table") is not None:
-                        things.append(table(entry["name"], entry["table"], where + (", off" if off else ""), "#tables/%d" % entry["table"],
+                        things.append(table(entry["name"], entry["table"], where + (tr(", off") if off else ""), "#tables/%d" % entry["table"],
                                             off, (heading, above), entry=entry["id"]))
                     elif entry.get("page"):
                         page_of(entry, heading, above, where, off)
@@ -1591,13 +1613,13 @@ class Session:
                 mine = found_by(used, [table for table in tables if off or not table["off"]])
                 spare = found_by(unused, [table for table in tables if table["off"] and not off])
                 things.append(finding.Thing(
-                    "page", entry["name"], where + (", off" if off else ""), go, off,
+                    "page", entry["name"], where + (tr(", off") if off else ""), go, off,
                     parts=mine[finding.PART], keys=[entry["id"]] + mine[finding.KEY] if not entry["id"].startswith(screens.OURS)
                     else mine[finding.KEY], place=[heading, above], has=mine[finding.HAS], text=mine[finding.TEXT],
                     aside={field: texts for field, texts in spare.items() if texts}))
                 for listed in tables:
                     things.append(table(listed["name"], listed["table"],
-                                        "%s \u203a %s%s" % (where, entry["name"], ", off" if listed["off"] else ""),
+                                        "%s \u203a %s%s" % (where, entry["name"], tr(", off") if listed["off"] else ""),
                                         "#tables/%d" % listed["table"] if listed["off"] else "%s/%d" % (go, listed["table"]),
                                         off or listed["off"], (entry["name"], heading, above), page=go))
                 for part in parts:
@@ -1605,11 +1627,11 @@ class Session:
                     for row, block in _rows_of(part["blocks"]):
                         options = row.get("options", [])
                         chosen = next((option["label"] for option in options if option["value"] == row["value"]),
-                                      {"true": "on", "false": "off"}.get(row["value"], row["value"]))
+                                      {"true": tr("on"), "false": tr("off")}.get(row["value"], row["value"]))
                         things.append(finding.Thing(
                             "setting", " \u203a ".join(text for text in (block, row["label"]) if text),
                             "%s%s \u00b7 %s%s" % (chosen, " " + row["unit"] if row.get("unit") else "", part["name"],
-                                                    ", off" if part_off else ""),
+                                                    tr(", off") if part_off else ""),
                             go, part_off, hidden=row.get("disabled"), keys=[row["path"]],
                             place=[part["name"], entry["name"], heading, above, chosen if options else None, row.get("unit")],
                             text=[row.get("hint")], page=go))
@@ -1624,12 +1646,12 @@ class Session:
                                                 has=[kind.row_name, kind.column_name, kind.value_name]))
         for channel in catalog.channels(self.compat if self.compat is not None else catalog.NEWEST).values():
             things.append(finding.Thing("channel", channel.label,
-                                        "live value" + (", " + channel.unit if channel.unit else "") + (", extra" if channel.hidden else ""),
+                                        tr("live value") + (", " + channel.unit if channel.unit else "") + (tr(", extra") if channel.hidden else ""),
                                         "#live/%d" % channel.id, keys=[channel.key, str(channel.id)],
-                                        place=[channel.unit, "extra" if channel.hidden else None],
+                                        place=[channel.unit] + (["extra", tr("extra")] if channel.hidden else []),
                                         worth=-25 if channel.hidden else 0))
-        self._found = (key, finding.Index(things))
-        return self._found[1]
+        self._found[i18n.lang()] = (key, finding.Index(things))
+        return self._found[i18n.lang()][1]
 
     def page(self, entry):
         """One entry of the list as a page: its blocks of settings with their values, and its tables (see
@@ -1688,7 +1710,10 @@ class Session:
                 if described is not None:
                     described["slot"], described["read_at"] = slot, time.time()
                 self._tables[(slot, parameter)] = described
-            return self._tables[(slot, parameter)]
+            kept = self._tables[(slot, parameter)]
+            # kept as it was read; what the table and its axes are called is said in the language of this request
+            return None if kept is None else dict(kept, title=kind.title, section=kind.section, row_name=kind.row_name,
+                                                   column_name=kind.column_name, value_name=kind.value_name)
 
     # ---- live values -------------------------------------------------------------------------------
 

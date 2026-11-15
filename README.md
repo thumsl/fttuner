@@ -55,7 +55,8 @@ FuelTech's is in it, in any form (`.gitignore`):
   the test harness links against (`flasher/tools/oracle/lib/`).
 - What our scripts make out of FuelTech's software, which is its content in another form:
   - `tuner/fttune/data/*.json`: FT Manager's channel and table definitions, its names and
-    its help texts, and (`screens.json`) its menu, its screens with their labels and rules,
+    its help texts (in English, Spanish and Portuguese), its texts' translations
+    (`texts.json`), and (`screens.json`) its menu, its screens with their labels and rules,
     and its tables' axes. Made by `tuner/tools/gen_*.py`. Likewise `decompiled/readable/`,
     which `tuner/tools/ui_readable.py` writes for reading FT Manager's code.
   - `flasher/tests/golden/` and `flasher/tests/fixtures/*.ftfw`: what FuelTech's USB code

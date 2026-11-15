@@ -10,7 +10,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import catalog, finding
+from . import catalog, finding, i18n
+from .i18n import said, tr
 from .logfile import Shelf
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -37,7 +38,7 @@ def _handler(session, shelf):
         def _file(self, relative):
             path = os.path.normpath(os.path.join(WEB, relative.lstrip("/") or "index.html"))
             if not path.startswith(WEB + os.sep) or not os.path.isfile(path):
-                return self._json({"error": "not found"}, 404)
+                return self._json({"error": tr("not found")}, 404)
             with open(path, "rb") as fh:
                 body = fh.read()
             kind = mimetypes.guess_type(path)[0] or "application/octet-stream"
@@ -59,9 +60,9 @@ def _handler(session, shelf):
             try:
                 log = shelf.open(one("file"))
             except KeyError:
-                return self._json({"error": "no such log"}, 404)
+                return self._json({"error": tr("no such log")}, 404)
             except ValueError as exc:
-                return self._json({"error": str(exc)}, 422)
+                return self._json({"error": said(exc)}, 422)
             if path == "/api/log":
                 return self._json(log.describe())
             try:
@@ -71,18 +72,18 @@ def _handler(session, shelf):
                 points = min(5000, max(2, int(one("points") or 600)))
                 parameter, channel = int(one("parameter") or 0), int(one("channel") or 0)
             except ValueError:
-                return self._json({"error": "channels and tables are numbers, start and end are seconds"}, 400)
+                return self._json({"error": tr("channels and tables are numbers, start and end are seconds")}, 400)
             if path == "/api/log/table":
                 try:
                     return self._json(log.on_table(parameter, channel, start, end))
                 except KeyError as exc:
-                    return self._json({"error": "the log has no table or channel %s" % exc.args[0]}, 404)
+                    return self._json({"error": tr("the log has no table or channel %s") % exc.args[0]}, 404)
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
             try:
                 series = log.series(numbers, start, end, points)
             except KeyError as exc:
-                return self._json({"error": "the log has no channel %s" % exc.args[0]}, 404)
+                return self._json({"error": tr("the log has no channel %s") % exc.args[0]}, 404)
             return self._json({"file": one("file"), "start_s": round(log.start_s, 4), "end_s": round(log.end_s, 4),
                                "series": series})
 
@@ -120,6 +121,7 @@ def _handler(session, shelf):
         def do_GET(self):
             if self._from_elsewhere():
                 return
+            i18n.use(self.headers.get("X-Language"))      # the page says its language; anything else is answered in English
             url = urlparse(self.path)
             query = parse_qs(url.query)
             if url.path == "/api/state":
@@ -128,12 +130,12 @@ def _handler(session, shelf):
                 try:
                     parameter = int(query.get("parameter", [""])[0])
                 except ValueError:
-                    return self._json({"error": "which table?"}, 400)
+                    return self._json({"error": tr("which table?")}, 400)
                 try:
                     table = session.table(parameter, fresh=query.get("fresh", ["0"])[0] == "1")
                 except IOError as exc:
-                    return self._json({"error": str(exc)}, 502)
-                return self._json(table) if table is not None else self._json({"error": "no such table"}, 404)
+                    return self._json({"error": said(exc)}, 502)
+                return self._json(table) if table is not None else self._json({"error": tr("no such table")}, 404)
             if url.path == "/api/channels":
                 compat = session.compat
                 known = catalog.channels(compat) if compat is not None else {}
@@ -146,26 +148,26 @@ def _handler(session, shelf):
                     return self._json(session.live_on_table(int(query.get("parameter", ["0"])[0]), wanted,
                                                             float(query.get("seconds", ["30"])[0])))
                 except KeyError:
-                    return self._json({"error": "no such table"}, 404)
+                    return self._json({"error": tr("no such table")}, 404)
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
             if url.path == "/api/unit/slots":
                 try:
                     return self._json({"slots": session.unit_slots()})
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
             if url.path == "/api/unit/sending":
                 return self._json({"sending": session.state()["sending"]})
             if url.path == "/api/edit/check":
                 try:
                     return self._json(session.edit_check())
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 409)
+                    return self._json({"error": said(exc)}, 409)
             if url.path == "/api/edit/save":
                 try:
                     name, data = session.edit_save()
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 409)
+                    return self._json({"error": said(exc)}, 409)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Disposition", "attachment; filename*=UTF-8''%s" % quote(name))
@@ -191,19 +193,19 @@ def _handler(session, shelf):
                     return self._json(session.scope_seen(float(query.get("start", ["0"])[0]), float(length) if length else None,
                                                          int(query.get("points", ["1200"])[0])))
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
             if url.path == "/api/settings":
                 try:
                     return self._json(session.find_settings(query.get("search", [""])[0],
                                                             fresh=query.get("fresh", [""])[0] in ("1", "true")))
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
             if url.path == "/api/feature":
                 page = session.feature(query.get("item", [""])[0])
-                return self._json(page) if page is not None else self._json({"error": "no such feature"}, 404)
+                return self._json(page) if page is not None else self._json({"error": tr("no such feature")}, 404)
             if url.path == "/api/page":
                 page = session.page(query.get("entry", [""])[0])
-                return self._json(page) if page is not None else self._json({"error": "no such page"}, 404)
+                return self._json(page) if page is not None else self._json({"error": tr("no such page")}, 404)
             if url.path == "/api/prefs":
                 return self._json(dict(session.prefs.values))
             if url.path == "/api/logs":
@@ -213,12 +215,13 @@ def _handler(session, shelf):
             if url.path == "/api/live":
                 return self._live()
             if url.path.startswith("/api/"):
-                return self._json({"error": "not found"}, 404)
+                return self._json({"error": tr("not found")}, 404)
             return self._file(url.path)
 
         def do_POST(self):
             if self._from_elsewhere():
                 return
+            i18n.use(self.headers.get("X-Language"))
             url = urlparse(self.path)
             length = int(self.headers.get("Content-Length") or 0)
             if url.path == "/api/tune/close":
@@ -226,43 +229,43 @@ def _handler(session, shelf):
                 return self._json({"viewing": session.state()["viewing"]})
             if url.path == "/api/tune/open":
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/octet-stream":
-                    return self._json({"error": "send the file's bytes as application/octet-stream"}, 415)
+                    return self._json({"error": tr("send the file's bytes as application/octet-stream")}, 415)
                 if length > LARGEST_LOG:
-                    return self._json({"error": "that file is too large to be a tune"}, 413)
+                    return self._json({"error": tr("that file is too large to be a tune")}, 413)
                 try:
                     session.open_tune(parse_qs(url.query).get("name", [""])[0], self.rfile.read(length))
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
                 state = session.state()
                 return self._json({"viewing": state["viewing"], "map": state["map"]}, 201)
             if url.path == "/api/logs/add":
                 # only as plain bytes: a form on some other web page cannot send that without the browser asking us first
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/octet-stream":
-                    return self._json({"error": "send the file's bytes as application/octet-stream"}, 415)
+                    return self._json({"error": tr("send the file's bytes as application/octet-stream")}, 415)
                 if length > LARGEST_LOG:
-                    return self._json({"error": "that file is too large to be a log"}, 413)
+                    return self._json({"error": tr("that file is too large to be a log")}, 413)
                 try:
                     entry = shelf.add(parse_qs(url.query).get("name", [""])[0], self.rfile.read(length))
                 except ValueError as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
                 return self._json(entry, 201)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
-                return self._json({"error": "not JSON"}, 400)
+                return self._json({"error": tr("not JSON")}, 400)
             if url.path in ("/api/prefs", "/api/scope"):
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
-                    return self._json({"error": "send JSON"}, 415)
+                    return self._json({"error": tr("send JSON")}, 415)
                 try:
                     if url.path == "/api/prefs":            # what a person chose once: kept over restarts
                         return self._json(session.set_prefs(body))
                     return self._json(session.scope(float(body.get("seconds", 1.0)), int(body.get("rate", 50000))))
                 except (ValueError, TypeError) as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
             if url.path in ("/api/unit/send", "/api/unit/rehearse", "/api/unit/activate"):
                 # only as JSON, for the same reason as the changes below
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
-                    return self._json({"error": "send JSON"}, 415)
+                    return self._json({"error": tr("send JSON")}, 415)
                 try:
                     if url.path == "/api/unit/send":
                         return self._json({"sending": session.send_tune(body["slot"])}, 202)
@@ -270,11 +273,11 @@ def _handler(session, shelf):
                         return self._json({"sending": session.rehearse_send(body["slot"])}, 202)
                     return self._json({"in_use": session.activate_slot(body["slot"])})
                 except (ValueError, KeyError, TypeError) as exc:
-                    return self._json({"error": str(exc) if isinstance(exc, ValueError) else "say which slot"}, 422)
+                    return self._json({"error": said(exc) if isinstance(exc, ValueError) else tr("say which slot")}, 422)
             if url.path.startswith("/api/agent/"):
                 # what an agent may change of the unit's tune, and the switch for it. Only as JSON, as below.
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
-                    return self._json({"error": "send JSON"}, 415)
+                    return self._json({"error": tr("send JSON")}, 415)
                 try:
                     limits = {name: body[name] for name in ("level", "step", "total", "degrees", "degrees_total") if name in body}
                     if url.path == "/api/agent/allow":
@@ -297,16 +300,16 @@ def _handler(session, shelf):
                     elif url.path == "/api/agent/revert":
                         answer = {"put_back": session.agent_revert()}
                     else:
-                        return self._json({"error": "not found"}, 404)
+                        return self._json({"error": tr("not found")}, 404)
                 except (ValueError, IndexError) as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
                 except (KeyError, TypeError) as exc:
-                    return self._json({"error": "the tune has no such thing: %s" % exc}, 422)
+                    return self._json({"error": tr("the tune has no such thing: %s") % exc}, 422)
                 return self._json(dict(answer, not_kept=len(session.state()["edit"]["changes"])))
             if url.path.startswith("/api/edit/"):
                 # only as JSON: a form on some other web page cannot send that without the browser asking us first
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
-                    return self._json({"error": "send JSON"}, 415)
+                    return self._json({"error": tr("send JSON")}, 415)
                 kept, more = None, {}
                 try:
                     if url.path == "/api/edit/setting":
@@ -323,11 +326,11 @@ def _handler(session, shelf):
                     elif url.path == "/api/edit/keep":
                         more["kept_on_unit"] = session.edit_keep()
                     else:
-                        return self._json({"error": "not found"}, 404)
+                        return self._json({"error": tr("not found")}, 404)
                 except (ValueError, IndexError) as exc:
-                    return self._json({"error": str(exc)}, 422)
+                    return self._json({"error": said(exc)}, 422)
                 except (KeyError, TypeError) as exc:
-                    return self._json({"error": "the tune has no such thing: %s" % exc}, 422)
+                    return self._json({"error": tr("the tune has no such thing: %s") % exc}, 422)
                 state = session.state()["edit"]
                 answer = dict(more, changes=state["changes"], edit=state)
                 if kept is not None:
@@ -337,9 +340,9 @@ def _handler(session, shelf):
                 try:
                     session.watch(body.get("ids", []))
                 except (TypeError, ValueError):
-                    return self._json({"error": "ids must be channel numbers"}, 400)
+                    return self._json({"error": tr("ids must be channel numbers")}, 400)
                 return self._json({"watching": [c["id"] for c in session.state()["watching"]]})
-            return self._json({"error": "not found"}, 404)
+            return self._json({"error": tr("not found")}, 404)
 
     return Handler
 
