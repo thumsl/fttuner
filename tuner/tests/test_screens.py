@@ -82,7 +82,7 @@ class ViewTest(unittest.TestCase):
     def test_list_has_every_table_of_the_tune_once_under_headings_of_ours(self):
         view = self.view()
         menu = view.menu(view.table_use)
-        self.assertEqual([heading["name"] for heading in menu][:5], ["Main tables", "Fuel", "Ignition", "Idle", "Engine"])
+        self.assertEqual([heading["name"] for heading in menu][:5], ["Main", "Fuel", "Ignition", "Idle", "Engine"])
         listed = []
 
         def walk(items):
@@ -190,9 +190,10 @@ class SessionPagesTest(unittest.TestCase):
         tables = {table["parameter"]: table for table in state["tables"]}
         self.assertEqual((tables[IGN_MAP]["in_use"], tables[IGN_TPS]["in_use"]), (True, False))
         main = state["menu"][0]
-        self.assertEqual(main["name"], "Main tables")
+        self.assertEqual(main["name"], "Main")
         self.assertEqual([(item["name"], item["off"]) for item in main["items"] if not item["off"]],
-                         [("Main fuel table A (by MAP)", False), ("Main ignition table (by MAP)", False)])
+                         [("Main fuel table A (by MAP)", False), ("Main ignition table (by MAP)", False),
+                          ("Features (Map options)", False)])
 
     def test_changing_a_setting_on_a_page_changes_what_is_listed_at_once(self):
         self.assertFalse(self.session.page("nodeFuncTractionControl") is None)
@@ -200,7 +201,7 @@ class SessionPagesTest(unittest.TestCase):
         self.session.edit_setting(TRACTION, "true")
         self.assertFalse(self.session.page("nodeFuncTractionControl")["off"])
         change = self.session.state()["edit"]["changes"][0]
-        self.assertEqual((change["path"], change["label"]), (TRACTION, "Map options › Other Functions › Active traction control"))
+        self.assertEqual((change["path"], change["label"]), (TRACTION, "Features (Map options) › Other Functions › Active traction control"))
 
     def test_choice_with_names_is_changed_to_one_of_fueltechs_own_names_only(self):
         self.session.edit_setting("Config/IdleFlags/ActuatorType", "StepMotor")

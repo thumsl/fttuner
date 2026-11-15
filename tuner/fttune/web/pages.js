@@ -42,7 +42,10 @@ function rowHtml(row, can, offWhy) {
     const now = row.options.find((option) => option.value === row.value);
     field = `<b>${esc(now ? now.label : row.value)}</b>`;
   } else if (row.kind === 'choice') {
-    const short = row.options.length <= 4 && row.options.reduce((sum, option) => sum + option.label.length, 0) <= 46;
+    // side by side while they fit the room such a field has, which is the same for every one of a page (the whole
+    // line where the field has no label); a list to choose from otherwise
+    const wide = row.options.reduce((sum, option) => sum + option.label.length, 0) * 6.2 + row.options.length * 19;
+    const short = row.options.length <= 4 && wide <= (row.label ? 236 : 330);
     if (short) {
       field = `<span class="seg${usable ? '' : ' fixed'}" role="group">${row.options.map((option) =>
         `<button type="button" data-path="${esc(row.path)}" data-to="${esc(option.value)}" aria-pressed="${option.value === row.value}"` +
@@ -61,7 +64,8 @@ function rowHtml(row, can, offWhy) {
   } else {
     field = `<b>${esc(row.value)}</b>${row.unit ? `<span class="unit">${esc(row.unit)}</span>` : ''}`;
   }
-  return `<div class="row${can ? '' : ' off'}" title="${esc(reason)}"><span class="what">${esc(row.label)}` +
+  const choice = row.kind === 'choice' && !row.fixed ? ` choice${row.label ? '' : ' bare'}` : '';
+  return `<div class="row${choice}${can ? '' : ' off'}" title="${esc(reason)}"><span class="what">${esc(row.label)}` +
     `${row.hint ? `<small>${esc(row.hint)}</small>` : ''}</span><span class="field">${field}</span></div>`;
 }
 

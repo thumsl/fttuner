@@ -59,13 +59,76 @@ _MAIN_TABLES = {
 }
 MAIN_TABLES = sorted(_MAIN_TABLES)
 
-# Units of other tables: parameter number -> (row unit, column unit, value unit). FT Manager keeps no list of these;
-# each of its screens converts and labels its own table. An entry is added here only once that screen's code and the
-# feature's help page have been read, and says where it was read. Every other table is shown without units.
+# Units of the tables FT Manager's main table view never shows: parameter number -> (row unit, column unit, value
+# unit). FT Manager keeps no list of these; each of its screens labels its own table, in the fields or the small grid
+# it shows it in. Each entry says where on that screen it was read (the controls' own properties, as
+# tools/gen_screens.py unpacks them, and the screen's code). Where a thing is a number without a unit (a stage, a
+# colour code, a gain) the unit stays empty and _TABLE_NAMES says what it is.
 _TABLE_UNITS = {
+    # "Acceleration fuel enrichment and decay" shows each as four fields, "Inj. time [ms] for [RPM]". It shows no
+    # rows: there are two, at 20 and 80, and the first is the one its "when engine is cold" percentage goes into
+    48: ("\u00b0C", "rpm", "ms"), 49: ("\u00b0C", "rpm", "ms"),
+    # "Main fuel injection table (basic)": its grids say ColName MAP, ColUnit bar, ValName "Fuel Injection time",
+    # ValUnit ms; the two by TPS are over the throttle's percent
+    63: ("", "bar", "ms"), 64: ("", "bar", "ms"), 65: ("", "%", "ms"), 66: ("", "%", "ms"),
+    # the one table that came before the two "ETC slew rate" tables FT Manager has entries for: read as those are
+    91: ("", "\u00b0C", "%/s"),
+    # the entry is called "Post-start RPM"; FT Manager's own kind for its cells has no name and no unit
+    96: ("", "s", "rpm"),
+    # "Time based compensations": one grid for all of them, its key "Time"; what it calls the values of each
+    # (RPM, Timing, Percentage) and the ranges its code gives them (0 to -30, 10 to 100, up to the rev limit, a speed)
+    227: ("", "s", "rpm"), 378: ("", "s", "rpm"), 381: ("", "s", "rpm"), 382: ("", "s", "rpm"), 383: ("", "s", "rpm"),
+    367: ("", "s", "\u00b0"), 377: ("", "s", "\u00b0"), 379: ("", "s", "\u00b0"), 380: ("", "s", "\u00b0"),
+    368: ("", "s", "%"), 590: ("", "s", "%"), 591: ("", "s", "%"), 592: ("", "s", "%"), 920: ("", "s", "%"),
+    417: ("", "s", "km/h"), 418: ("", "s", "km/h"), 419: ("", "s", "km/h"),
+    # "O2 closed loop control limits" and "Aux by time based control limits": a grid of two rows, the least and the
+    # most the closed loop may correct, over MAP (its code turns the columns into the pressure unit chosen), TPS or time
+    440: ("", "bar", "%"), 452: ("", "%", "%"), 618: ("", "s", "%"),
+    # "Nitrous stages fuel table", "Nitrous stages timing table", "MFI - Timers timing table": their grids say
+    # RowName Stage (stg) or Timer (tmr), ColName RPM (rpm); the first holds injection time, the other two timing
+    481: ("stg", "rpm", "ms"), 489: ("stg", "rpm", "\u00b0"), 1165: ("tmr", "rpm", "\u00b0"),
+    # "Nitrous - Stages" and "Pro-Nitrous Timers and Delays" show these as one field for each stage, in seconds;
+    # "Pro-Nitrous RPM activation window" the fourth
+    490: ("", "stg", "s"), 560: ("", "stg", "s"), 561: ("", "stg", "s"), 509: ("", "stg", "rpm"),
+    # "RPM LED Shift Light": a column for each LED; the colours are codes, the RPM one row for "Each gear"
+    783: ("", "", ""), 784: ("", "", "rpm"),
+    # "PWM by pressure table" of the line lock. FT Manager's grid names no unit and its code converts none: the
+    # columns are taken to be psi from what they hold (0 to 1500), as the nitrous bottle pressure is
+    895: ("", "psi", "%"),
+    # "PWM table by temperature" of fan #1: its code turns the columns into the temperature unit chosen
+    957: ("", "\u00b0C", "%"),
+    # the eGates' flow tables: FT Manager calls the two sides "Opening percentage" and "Percentage flow" (%)
+    1655: ("", "%", "%"), 1656: ("", "%", "%"),
+    # the wastegate's gain tables: FT Manager's own kinds, whose cells are a gain it multiplies, with no unit
+    1773: ("bar", "%", ""), 1774: ("bar", "%", ""),
     # AuxPumpTableCtrl converts the axis from Units.AppUnitsEnum.Temp_Celsius; FT Manager's help gives its cells
     # in seconds, by engine temperature
     863: ("", "\u00b0C", "s"),
+}
+
+# What the rows, columns and cells of those tables are: parameter number -> (rows, columns, cells), from the same
+# places. An empty one is not known, or there is only one row.
+_TABLE_NAMES = {
+    48: ("Engine temperature", "RPM", "Injection time"), 49: ("Engine temperature", "RPM", "Injection time"),
+    63: ("", "MAP", "Fuel injection time"), 64: ("", "MAP", "Fuel injection time"),
+    65: ("", "TPS", "Fuel injection time"), 66: ("", "TPS", "Fuel injection time"),
+    91: ("", "Temperature", "Slew rate"), 96: ("", "Time", "RPM"),
+    227: ("", "Time", "RPM"), 378: ("", "Time", "RPM"), 381: ("", "Time", "RPM"), 382: ("", "Time", "RPM"), 383: ("", "Time", "RPM"),
+    367: ("", "Time", "Timing"), 377: ("", "Time", "Timing"), 379: ("", "Time", "Timing"), 380: ("", "Time", "Timing"),
+    368: ("", "Time", "Percentage"), 590: ("", "Time", "Cut"), 591: ("", "Time", "Cut"), 592: ("", "Time", "Cut"),
+    920: ("", "Time", "Throttle opening"), 417: ("", "Time", "Speed"), 418: ("", "Time", "Speed"), 419: ("", "Time", "Speed"),
+    440: ("Limit (1 least, 2 most)", "MAP", "Correction"), 452: ("Limit (1 least, 2 most)", "TPS", "Correction"),
+    618: ("Limit (1 least, 2 most)", "Time", "Correction"),
+    481: ("Stage", "RPM", "Fuel injection time"), 489: ("Stage", "RPM", "Timing"), 1165: ("Timer", "RPM", "Timing"),
+    # their two rows, by the fields "Pro-Nitrous Timers and Delays" loads them into (txtStageON/OFF, txtInjSustain/Ramp,
+    # txtIgnSustain/Ramp; tools/ui_look.py shows it); the RPM window's by what they hold (8000 and 2500)
+    490: ("1 on, 2 off", "Stage", "Time"), 560: ("1 sustain, 2 ramp", "Stage", "Time"), 561: ("1 sustain, 2 ramp", "Stage", "Time"),
+    509: ("1 upper, 2 lower", "Stage", "RPM"),
+    783: ("", "LED", "Colour code"), 784: ("Gear", "LED", "RPM"),
+    895: ("", "Pressure", "PWM"), 957: ("", "Temperature", "PWM"),
+    1655: ("", "Opening", "Flow"), 1656: ("", "Opening", "Flow"),
+    1773: ("Boost target gap", "Average duty cycle", "P gain"), 1774: ("Boost target gap", "Average duty cycle", "I gain"),
+    863: ("", "Temperature", "Pulse"),
 }
 
 
@@ -159,6 +222,8 @@ class TableKind:
             self.row_unit, self.column_unit, self.value_unit = (said.get(axis, {}).get("unit", "") for axis in ("rows", "columns", "cells"))
         if parameter in _TABLE_UNITS:
             self.row_unit, self.column_unit, self.value_unit = _TABLE_UNITS[parameter]
+        if parameter in _TABLE_NAMES:
+            self.row_name, self.column_name, self.value_name = _TABLE_NAMES[parameter]
         self.section = {"InjTables": "Fuel", "IgnTables": "Ignition", "FuncTables": "Functions"}.get(
             self.path.split("/")[0], "Other")
         self.decimals = len(str(self.value_scale)) - 1

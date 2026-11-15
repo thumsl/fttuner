@@ -5,7 +5,7 @@ import { $, api, app, isDark, PAGE, readColours, store } from './core.js';
 import { paintNumbers, refresh, renderConnection } from './connection.js';
 import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
 import { showPage, wirePages } from './pages.js';
-import { openPrefs, wireDialogs } from './dialogs.js';
+import { wireDialogs } from './dialogs.js';
 import { openScope, wireScope } from './scope.js';
 import { drawSurface, surface } from './charts.js';
 import { afterEdit, sendEdit, wirePick } from './editing.js';
@@ -124,7 +124,6 @@ export async function start() {
   const side = document.querySelector('#view-tables .sidebar');
   $('table-search').addEventListener('focus', () => side.classList.add('open'));
   $('table-list').addEventListener('click', (event) => { if (event.target.closest('button[data-parameter], button[data-page], a')) side.classList.remove('open'); });
-  $('list-off').addEventListener('click', (event) => { if (event.target.closest('[data-prefs]')) openPrefs(); });
   document.addEventListener('mousedown', (event) => { if (!event.target.closest('#view-tables .sidebar')) side.classList.remove('open'); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') side.classList.remove('open'); });
   $('table-list').addEventListener('click', (event) => {

@@ -165,9 +165,19 @@ class LooseTableUnitsTest(unittest.TestCase):
         self.assertEqual((table.row_unit, table.column_unit, table.value_unit), ("", "\u00b0C", "%"))
         self.assertEqual((table.column_name, table.value_name), ("Temperature", "Percentage"))
 
-    def test_table_ft_manager_shows_only_in_a_grid_of_a_screen_still_has_no_units(self):
+    def test_table_ft_manager_shows_as_fields_of_a_screen_has_the_units_of_those_fields(self):
+        # the pump shot: FT Manager's screen shows it as "Inj. time [ms] for [RPM]", never as a table
         table = next(t for t in catalog.tables(catalog.NEWEST).values() if t.key == "Inj_FastInjectPulse_Table")
-        self.assertEqual((table.row_unit, table.column_unit, table.value_unit), ("", "", ""))
+        self.assertEqual((table.row_unit, table.column_unit, table.value_unit), ("\u00b0C", "rpm", "ms"))
+        self.assertEqual((table.column_name, table.value_name), ("RPM", "Injection time"))
+
+    def test_every_table_says_what_its_columns_and_cells_are(self):
+        # each has a unit, or a name where the thing has none (a stage, a colour code, a gain)
+        nowhere = {"EV_TorquePWMOut_Table"}         # FT Manager shows it on no screen: nothing is known of it
+        for table in catalog.tables(catalog.NEWEST).values():
+            if table.key not in nowhere:
+                self.assertTrue(table.column_unit or table.column_name, table.key)
+                self.assertTrue(table.value_unit or table.value_name, table.key)
 
 
 class FuelTechNamesTest(unittest.TestCase):

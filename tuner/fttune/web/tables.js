@@ -21,7 +21,7 @@ function menuOf(info) {
   if (info.menu && info.menu.length) return info.menu;
   const headings = new Map();
   for (const table of info.tables) {
-    const name = table.main ? 'Main tables' : table.group || 'Other';
+    const name = table.main ? 'Main' : table.group || 'Other';
     if (!headings.has(name)) headings.set(name, []);
     headings.get(name).push({ id: `t${table.parameter}`, name: table.title, table: table.parameter, off: table.in_use === false, why: table.why });
   }
@@ -75,10 +75,8 @@ function entryHtml(item, filter) {
 export function buildTableList() {
   const filter = $('table-search').value.trim().toLowerCase();
   const info = app.info, offToo = prefs().show_off;
-  let html = '', hidden = 0;
-  const offIn = (item) => (item.off && (item.page || item.table != null) ? 1 : 0) + (item.items || []).reduce((sum, inner) => sum + offIn(inner), 0);
+  let html = '';
   for (const heading of info ? menuOf(info) : []) {
-    if (!offToo) hidden += heading.items.reduce((sum, item) => sum + offIn(item), 0);
     const items = heading.items.map((item) => listed(item, filter, offToo)).filter(Boolean);
     if (!items.length) continue;
     const open = Boolean(filter) || !app.closedGroups.has(heading.name), holds = items.some(holdsCurrent);
@@ -89,10 +87,6 @@ export function buildTableList() {
     html = `<p class="none">${info && info.tables.length ? 'No table or page matches.' : 'No tune is open, so there is nothing to list.'}</p>`;
   }
   $('table-list').innerHTML = html;
-  // what is left out is said, in one quiet line, with the way to it
-  const note = $('list-off');
-  note.hidden = offToo || !hidden;
-  note.innerHTML = hidden ? `${hidden} not in use here are left out. <a href="#page/nodeConfigMapOptions">Switch features on</a> · <button type="button" class="link" data-prefs>list them</button>` : '';
 }
 
 /** FT Manager's help page for a feature: FuelTech's words, shown as such. */

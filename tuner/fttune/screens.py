@@ -22,15 +22,17 @@ from . import catalog
 # ---- the headings of the list, and which of FT Manager's entries go under each ------------------------
 # The headings and the sorting are ours. An entry not named here goes where its FT Manager menu goes.
 
-HEADINGS = ["Main tables", "Fuel", "Ignition", "Idle", "Engine", "Boost", "Limits and alerts", "Cooling and pumps",
+HEADINGS = ["Main", "Fuel", "Ignition", "Idle", "Engine", "Boost", "Limits and alerts", "Cooling and pumps",
             "Camshaft", "Transmission", "Traction and launch", "Nitrous and water-methanol", "Outputs",
             "Sensors and inputs", "Display and logging", "Electric drive"]
 BY_MENU = {"nodeInj": "Fuel", "nodeIgn": "Ignition", "nodeConfig": "Engine", "nodeSensors": "Sensors and inputs",
            "nodeInterface": "Display and logging", "nodeAlertas": "Limits and alerts", "nodeEletrification": "Electric drive",
            "nodeLaunchOptions": "Traction and launch", "nodeFunc": "Outputs"}
 PLACED = {
-    "Main tables": ["nodeInjMapTableA", "nodeInjMapTableB", "nodeInjTpsTableA", "nodeInjTpsTableB", "nodeInjMainMapLegacy",
-                    "nodeIgnMainMapTable", "nodeIgnMainTpsTable", "nodeIgnMainRpmLegacy"],
+    # the main tables, and the page that switches each feature on or off: what is off is not listed, so the way to
+    # switch it on is the first place to look
+    "Main": ["nodeInjMapTableA", "nodeInjMapTableB", "nodeInjTpsTableA", "nodeInjTpsTableB", "nodeInjMainMapLegacy",
+             "nodeIgnMainMapTable", "nodeIgnMainTpsTable", "nodeIgnMainRpmLegacy", "nodeConfigMapOptions"],
     "Idle": ["nodeFuncIdle", "nodeConfigIdleActuator", "nodeInjTpsIdle"],
     "Fuel": ["nodeFuncFlexFuel"],
     "Boost": ["nodeFuncWastegateBoostControl", "nodeFuncWastegateBoostControl2", "nodeFuncEGateControl", "nodeFuncMapOut1",
@@ -101,6 +103,7 @@ def data():
                     walk(children, name, top or name)
 
             walk(found["menu"], None, None)
+            found["names"][MAP_OPTIONS] = "Features (Map options)"      # FT Manager's name says little of what it is for
             for screen in found["screens"].values():        # Windows writes an "&" that is to be shown as "&&"
                 for control in screen["controls"]:
                     if "&&" in (control.get("text") or ""):

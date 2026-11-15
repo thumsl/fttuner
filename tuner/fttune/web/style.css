@@ -672,10 +672,6 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 .table-list button .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .table-list button .tag { flex: none; margin-left: 0; }
 .tag.off { color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--axis); background: var(--wash); }
-.list-off { flex: none; margin: 0; padding: 2px 16px 6px; color: var(--ink-3); font-size: 11px; line-height: 1.45; }
-.list-off a, .link { color: var(--ink-2); text-decoration: underline; text-underline-offset: 2px; }
-.link { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
-.list-off a:hover, .link:hover { color: var(--ink-1); }
 .menu-part { margin: 6px 10px 2px; color: var(--ink-3); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
 .menu-part:first-child { margin-top: 2px; }
 .menu-part:not(:first-child) { padding-top: 7px; box-shadow: inset 0 1px 0 var(--line); }
@@ -730,6 +726,12 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 .feature select:disabled { color: var(--ink-3); box-shadow: inset 0 0 0 1px var(--line); }
 /* one of a few: side by side, the chosen one filled */
 .seg { display: inline-flex; flex-wrap: wrap; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--axis); overflow: hidden; }
+/* on a page of settings every field to choose in is the same width, whatever it offers, so that they line up */
+.feature .row.choice .field { flex: 0 0 min(236px, 62%); max-width: none; }
+.feature .row.choice.bare .field { flex: 1 1 auto; }
+.feature .row.choice .seg { display: flex; flex: 1; min-width: 0; }
+.feature .row.choice .seg button { flex: 1 1 auto; }
+.feature .row.choice select { flex: 1; width: 100%; min-width: 0; }
 .seg button { padding: 3px 9px; border: 0; background: none; font: inherit; color: var(--ink-2); white-space: nowrap; cursor: pointer; }
 .seg button + button { box-shadow: inset 1px 0 0 var(--axis); }
 .seg button:hover:not(:disabled) { background: var(--wash); color: var(--ink-1); }
@@ -751,7 +753,8 @@ span.toggle { opacity: 0.5; }
 @media (prefers-reduced-motion: reduce) { .pending { animation: none; opacity: 0.6; } .toggle i { transition: none; } }
 
 /* ---- what lies over the page: the changes, the preferences, what an agent may do ------------------------------ */
-.sheet-box { width: min(620px, 94vw); max-height: 78vh; display: flex; flex-direction: column; }
+#sheet { display: grid; place-items: center; -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
+.sheet-box { width: min(620px, 94vw); max-height: 82vh; margin: 0; display: flex; flex-direction: column; }
 .sheet-box #sheet-body { min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px 6px; }
 .sheet-box h3 { margin: 12px 0 4px; font-size: 12px; font-weight: 650; color: var(--ink-2); }
 .sheet-box h3 a { color: var(--ink-1); }
