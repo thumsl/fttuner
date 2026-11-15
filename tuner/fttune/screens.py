@@ -48,6 +48,47 @@ PLACED = {
     "Nitrous and water-methanol": ["nodeFuncNitroConfig", "nodeFuncNitro2Config", "nodeFuncWMICtrl", "nodeLaunchOptionsProNitro"],
     "Display and logging": ["nodeFuncDatalogger", "nodeFuncAdjustChanger"],
 }
+# ---- pages that hold more than one thing ---------------------------------------------------------------------
+# Ours, not FT Manager's, which opens every table on a screen of its own. A feature's settings and its tables are
+# one page. Small features that are set up or tuned together are one page, in the order below, each part with FT
+# Manager's own blocks under its own name. A page is kept short: what would make it too long keeps its own entry.
+SMALL_TABLE = 100           # cells: a table up to this size is drawn on its page; a larger one keeps its own entry,
+                            # unless it is the page's only table
+MOST_TABLES = 6             # tables in use drawn on one page, at most; a feature with more keeps them as entries
+MOST_FIELDS = 40            # fields of the parts in use of a page put together, at most; more, and they part again
+TOGETHER = {
+    "Fuel": [("Starting", ["nodeInjFirstPulse", "nodeInjEngineStart", "nodeInjEnrichPostStart"]),
+             ("Temperature compensation", ["nodeInjEngineTemp", "nodeInjAirTemp"]),
+             ("Battery voltage compensation", ["nodeInjDeadTimeA", "nodeInjDeadTimeB"]),
+             ("RPM, MAP and TPS compensation", ["nodeInjAuxRpmLegacy", "nodeInjAuxMap", "nodeInjAuxTps"]),
+             ("Individual cylinder trim", ["nodeInjCylinderTrimRpm", "nodeInjCylinderTrimMap"]),
+             ("Gear compensation", ["nodeInjGearEnrichTable", "nodeInjGearChangeEnrichConfig"])],
+    "Ignition": [("Overall trim and limits", ["nodeIgnOverAllTrim", "nodeIgnMinMaxLimits"]),
+                 ("MAP and TPS compensation", ["nodeIgnAuxMapLegacy", "nodeIgnAuxTpsLegacy", "nodeIgnAuxMap", "nodeIgnAuxTps"]),
+                 ("Temperature compensation", ["nodeIgnAuxEngineTemp", "nodeIgnAuxAirTemp"]),
+                 ("Rotary timing split", ["nodeIgnRotaryTimeSplitMap", "nodeIgnRotaryTimeSplitTps"]),
+                 ("Gear compensation", ["nodeIgnGearRetardTable", "nodeIgnGearChangeRetardConfig"])],
+    "Idle": [("Idle speed control", ["nodeFuncIdle", "nodeInjTpsIdle"])],
+    "Engine": [("RPM and cam sync signals", ["nodeConfigRpmSignal", "nodeConfigCamSyncSignal"]),
+               ("Ignition coil dwell", ["nodeConfigDwellConfig", "nodeConfigDwell"])],
+    "Boost": [("Boost activated outputs", ["nodeFuncMapOut1", "nodeFuncMapOut2"])],
+    "Cooling and pumps": [("Fans and pumps", ["nodeFuncEletro_1", "nodeFuncEletro_2", "nodeFuncWaterPump_1", "nodeFuncAcOut",
+                                              "nodeFuncFuelPump", "nodeFuncAuxPump"]),
+                          ("Starter, relay and lights", ["nodeFuncStarterButton", "nodeFuncMainRelayCtrl", "nodeFuncSignalization",
+                                                         "nodeFuncServoBrake"])],
+    "Transmission": [("Gear change", ["nodeFuncGearController", "nodeFuncBlip"])],
+    "Traction and launch": [("Launch", ["nodeLaunchOptionsTwoStep", "nodeLaunchOptionsTwoStepSpool", "nodeLaunchOptionsThreeStep",
+                                        "nodeLaunchOptionsBurnout"]),
+                            ("Time based cylinder trim", ["nodeIgnCylinderTrimTime", "nodeInjCylinderTrimTime"])],
+    "Sensors and inputs": [("Wheel speed", ["nodeSensorsInTractionType", "nodeSensorsInSpeedFront", "nodeSensorsInSpeedRear"]),
+                           ("Shaft and turbo speed", ["nodeSensorsInDriveShaft", "nodeSensorsInInputShaft", "nodeSensorsInIntermedInputShaft",
+                                                      "nodeSensorsFlyWheelRpm", "nodeSensorsBoostRPM"]),
+                           ("Gear detection and shifters", ["nodeSensorsInGearDetect", "nodeSensorsInShifterPosition", "nodeSensorsInPaddleShift"]),
+                           ("Fuel flow and consumption", ["nodeSensorsInFuelFlow", "nodeSensorsFuelTankCapacity"])],
+    "Display and logging": [("Dash, lights and sounds", ["nodeInterfaceDashBoard600", "nodeInterfaceStartupDash", "nodeInterfaceLighting",
+                                                         "nodeInterfaceLeds", "nodeInterfaceSounds"])],
+}
+OURS = "our:"               # the key of a page put together here begins so; FT Manager's keys begin "node"
 LEFT_OUT = ("nodeDiagnostic", "nodeConfigWiringDiagram")    # FT Manager's own panels and pictures: nothing of a tune
 MAP_OPTIONS = "nodeConfigMapOptions"                        # FT Manager's screen with one switch for each feature
 VALUES = ("check", "radio", "number", "choice", "text")
@@ -95,11 +136,13 @@ def data():
                 found = json.load(fh)
             found["parent"] = {}
             found["top"] = {}
+            found["children"] = {}
 
             def walk(entries, parent, top):
                 for name, children in entries:
                     found["parent"][name] = parent
                     found["top"][name] = top or name
+                    found["children"].setdefault(parent, []).append(name)
                     walk(children, name, top or name)
 
             walk(found["menu"], None, None)
@@ -187,6 +230,7 @@ class View:
         self.tune, self.compat, self.show_off = tune, compat, show_off
         self.found = data()
         self._settings, self._shown = {}, {}
+        self._menus, self._together = {}, {}           # the list worked out, and the pages put together in it
         self.kinds = catalog.tables(compat) if compat is not None else {}
         self.by_path = {kind.path: kind for kind in self.kinds.values()}
         # A table FT Manager shows through no entry and no grid read here goes with the first entry of its menu that
@@ -408,12 +452,121 @@ class View:
             return False
         return any(self.raw(path) is not None for path in self.found["settings_of"].get(key, []))
 
+    def _cells(self, parameter):
+        """How many cells a table has in this tune; 0 where that is not known."""
+        if self.tune is None:
+            return 0
+        try:
+            table = self.tune.table(parameter)
+        except (KeyError, ValueError):
+            return 0
+        return len(table.rows) * len(table.columns) if table is not None else 0
+
+    def page_tables(self, entry, table_state):
+        """The tables of an entry's page: its own and those of the entries under it that have no page of their own,
+        each {"parameter", "title", "off", "why", "on_page": it is on the page and not an entry of the list,
+        "drawn": it is drawn there (it is on the page and in use)}. A page holds its small tables, and a large one
+        when it is its only table; a feature with more than MOST_TABLES small tables in use keeps them all as entries."""
+        found, seen = [], set()
+
+        def walk(at):
+            for kind in self._tables_of(at):
+                if kind.parameter not in seen:
+                    seen.add(kind.parameter)
+                    state = table_state(kind)
+                    off = self.shown(at) is False or state["in_use"] is False
+                    found.append({"parameter": kind.parameter, "title": kind.title, "off": off,
+                                  "why": (state["why"] or self.why_not(at)) if off else None})
+            for child in self.found["children"].get(at, []):
+                if not child.startswith(LEFT_OUT) and not self._has_page(child):
+                    walk(child)
+
+        walk(entry)
+        small = [table for table in found if self._cells(table["parameter"]) <= SMALL_TABLE]
+        fits = sum(1 for table in small if not table["off"]) <= MOST_TABLES
+        for table in found:
+            table["on_page"] = fits and (table in small or len(found) == 1)
+            table["drawn"] = table["on_page"] and not table["off"]
+        return found
+
+    def _gathered(self, listed, table_state):
+        """An entry of the list with a page: the tables its page holds are taken out of what is under it."""
+        if listed.get("page"):
+            on_page = {table["parameter"]: table for table in self.page_tables(listed["id"], table_state) if table["on_page"]}
+
+            def tables_alone(item):
+                """The tables an entry under the page stands for, if it is nothing but tables; else None."""
+                if item.get("page") or not item.get("items"):
+                    return [item["table"]] if item.get("table") is not None and not item.get("page") else None
+                found = []
+                for inner in item["items"]:
+                    tables = tables_alone(inner)
+                    if tables is None:
+                        return None
+                    found += tables
+                return found
+
+            kept = [inner for inner in listed.get("items", [])
+                    if tables_alone(inner) is None or not set(tables_alone(inner)) <= set(on_page)]
+            if on_page:
+                listed["tables"] = [dict({"table": number, "name": table["title"], "off": table["off"]},
+                                         **({"why": table["why"]} if table["off"] else {})) for number, table in on_page.items()]
+            if kept:
+                listed["items"] = kept
+            else:
+                listed.pop("items", None)
+        for inner in listed.get("items", []):
+            self._gathered(inner, table_state)
+        return listed
+
+    def _fields(self, entry, table_state):
+        page = self.page(entry, table_state)
+
+        def count(blocks):
+            return sum(len(block["rows"]) + bool(block.get("switch")) + count(block.get("blocks", [])) for block in blocks)
+        return count(page["blocks"]) if page else 0
+
+    def _together_in(self, heading, items, table_state):
+        """The entries of one heading, those that are set up together put on one page (TOGETHER) where that page
+        stays short: no entry of theirs holds anything of its own, and what of them is in use has at most
+        MOST_FIELDS fields and MOST_TABLES tables."""
+        for name, members in TOGETHER.get(heading, []):
+            by_id = {item["id"]: item for item in items}
+            parts = [by_id[member] for member in members if member in by_id and not by_id[member].get("items")]
+            if len(parts) < 2:
+                continue
+            tables = [table for part in parts for table in
+                      ([{"table": part["table"], "name": part["name"], "off": part["off"]}] if part.get("table") is not None
+                       else part.get("tables", []))]
+            used = [part for part in parts if not part["off"]]
+            if sum(self._fields(part["id"], table_state) for part in used if part.get("page")) > MOST_FIELDS or \
+                    sum(1 for table in tables if not table["off"]) > MOST_TABLES:
+                continue
+            key = OURS + re.sub(r"[^a-z0-9]+", "-", ("%s %s" % (heading, name)).lower()).strip("-")
+            together = {"id": key, "name": name, "off": not used, "page": True, "tables": tables,
+                        "parts": [{"id": part["id"], "name": part["name"], "off": part["off"]} for part in parts]}
+            if not used:
+                together["why"] = parts[0].get("why")
+            self._together[key] = {"name": name, "heading": heading, "parts": [part["id"] for part in parts]}
+            at = items.index(parts[0])
+            items[at:at + 1] = [together]
+            for part in parts[1:]:
+                items.remove(part)
+        return items
+
     def menu(self, table_state):
         """The list for the page: [{"name": heading, "items": [...]}]. An item is {"id", "name", "off", "why",
-        "page": it has a page of settings, "table": the table it shows, "items": what is under it}.
-        ``table_state(kind)`` says of a table {"in_use", "why"}."""
+        "page": it has a page of settings, "table": the table it shows, "tables": those drawn on its page
+        [{"table", "name", "off"}], "parts": the entries a page of ours puts together [{"id", "name", "off"}],
+        "items": what is under it}. ``table_state(kind)`` says of a table {"in_use", "why"}."""
         if self.found is None:
             return []
+        key = getattr(table_state, "__func__", table_state)
+        if key not in self._menus:
+            self._menus[key] = self._menu(table_state)
+        return self._menus[key]
+
+    def _menu(self, table_state):
         names, headings = self.found["names"], {heading: [] for heading in HEADINGS}
 
         def item(entry, children):
@@ -459,8 +612,8 @@ class View:
                 for at, deeper in placed:
                     found = item(at, deeper)
                     if found is not None and self._heading(at) in headings:
-                        headings[self._heading(at)].append(found)
-        return [{"name": heading, "items": items} for heading, items in headings.items() if items]
+                        headings[self._heading(at)].append(self._gathered(found, table_state))
+        return [{"name": heading, "items": self._together_in(heading, items, table_state)} for heading, items in headings.items() if items]
 
     # ---- a page ----------------------------------------------------------------------------------------
 
@@ -504,21 +657,23 @@ class View:
         return self.found["feature_names"]
 
     def page(self, entry, table_state):
-        """One entry's page: {"id", "name", "heading", "off", "why", "switch", "blocks", "tables"}; None if it has none."""
+        """One entry's page: {"id", "name", "heading", "off", "why", "switch", "blocks", "tables"} (see page_tables);
+        a page of ours that puts several entries together has their pages as "parts" and nothing of its own. None if
+        there is no such page."""
+        if self.found is not None and entry.startswith(OURS):
+            self.menu(table_state)
+            together = self._together.get(entry)
+            parts = [found for found in (self.page(part, table_state) for part in together["parts"]) if found] if together else []
+            if not parts:
+                return None
+            off = all(part["off"] for part in parts)
+            return {"id": entry, "name": together["name"], "heading": together["heading"], "off": off,
+                    "why": parts[0]["why"] if off else None, "switch": None, "blocks": [], "tables": [], "parts": parts}
         if self.found is None or entry not in self.found["names"] and entry not in self.found["opens"]:
             return None
         key = self.found["opens"].get(entry)
         blocks = self._blocks(key, entry == MAP_OPTIONS) if key else []
-        tables, seen = [], set()
-        below = [entry] + [name for name, parent in self.found["parent"].items() if parent == entry]
-        for at in below:
-            for kind in self._tables_of(at):
-                if kind.parameter not in seen:
-                    seen.add(kind.parameter)
-                    state = table_state(kind)
-                    off = self.shown(at) is False or state["in_use"] is False
-                    tables.append({"parameter": kind.parameter, "title": kind.title, "off": off,
-                                   "why": (state["why"] or self.why_not(at)) if off else None})
+        tables = self.page_tables(entry, table_state)
         if not blocks and not tables:
             return None
         off = self.shown(entry) is False

@@ -32,7 +32,9 @@ function menuOf(info) {
  *  and what the filter does not match. Null if nothing of it is left. */
 function listed(item, filter, offToo, above) {
   if (item.off && !offToo) return null;
-  const hit = !filter || matches(filter, [item.name, above || ''], item.off ? ['off'] : []);
+  // a page is found by what is on it too: the tables drawn there, and the entries of FT Manager it puts together
+  const on = [...(item.tables || []), ...(item.parts || [])].filter((thing) => offToo || !thing.off).map((thing) => thing.name);
+  const hit = !filter || matches(filter, [item.name, above || '', ...on], item.off ? ['off'] : []);
   const under = (item.items || []).map((inner) => listed(inner, hit ? '' : filter, offToo, item.name)).filter(Boolean);
   const own = item.table != null || item.page;
   if (!under.length && !(own && hit)) return null;
@@ -42,8 +44,28 @@ function listed(item, filter, offToo, above) {
 /** How many things to open an entry holds: its page, its table, and those of what is under it. */
 const count = (item) => (item.shown && (item.page || item.table != null) ? 1 : 0) + item.items.reduce((sum, inner) => sum + count(inner), 0);
 
-const holdsCurrent = (item) => (item.table != null && item.table === app.parameter && app.entry == null) ||
+/** Whether an entry of the list stands for a table: its own, or one its page holds. */
+export const holdsTable = (item, parameter) => item.table === parameter || (item.tables || []).some((table) => table.table === parameter);
+
+const holdsCurrent = (item) => (app.entry == null && app.parameter != null && holdsTable(item, app.parameter)) ||
   (item.page && item.id === app.entry) || item.items.some(holdsCurrent);
+
+/** The page that draws a table, if one does (a table that is off is not drawn: it is opened on its own). */
+export function pageOf(parameter) {
+  const walk = (items) => {
+    for (const item of items) {
+      if (item.page && (item.tables || []).some((table) => table.table === parameter && !table.off)) return item.id;
+      const found = walk(item.items || []);
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const heading of app.info ? menuOf(app.info) : []) {
+    const found = walk(heading.items);
+    if (found) return found;
+  }
+  return null;
+}
 
 function leaf(item, label) {
   const here = item.table != null ? item.table === app.parameter && app.entry == null : item.id === app.entry;
@@ -99,8 +121,8 @@ export function markCurrentTable() {
   buildTableList();
 }
 
-/** Clear the stage: whatever was on it (a table, a page of settings) is taken down. */
-export function clearStage() {
+/** Take down the table that is drawn, wherever it is: alone on the stage or in a card of a page. */
+export function clearTable() {
   app.trail = [];
   app.track = false;
   app.geometry = null;
@@ -110,6 +132,15 @@ export function clearStage() {
   $('cursor').setAttribute('visibility', 'hidden');
   $('trail').innerHTML = '';
   $('table-readout').textContent = '';
+  $('grid-wrap').hidden = $('table-tools').hidden = $('cell-tools').hidden = true;
+  $('grid-wrap').classList.remove('unused');
+  hideTooltip();
+}
+
+/** Clear the stage: whatever was on it (a table, a page of settings) is taken down. */
+export function clearStage() {
+  undock();
+  clearTable();
   $('table-crumb').textContent = '';
   $('table-note').hidden = true;
   $('table-sub').hidden = true;                       // only a page of settings has a line under its name
@@ -117,14 +148,54 @@ export function clearStage() {
   $('table-title').removeAttribute('title');
   $('table-help').hidden = true;
   $('table-help').open = false;
-  $('grid-wrap').hidden = $('table-tools').hidden = $('cell-tools').hidden = $('feature-page').hidden = $('table-empty').hidden = true;
-  $('grid-wrap').classList.remove('unused');
-  hideTooltip();
+  $('feature-page').hidden = $('table-empty').hidden = true;
+}
+
+// ---- a table on a page ------------------------------------------------------------------------------------------
+// A page draws its tables in cards. One of them at a time is the table: drawn by the code that draws a table alone,
+// with everything that works on one (choosing cells, the tools, the live mark). The others show a copy of how it
+// was drawn, which a press turns into the table.
+
+/** Draw the table into a card of the page from now on. */
+export function dock(card) {
+  card.querySelector('.t-slot').replaceChildren($('grid-wrap'));
+  app.card = card;
+}
+
+/** The table goes back to the stage, to be drawn there alone. */
+export function undock() {
+  if (!app.card) return;
+  $('feature-page').before($('grid-wrap'));
+  app.card = null;
+}
+
+/** The card the table is drawn in keeps a copy of how it looks, without what belongs to the table being worked on. */
+export function leaveCopy() {
+  const wrap = $('grid-wrap'), copy = wrap.cloneNode(true);
+  for (const node of copy.querySelectorAll('.overlay, #lines-now, #lines-dot')) node.remove();     // the live mark
+  for (const node of [copy, ...copy.querySelectorAll('[id]')]) node.removeAttribute('id');
+  for (const node of copy.querySelectorAll('.sel, .hover, th.now')) node.classList.remove('sel', 'hover', 'now');
+  const drawn = wrap.querySelector('canvas'), into = copy.querySelector('canvas');
+  if (drawn && into && !drawn.hidden && drawn.width) {        // a canvas is copied blank: what it shows is drawn again
+    into.width = drawn.width;
+    into.height = drawn.height;
+    into.getContext('2d').drawImage(drawn, 0, 0);
+  }
+  copy.inert = true;
+  copy.classList.add('copy');
+  wrap.before(copy);
+}
+
+/** What a table's rows, columns and cells are, in FT Manager's words. */
+export function axesOf(table) {
+  const axis = (name, unit) => (name ? `${name}${unit && unit.toLowerCase() !== name.toLowerCase() ? ` (${unit})` : ''}` : unit || '');
+  return [table.rows.length > 1 ? `rows: ${axis(table.row_name, table.row_unit)}` : '', `columns: ${axis(table.column_name, table.column_unit)}`,
+    `cells: ${axis(table.value_name, table.value_unit)}`].filter((part) => !/: $/.test(part)).join(' · ');
 }
 
 export async function showTable(parameter, fresh = false) {
   if (parameter !== app.parameter) dropPick();           // chosen cells belong to the table they were chosen in
-  if (parameter !== app.parameter || app.entry != null) openTo((item) => item.table === parameter);
+  if (parameter !== app.parameter || app.entry != null) openTo((item) => holdsTable(item, parameter));
   app.parameter = parameter;
   app.entry = null;
   app.page = null;
@@ -140,8 +211,9 @@ export async function showTable(parameter, fresh = false) {
     working.count -= 1;
     if (!working.count) $('busy').hidden = true;
   }
-  if (app.parameter !== parameter) return;           // another table was picked meanwhile
+  if (app.parameter !== parameter || app.entry != null) return;           // another table or a page was picked meanwhile
   app.table = table;
+  undock();                                          // (from a card of the page that was on screen)
   renderTable(problem);
 }
 
@@ -174,6 +246,23 @@ export function placeOf(holds) {
   return null;
 }
 
+/** Where a table alone on the stage sits in the list: the entries above it, and the page that holds it, if one does. */
+function tablePlace(parameter) {
+  const walk = (items, path) => {
+    for (const item of items) {
+      if (holdsTable(item, parameter)) return item.table === parameter ? path : [...path, item];
+      const found = item.items ? walk(item.items, [...path, item]) : null;
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const heading of app.info ? menuOf(app.info) : []) {
+    const above = walk(heading.items, []);
+    if (above) return { heading: heading.name, above };
+  }
+  return null;
+}
+
 /** The table on screen the way it is drawn: as stored, or with its axes swapped. */
 export function shapeOf(table, swapped) {
   if (!swapped) {
@@ -190,9 +279,10 @@ export function canChange() {
 }
 
 export function renderTable(problem = null) {
-  const table = app.table;
-  clearStage();
+  const table = app.table, inCard = Boolean(app.card);       // in a card of a page, the page has the stage's head
+  if (inCard) clearTable(); else clearStage();
   if (!table || !table.rows.length || !table.columns.length) {
+    if (inCard) return;                                      // (the page says so in the card)
     const nothing = app.info && app.info.tables.length ? 'Pick a table on the left.' : 'Tables appear here once a unit answers or a tune file is open.';
     $('table-empty').hidden = false;
     $('table-empty').textContent = problem || (table ? 'This table is empty in this tune.' : nothing);
@@ -245,21 +335,20 @@ export function renderTable(problem = null) {
     $('grid').innerHTML = `${html}</tbody>`;
   }
 
-  const place = placeOf((item) => item.table === table.parameter);
-  const above = place ? place.above.map((item) => (item.page ? `<a href="#page/${encodeURIComponent(item.id)}">${esc(item.name)}</a>` : esc(item.name))) : [];
-  $('table-crumb').innerHTML = place ? [esc(place.heading), ...above].join(' \u203a ') : esc(listed.group || '');
+  const place = inCard ? null : tablePlace(table.parameter);
   const off = listed.in_use === false;
-  $('table-title').innerHTML = `${esc(table.title)}${off ? TAGS.off(listed.why) : ''}`;
-  $('table-title').title = `${table.key}, parameter ${table.parameter}`;      // FuelTech's internal name, on hover
-  // what the rows, the columns and the cells are, in FT Manager's words
-  const axis = (name, unit) => (name ? `${name}${unit && unit.toLowerCase() !== name.toLowerCase() ? ` (${unit})` : ''}` : unit || '');
-  const told = [table.rows.length > 1 ? `rows: ${axis(table.row_name, table.row_unit)}` : '', `columns: ${axis(table.column_name, table.column_unit)}`,
-    `cells: ${axis(table.value_name, table.value_unit)}`].filter((part) => !/: $/.test(part));
-  $('table-sub').hidden = !told.length;
-  $('table-sub').textContent = told.join(' \u00b7 ');
-  if (off) {
-    $('table-note').textContent = `${listed.why || 'Not in use in this tune.'} ${prefs().edit_off ? 'It can be changed all the same, as the preferences say.' : 'It is shown as it is and is not changed from here.'}`;
-    $('table-note').hidden = false;
+  if (!inCard) {
+    const above = place ? place.above.map((item) => (item.page ? `<a href="#page/${encodeURIComponent(item.id)}">${esc(item.name)}</a>` : esc(item.name))) : [];
+    $('table-crumb').innerHTML = place ? [esc(place.heading), ...above].join(' \u203a ') : esc(listed.group || '');
+    $('table-title').innerHTML = `${esc(table.title)}${off ? TAGS.off(listed.why) : ''}`;
+    $('table-title').title = `${table.key}, parameter ${table.parameter}`;      // FuelTech's internal name, on hover
+    const told = axesOf(table);                 // what the rows, the columns and the cells are, in FT Manager's words
+    $('table-sub').hidden = !told;
+    $('table-sub').textContent = told;
+    if (off) {
+      $('table-note').textContent = `${listed.why || 'Not in use in this tune.'} ${prefs().edit_off ? 'It can be changed all the same, as the preferences say.' : 'It is shown as it is and is not changed from here.'}`;
+      $('table-note').hidden = false;
+    }
   }
   $('grid-wrap').classList.toggle('unused', off);
   const lines = on.lines && !curve && !on.grid && !on.surface;       // only then does the scale stand for the rows
@@ -269,12 +358,16 @@ export function renderTable(problem = null) {
   const steps = lines ? [0, 0.25, 0.5, 0.75, 1].map((share) => `rgb(${ordinalColour(share, dark).join(',')})`) : HEAT;
   $('scale-ramp').style.background = `linear-gradient(to right, ${steps.join(', ')})`;
   $('table-scale').style.visibility = span === 0 && !lines ? 'hidden' : 'visible';      // kept in place, so nothing shifts
-  const home = place && place.above.length ? place.above[0] : null;      // the entry whose help page tells about this table
-  $('table-help').hidden = !home;
-  $('table-help').dataset.item = home ? home.id : '';
-  $('table-help').querySelector('div').innerHTML = '';
-  $('table-swap').hidden = curve;
-  $('table-view').hidden = curve;
+  if (!inCard) {                              // on a page, the page has the help texts
+    const home = place && place.above.length ? place.above[0] : null;    // the entry whose help page tells about this table
+    $('table-help').hidden = !home;
+    $('table-help').dataset.item = home ? home.id : '';
+    $('table-help').querySelector('div').innerHTML = '';
+  }
+  // on a page these are for all of its tables: there whenever one of them has rows and columns
+  const flat = inCard ? !app.cardsTurn : curve;
+  $('table-swap').hidden = flat;
+  $('table-view').hidden = flat;
   for (const button of $('table-view').children) button.setAttribute('aria-pressed', String(app.views.has(button.dataset.mode)));
   $('table-reload').hidden = app.info.source === 'file' || Boolean(app.info.viewing);
   $('grid-wrap').hidden = $('table-tools').hidden = false;
@@ -358,6 +451,7 @@ export function fitColumns() {
 export function fitRows() {
   const rows = app.shape && app.on.grid ? app.shape.rows.length + 1 : 0;
   if (!rows) return;
+  if (app.card) { $('grid').style.setProperty('--row', '26px'); return; }      // on a page, among others: rows of one height
   const wrap = $('grid-wrap'), stage = wrap.parentElement;
   const others = [...stage.children].filter((child) => child !== wrap && !child.hidden)
     .reduce((sum, child) => sum + child.offsetHeight + 12, 0);
@@ -445,7 +539,7 @@ export function paintCursor() {
   const channel = (id) => app.channels.get(id) || { decimals: 0, unit: '' };
   const rowChannel = channel(shape.rowChannel), columnChannel = channel(shape.columnChannel);
   $('table-readout').innerHTML = `<span class="key"></span>Engine now at <b>${withUnit(fmt(rowValue, rowChannel.decimals), rowChannel.unit)}</b> and ` +
-    `<b>${withUnit(fmt(columnValue, columnChannel.decimals), columnChannel.unit)}</b>: this table gives ` +
+    `<b>${withUnit(fmt(columnValue, columnChannel.decimals), columnChannel.unit)}</b>: ${app.card ? esc(table.title) : 'this table'} gives ` +
     `<b>${withUnit(fmt(value, table.decimals), table.value_unit)}</b> there`;
 }
 

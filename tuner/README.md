@@ -52,6 +52,15 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   Main holds the main tables and "Features" (FT Manager's Map options), the page that switches each
   feature on or off.
   An entry with more than one thing under it folds; one that holds a single thing opens it directly.
+  Fewer entries than FT Manager has: a feature's settings and its tables are one page (FT Manager opens each
+  table on a screen of its own), and small features that are set up or tuned together are one page of ours,
+  each under its own name with FT Manager's blocks: "Fans and pumps" (the thermatic fans, the fuel pump, the cold
+  start pump), "Starting" (prime pulse, engine start, post start enrichment), "Temperature compensation", and so
+  on (`TOGETHER` in `fttune/screens.py`). Pages are kept short: a table of more than 100 cells keeps its own entry
+  unless it is its page's only one (the O2 closed loop's 32 by 32 tables, the VVT targets), a feature with more
+  than six small tables in use keeps them as entries (the time based compensations), and a page of ours whose
+  parts in use come to more than 40 fields or six tables is split back into them. The pages put together are
+  this project's choice, not FT Manager's.
 - **What is off**: FT Manager shows an entry of its menu only when the tune uses it: the ignition table
   by MAP or the one by TPS, never both; a feature's pages and tables only while the feature is switched
   on. fttune applies the same rules (read out of FT Manager's code, see "Inside"). What is off is left
@@ -69,8 +78,13 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   and says what it waits for. A change shows at once and is sent in turn; with an ECU each takes a
   second or two, because FuelTech's own code works out the bytes. FT Manager's help text for the page is
   folded away at its bottom; it is FuelTech's wording and not checked.
+  The page's tables in use are drawn under its blocks, one card each, and are changed there as anywhere: one
+  of them is the table worked on (a thin ring), and the tools over the page, the keys and the live mark are its;
+  a press on another makes that one the table, and goes on to the cell or curve point pressed. Grid, Lines, 3D
+  and Swap axes are for all of the page's tables, and Read again reads them all.
 - **Search** (⌘K on a Mac, Ctrl+K elsewhere, or /) looks through tables, pages, settings (by FT Manager's
-  labels), live values, logs and FT Manager's help texts at once.
+  labels), live values, logs and FT Manager's help texts at once. A page that puts several entries together
+  is found by the words of each of them, and a table on a page opens that page at the table.
 - **A table** can be shown as a grid coloured by value (cool colours for low, hot for high), as lines
   (one per row) or as a 3D surface that turns when dragged. The grid and one of the two charts can be
   shown side by side. In all of them a ring marks where the engine is right now. The grid always shares
@@ -260,7 +274,8 @@ claude mcp add fttune -- ~/personal/ftmanager/tuner/bin/fttune-mcp
 
 Tools that read: `status`, `search`, `list_tables`, `list_pages` and `read_page` (the tune the way FT
 Manager's own screens show it: which settings belong together, what each is called, its choices, and what
-is in use and what is off), `list_features`, `read_feature` (an older view of the same), `read_table`,
+is in use and what is off; the pages are the page's own, and `read_page` of a page that puts several of FT
+Manager's entries together gives each of them under `parts`), `list_features`, `read_feature` (an older view of the same), `read_table`,
 `live_values`, `sample_live`, `live_on_table` (where on a table the engine has been in the last seconds, and
 what lambda or another channel read in each cell: one call, for reacting while driving), `list_channels`,
 `list_logs`, `read_log`, `log_readings`, `log_on_table` (the same from a log) and `edit_status`.

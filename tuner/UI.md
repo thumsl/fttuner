@@ -29,6 +29,15 @@ than once; a change to the page keeps all of them.
   entry counts everything under it, pages too.
 - Headings of ours in place of FT Manager's "Other functions". "Main" comes first, with the main tables and
   "Features (Map options)", the page that switches features on; Idle is a heading of its own.
+- Few entries, each worth opening. A feature is one page: its settings and its tables together, never "Settings"
+  beside an entry for each table. Small features that are set up or tuned together are one page of ours (fans and
+  the fuel pump; prime pulse, engine start and post start), each part under its own name with FT Manager's blocks
+  (`TOGETHER` in `screens.py`).
+- A page stays short: a table of more than 100 cells keeps its own entry unless it is the page's only table; a
+  feature with more than six small tables in use keeps them as entries; a page of ours holds at most 40 fields
+  and six tables in use, or its parts are listed apart again. The main tables are always alone.
+- The search finds a page by the words of everything on it: the names of its parts and tables, its settings,
+  FT Manager's help for each part. A table on a page is found as itself and opens the page at it.
 
 ## Pages of settings
 
@@ -47,6 +56,10 @@ than once; a change to the page keeps all of them.
   block, as low as it reaches; a long note is cut to two lines, its tip holds the whole.
 - A tip is the page's own (`data-tip`, `tips.js`), not the browser's `title`; what still has a `title` moves
   over when it is next touched.
+- A page draws its tables under its blocks, one card each, with rows of one height. One of them is the table
+  worked on (a quiet ring): the tools over the page, the keys and the live mark are its. The others show a copy
+  of how they are drawn, and a press on one makes it the table, going on to the cell or point pressed. A table
+  that is off is not drawn: with the preferences it is a button that opens it alone.
 
 ## Tables
 

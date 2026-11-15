@@ -3,8 +3,8 @@
 
 import { $, api, app, isDark, PAGE, readColours, store } from './core.js';
 import { paintNumbers, refresh, renderConnection } from './connection.js';
-import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
-import { showPage, wirePages } from './pages.js';
+import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, pageOf, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
+import { renderPage, showPage, wirePages } from './pages.js';
 import { wireTips } from './tips.js';
 import { wireDialogs } from './dialogs.js';
 import { openScope, wireScope } from './scope.js';
@@ -27,7 +27,7 @@ export function paint() {
     const frame = app.frame, table = app.table;
     if (table && table.slot != null && frame && frame.slot != null && frame.slot !== table.slot && !app.switching) {
       app.switching = true;                              // another map was selected on the unit: show its table
-      showTable(app.parameter).finally(() => { app.switching = false; });
+      (app.entry != null ? showPage(app.entry) : showTable(app.parameter)).finally(() => { app.switching = false; });
     }
   }
   if (app.view === 'live') paintTiles(app.frames % 3 === 0);
@@ -52,8 +52,13 @@ export function listen() {
 
 // ---- views, theme, start -------------------------------------------------------------------------
 
+/** Draw again what is on screen: a page with the tables it draws, or a table alone. */
+export function redraw() {
+  if (app.entry != null) { if (app.page) renderPage(true); } else renderTable();
+}
+
 export function route() {
-  const [name, argument] = window.location.hash.slice(1).split('/');
+  const [name, argument, focus] = window.location.hash.slice(1).split('/');
   app.view = name === 'page' || name === 'feature' ? 'tables' : ['tables', 'live', 'logs', 'scope', 'dash'].includes(name) ? name : 'tables';
   for (const view of ['tables', 'live', 'logs', 'scope', 'dash']) $(`view-${view}`).hidden = view !== app.view;
   document.body.dataset.view = app.view;                 // (the row of main values is left out where the page shows them itself)
@@ -62,10 +67,15 @@ export function route() {
     if (link.dataset.view === app.view) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   }
   if (app.view === 'tables' && app.info && name === 'page') {
-    showPage(decodeURIComponent(argument || ''));
+    showPage(decodeURIComponent(argument || ''), focus ? Number(focus) : null);
   } else if (app.view === 'tables' && app.info) {
     const listed = app.info.tables;
     const asked = Number(argument);
+    const home = argument ? pageOf(asked) : null;
+    if (home) {                                          // a table its page draws is looked at there, among the others
+      window.location.replace(`#page/${encodeURIComponent(home)}/${asked}`);
+      return;
+    }
     const parameter = listed.some((t) => t.parameter === asked) ? asked : app.parameter != null ? app.parameter : listed.length ? listed[0].parameter : null;
     if (parameter == null) { app.table = null; renderTable(); }
     else if (parameter !== app.parameter || !app.table) showTable(parameter);
@@ -88,7 +98,7 @@ export function route() {
 export function themeChanged() {
   $('theme').textContent = isDark() ? 'Light' : 'Dark';
   readColours();
-  if (app.table) renderTable();
+  if (app.entry != null || app.table) redraw();
   if (app.view === 'live') paintTiles(true);
   drawStrips();
 }
@@ -115,7 +125,8 @@ export async function start() {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeChanged);
   window.addEventListener('hashchange', route);
   window.addEventListener('resize', () => {
-    if (app.table && (app.on.lines || app.on.surface)) renderTable(); else { fitColumns(); fitRows(); measureGrid(); }
+    if (app.entry != null && app.cards.size) redraw();       // the tables of a page: each drawn to its new width
+    else if (app.table && (app.on.lines || app.on.surface)) renderTable(); else { fitColumns(); fitRows(); measureGrid(); }
     if (app.view === 'logs' && logs.summary) fetchLogSeries();
   });
   wireLogs();
@@ -204,7 +215,7 @@ export async function start() {
       app.views.add(view);
     }
     store.set('fttune-table-views', JSON.stringify([...app.views]));
-    renderTable();
+    redraw();
   });
   $('tune-close').addEventListener('click', () => menuAct('close-tune'));
   $('divider').addEventListener('mousedown', (event) => {      // drag the line between table and chart
@@ -252,9 +263,9 @@ export async function start() {
   $('table-swap').addEventListener('click', () => {
     app.swapped = !app.swapped;
     store.set('fttune-swapped', app.swapped ? '1' : '0');
-    renderTable();
+    redraw();
   });
-  $('table-reload').addEventListener('click', () => showTable(app.parameter, true));
+  $('table-reload').addEventListener('click', () => (app.entry != null ? showPage(app.entry, null, true) : showTable(app.parameter, true)));
   for (const id of ['grid', 'curve']) {
     $(id).addEventListener('mousemove', showTooltip);
     $(id).addEventListener('mouseleave', hideTooltip);

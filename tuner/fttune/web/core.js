@@ -51,6 +51,9 @@ export const app = {
   on: {},                       // which of them the table on screen is drawn in
   entry: null,                  // the entry of the list whose page of settings is on screen, if one is
   page: null,                   // that page, as the app gave it
+  cards: new Map(),             // the tables that page draws: parameter -> table (null where it could not be read)
+  card: null,                   // the card of the page the table on screen is drawn in (the others show copies)
+  cardsTurn: false,             // whether a table of the page has rows and columns (then its axes can be swapped)
   openBundles: new Set(),       // entries of the list whose own entries are unfolded
   closedGroups: new Set(),      // headings of the list that are folded away
   gridShown: true,
@@ -68,7 +71,7 @@ export const app = {
 /** What a person chose once (kept by the app, over restarts): see the Preferences. */
 export const prefs = () => (app.info && app.info.prefs) || { show_off: false, edit_off: false, agent_at_start: false, agent_level: 'normal', favourites: [] };
 
-export const PAGE = 2;          // what this page needs of the program behind it (its /api/state says what it gives)
+export const PAGE = 3;          // what this page needs of the program behind it (its /api/state says what it gives)
 
 export const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 

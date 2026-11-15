@@ -858,3 +858,21 @@ body.grabbing, body.grabbing .scope-plot canvas { cursor: grabbing !important; u
 .feature .row.own .field { max-width: none; }
 .feature .row .what:empty { display: none; }
 .feature .row .what:empty + .field { max-width: 100%; }
+
+/* ---- a page that draws its tables, and a page of ours that puts several of FT Manager's entries together -------- */
+.feature .part-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 0 8px; }
+.feature > .part-head:first-child, .feature > .why:first-child + .part-head { margin-top: 2px; }
+.feature .part-head h2 { margin: 0; color: var(--ink-1); font-size: 14px; font-weight: 650; }
+.feature .t-cards { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
+.feature .t-card { min-width: 0; }
+.feature .t-card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0 2px 6px; }
+.feature .t-card h2 { margin: 0; color: var(--ink-1); font-size: 13px; font-weight: 650; }
+.feature .t-card .sub { color: var(--ink-3); font-size: 12px; }
+.feature .t-card .grid-wrap { overflow-x: auto; overflow-y: visible; }
+/* the table worked on has a quiet ring; a copy is drawn as it is, and a press on it makes it the table */
+.feature .t-card.here .grid-wrap:not(.copy) { box-shadow: 0 0 0 1px var(--series-1); }
+.feature .t-slot:has(> .copy) { cursor: cell; }
+.feature .t-card .surface, .feature .t-card .curve.many { height: 300px; }
+.feature .t-card .curve:not(.many) { height: 170px; }
+/* the tools of a table in a narrow window: they wrap within the width, not past it */
+.stage-tools { max-width: 100%; }

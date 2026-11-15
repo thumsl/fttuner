@@ -23,7 +23,7 @@ export async function sendEdit(what, body) {
 export async function afterEdit() {
   await refresh();
   buildTableList();
-  if (app.entry != null && app.parameter == null) await showPage(app.entry);
+  if (app.entry != null) await showPage(app.entry);              // a page, with the tables it draws
   else if (app.parameter != null) await showTable(app.parameter);
 }
 

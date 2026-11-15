@@ -89,13 +89,40 @@ class ViewTest(unittest.TestCase):
             for item in items:
                 if item.get("table") is not None:
                     listed.append(item["table"])
+                listed.extend(table["table"] for table in item.get("tables", []))      # the tables drawn on its page
                 walk(item.get("items", []))
 
         for heading in menu:
             walk(heading["items"])
         self.assertEqual(sorted(listed), sorted(view.kinds))
         idle = next(heading for heading in menu if heading["name"] == "Idle")
-        self.assertEqual([item["name"] for item in idle["items"]], ["Idle speed by TPS table", "Idle speed control", "Idle actuator"])
+        self.assertEqual([item["name"] for item in idle["items"]], ["Idle speed control", "Idle actuator"])
+
+    def test_a_feature_is_one_page_with_its_small_tables_and_keeps_large_ones_as_entries(self):
+        view = self.view()
+        listed = {item["id"]: item for heading in view.menu(view.table_use) for item in heading["items"]}
+        enrichment = listed["nodeInjFastDecayPulse"]           # FT Manager: a screen and two tables of its own
+        self.assertNotIn("items", enrichment)
+        self.assertEqual([(table["table"], table["off"]) for table in enrichment["tables"]], [(48, False), (49, False)])
+        page = view.page("nodeInjFastDecayPulse", view.table_use)
+        self.assertEqual([(table["parameter"], table["drawn"]) for table in page["tables"]], [(48, True), (49, True)])
+        closed_loop = listed["nodeInjClosedLoopConfig"]         # its targets and limits on it, its 32 by 32 tables not
+        self.assertEqual([table["table"] for table in closed_loop["tables"] if not table["off"]], [430, 439, 440, 452])
+        self.assertEqual([item["table"] for item in closed_loop["items"]], [431, 432, 433, 434])
+        self.assertEqual([item["table"] for item in listed["nodeFuncVVTI"]["items"]], [1213, 1214, 1215, 1216])
+        self.assertEqual(len([item for item in listed["nodeLaunchOptionsTimeBased"]["items"] if not item["off"]]), 18)
+
+    def test_small_features_set_up_together_are_one_page_of_parts(self):
+        view = self.view()
+        cooling = next(heading for heading in view.menu(view.table_use) if heading["name"] == "Cooling and pumps")
+        together = cooling["items"][0]
+        self.assertEqual((together["name"], together["page"], together["off"]), ("Fans and pumps", True, False))
+        self.assertEqual([part["name"] for part in together["parts"] if not part["off"]], ["Thermatic fan #1", "Fuel pump"])
+        self.assertEqual([table["table"] for table in together["tables"] if not table["off"]], [957])
+        page = view.page(together["id"], view.table_use)
+        self.assertEqual([(part["id"], part["off"]) for part in page["parts"]][:2], [("nodeFuncEletro_1", False), ("nodeFuncEletro_2", True)])
+        self.assertEqual([table["parameter"] for table in page["parts"][0]["tables"] if table["drawn"]], [957])
+        self.assertIsNone(view.page("our:no-such-page", view.table_use))
 
     def test_idle_page_is_ft_managers_screen_with_blocks_units_and_what_can_be_used(self):
         view = self.view()
@@ -186,7 +213,7 @@ class SessionPagesTest(unittest.TestCase):
 
     def test_state_lists_what_ft_manager_lists_and_says_what_is_off(self):
         state = self.session.state()
-        self.assertEqual(state["page"], 2)
+        self.assertEqual(state["page"], 3)
         tables = {table["parameter"]: table for table in state["tables"]}
         self.assertEqual((tables[IGN_MAP]["in_use"], tables[IGN_TPS]["in_use"]), (True, False))
         main = state["menu"][0]
@@ -217,6 +244,16 @@ class SessionPagesTest(unittest.TestCase):
         found = {result["title"]: result for result in self.session.search("main ignition")}
         self.assertTrue(found["Main ignition table (by TPS)"]["off"])
         self.assertIn("off", found["Main ignition table (by TPS)"]["detail"])
+
+    def test_search_finds_a_page_put_together_by_the_words_of_each_of_its_parts(self):
+        found = {result["title"]: result for result in self.session.search("fuel pump")}
+        self.assertEqual(found["Fans and pumps"]["go"], "#page/our:cooling-and-pumps-fans-and-pumps")
+        found = {result["title"]: result for result in self.session.search("fan #1 pwm")}
+        self.assertEqual(found["Fan #1 PWM by engine temperature"]["go"], "#page/our:cooling-and-pumps-fans-and-pumps/957")
+        found = {result["title"]: result for result in self.session.search("deceleration fuel decay")}
+        self.assertEqual(found["Deceleration fuel decay"]["go"], "#page/nodeInjFastDecayPulse/49")
+        page = self.session.page("our:fuel-starting")
+        self.assertEqual([part["name"] for part in page["parts"]], ["Prime pulse", "Engine start", "Post start enrichment"])
 
     def test_what_a_person_chose_is_kept_in_its_file(self):
         self.session.set_prefs({"show_off": True, "agent_level": "careful", "favourites": [125, 3, 125], "no_such_thing": 1,

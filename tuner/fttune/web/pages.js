@@ -3,26 +3,48 @@
 // changed in place. What FT Manager would not let be used with the tune as it is, is shown as off.
 
 import { $, api, app, esc, prefs } from './core.js';
-import { buildTableList, clearStage, helpHtml, openTo, TAGS } from './tables.js';
-import { afterEdit, dropPick, sendEdit } from './editing.js';
+import { axesOf, buildTableList, clearStage, dock, helpHtml, leaveCopy, openTo, renderTable, TAGS } from './tables.js';
+import { afterEdit, dropPick, pick, pickPress, sendEdit } from './editing.js';
+import { pullStart } from './charts.js';
 import { notify } from './menu.js';
 
 // changes to settings go to the app one after another: each takes it a moment, and the next starts from its result
 const queue = { chain: Promise.resolve(), waiting: 0 };
 
-export async function showPage(entry) {
+/** The parts of a page: the entries of FT Manager a page of ours puts together, or the page itself. */
+const partsOf = (page) => (page.parts ? page.parts.filter((part) => prefs().show_off || !part.off) : [page]);
+
+/** The tables a page draws, in their order. */
+const drawnOf = (page) => partsOf(page).flatMap((part) => part.tables.filter((table) => table.drawn));
+
+/** Show one entry's page, its tables read first so that it is drawn whole at once. ``focus``: the table of it to be at;
+ *  ``fresh``: read its tables from the ECU again. */
+export async function showPage(entry, focus = null, fresh = false) {
   const again = app.entry === entry && app.page;
+  if (!again) {
+    app.parameter = null;
+    app.table = null;
+    dropPick();
+    openTo((item) => item.id === entry && item.page);
+  }
   app.entry = entry;
-  app.parameter = null;
-  app.table = null;
-  dropPick();
-  if (!again) openTo((item) => item.id === entry && item.page);
   buildTableList();
   let page = null;
-  try { page = await api(`/api/page?entry=${encodeURIComponent(entry)}`); } catch { /* said below */ }
-  if (app.entry !== entry || app.parameter != null) return;          // something else was picked meanwhile
+  const tables = new Map();
+  try {
+    page = await api(`/api/page?entry=${encodeURIComponent(entry)}`);
+    const drawn = drawnOf(page);
+    const read = await Promise.all(drawn.map((table) => api(`/api/table?parameter=${table.parameter}${fresh ? '&fresh=1' : ''}`).catch(() => null)));
+    drawn.forEach((table, i) => tables.set(table.parameter, read[i]));
+  } catch { /* said below */ }
+  if (app.entry !== entry) return;                     // something else was picked meanwhile
   app.page = page;
-  renderPage(again);
+  app.cards = tables;
+  if (focus != null && tables.get(focus)) {
+    if (app.parameter !== focus) dropPick();
+    app.parameter = focus;
+  }
+  renderPage(again && focus == null, focus);
 }
 
 const tipped = (text) => (text ? ` data-tip="${esc(text)}"` : '');
@@ -170,16 +192,18 @@ function arrange(sizes, columns) {
 }
 
 function packBlocks(force = false) {
-  const holder = $('feature-page').querySelector('.blocks');
-  if (!holder || !holder.clientWidth) return;
-  const columns = Math.max(1, Math.min(4, Math.floor((holder.clientWidth + GAP) / (COLUMN + GAP))));
+  const holders = [...$('feature-page').querySelectorAll('.blocks')];       // one for each part of the page
+  if (!holders.length || !holders[0].clientWidth) return;
+  const columns = Math.max(1, Math.min(4, Math.floor((holders[0].clientWidth + GAP) / (COLUMN + GAP))));
   if (!force && columns === packing.columns) return;
   packing.columns = columns;
-  const blocks = [...holder.children], placed = arrange(packing.sizes, columns);
-  blocks.forEach((block, index) => {
-    const place = placed[index] || { width: columns, inside: 1 };
-    block.style.gridColumn = `span ${Math.round(TRACKS * place.width / columns)}`;
-    block.style.setProperty('--columns', place.inside);
+  holders.forEach((holder, at) => {
+    const blocks = [...holder.children], placed = arrange(packing.sizes[at] || [], columns);
+    blocks.forEach((block, index) => {
+      const place = placed[index] || { width: columns, inside: 1 };
+      block.style.gridColumn = `span ${Math.round(TRACKS * place.width / columns)}`;
+      block.style.setProperty('--columns', place.inside);
+    });
   });
 }
 
@@ -193,7 +217,91 @@ function fitChoices() {
   tight.forEach((row) => row.classList.add('squeezed'));
 }
 
-export function renderPage(keepPlace = false) {
+/** A table the page draws: its card, which the table is drawn into (or a copy of it, see tables.js). */
+function cardHtml(table) {
+  const read = app.cards.get(table.parameter);
+  const empty = !read ? 'This table could not be read.' : !read.rows.length || !read.columns.length ? 'This table is empty in this tune.' : '';
+  return `<section class="t-card${empty ? ' bare' : ''}" data-parameter="${table.parameter}"><header><h2>${esc(table.title)}</h2>` +
+    `<span class="sub">${esc(read && !empty ? axesOf(read) : '')}</span></header>` +
+    `<div class="t-slot">${empty ? `<p class="hint">${esc(empty)}</p>` : ''}</div></section>`;
+}
+
+/** One part of a page: FT Manager's blocks of one entry, then its tables. ``named``: the page puts several together. */
+function partHtml(part, named, can, state, pageName) {
+  const offToo = prefs().show_off, editOff = prefs().edit_off;
+  let html = '';
+  const flip = part.switch ? rowHtml({ kind: 'switch', label: '', path: part.switch.path, value: String(part.switch.on) }, can, state.edit.why).replace('class="row', 'class="row own') : '';
+  if (named && (part.blocks.length || !part.tables.some((table) => table.drawn)) && (part.name !== pageName || flip || part.off)) {
+    // its name, with its switch where it is a feature: a part with nothing but a table is called by the table's card,
+    // and one that has the page's name and nothing to switch needs no heading under the page's own
+    html += `<div class="part-head"><h2>${esc(part.name)}${part.off ? TAGS.off(part.why) : ''}</h2>${flip}</div>`;
+    if (part.off) html += `<p class="why">${esc(part.why || '')}${editOff ? '' : ' Its settings are shown as they are; they are changed once it is on.'}</p>`;
+  } else if (!named && (part.switch || part.off)) {
+    // the feature's own switch (FT Manager keeps it on its "Map options" screen): here too, so that it is switched on where it is
+    html += `<div class="feature-switch${part.off ? ' off' : ''}"><span>${part.off ? `<b>Off.</b> ${esc(part.why || '')}` : '<b>On</b> in this tune.'}` +
+      `${part.off && !editOff ? ' Its settings are shown as they are; they are changed once it is on.' : ''}</span>${flip}</div>`;
+  }
+  const partCan = can && (editOff || !part.off);
+  if (part.blocks.length) {
+    html += `<div class="blocks">${part.blocks.map((block) => blockHtml(block, partCan, part.off ? part.why : '')).join('')}</div>`;
+    packing.sizes.push(part.blocks.map(weigh));
+  }
+  const drawn = part.tables.filter((table) => table.drawn && app.cards.has(table.parameter));
+  if (drawn.length) html += `<div class="t-cards">${drawn.map(cardHtml).join('')}</div>`;
+  const other = part.tables.filter((table) => !drawn.includes(table) && (offToo || !table.off));
+  if (other.length) {
+    html += `${drawn.length ? '' : '<h2 class="part">Tables</h2>'}<div class="cards">${other.map((table) =>
+      `<button type="button" data-parameter="${table.parameter}"${table.off ? ' class="unused"' : ''}${tipped(table.off ? table.why : '')}>${esc(table.title)}${table.off ? TAGS.off(table.why) : ''}</button>`).join('')}</div>`;
+  }
+  const left = part.tables.filter((table) => table.off && !offToo).length;
+  if (left) html += `<p class="hint">${left} table${left === 1 ? '' : 's'} of this page ${left === 1 ? 'is' : 'are'} not in use with the tune as it is, and left out.</p>`;
+  return html;
+}
+
+/** Draw every table of the page into its card: each in turn, leaving a copy, and the one worked on last. */
+function drawCards(focus) {
+  const box = $('feature-page');
+  const cards = [...box.querySelectorAll('.t-card:not(.bare)')];
+  app.cardsTurn = cards.some((card) => app.cards.get(Number(card.dataset.parameter)).rows.length > 1);
+  if (!cards.length) { app.parameter = null; app.table = null; return; }
+  const here = cards.find((card) => Number(card.dataset.parameter) === app.parameter) || cards[0];
+  // the chosen cells belong to the table worked on, not to the copies, and not to another table taking its place
+  const chosen = Number(here.dataset.parameter) === app.parameter ? pick.cells : new Set();
+  pick.cells = new Set();
+  for (const card of cards) {
+    if (card === here) continue;
+    app.parameter = Number(card.dataset.parameter);
+    app.table = app.cards.get(app.parameter);
+    dock(card);
+    renderTable();
+    leaveCopy();
+  }
+  pick.cells = chosen;
+  if (Number(here.dataset.parameter) !== app.parameter || app.table !== app.cards.get(Number(here.dataset.parameter))) {
+    app.parameter = Number(here.dataset.parameter);
+    app.table = app.cards.get(app.parameter);
+  }
+  dock(here);
+  renderTable();
+  here.classList.add('here');
+  if (focus != null && Number(here.dataset.parameter) === focus) here.scrollIntoView({ block: 'nearest' });
+}
+
+/** Make another card of the page the table worked on; the one it leaves keeps a copy. */
+function takeCard(card) {
+  const was = app.card;
+  leaveCopy();
+  if (was) was.classList.remove('here');
+  dropPick();
+  app.parameter = Number(card.dataset.parameter);
+  app.table = app.cards.get(app.parameter);
+  dock(card);
+  renderTable();
+  card.classList.add('here');
+  buildTableList();
+}
+
+export function renderPage(keepPlace = false, focus = null) {
   const page = app.page, box = $('feature-page'), place = keepPlace ? box.scrollTop : 0;
   clearStage();
   if (!page) {
@@ -203,34 +311,25 @@ export function renderPage(keepPlace = false) {
       ? (app.info.unit_settings.why || 'The ECU’s settings are still being read.') : 'This tune has no such page.';
     return;
   }
-  const info = app.info, offToo = prefs().show_off, editOff = prefs().edit_off;
-  const can = info.edit.can && info.edit.settings !== false;
+  const state = app.info;
+  const can = state.edit.can && state.edit.settings !== false;
   $('table-crumb').textContent = page.heading || '';
   $('table-title').innerHTML = `${esc(page.name)}${page.off ? TAGS.off(page.why) : ''}`;
   let html = '';
-  if (page.switch || page.off) {
-    // the feature's own switch (FT Manager keeps it on its "Map options" screen): here too, so that it is switched on where it is
-    const flip = page.switch ? rowHtml({ kind: 'switch', label: '', path: page.switch.path, value: String(page.switch.on) }, can, info.edit.why) : '';
-    html += `<div class="feature-switch${page.off ? ' off' : ''}"><span>${page.off ? `<b>Off.</b> ${esc(page.why || '')}` : '<b>On</b> in this tune.'}` +
-      `${page.off && !editOff ? ' Its settings are shown as they are; they are changed once it is on.' : ''}</span>${flip.replace('class="row', 'class="row own')}</div>`;
+  if (!can && state.edit.why) html += `<p class="why">${esc(state.edit.why)}</p>`;
+  packing.sizes = [];
+  const parts = partsOf(page);
+  html += parts.map((part) => partHtml(part, Boolean(page.parts), can, state, page.name)).join('');
+  // FT Manager's help, for each of its entries on the page
+  for (const part of parts.filter((one) => one.help)) {
+    html += `<details class="ft-help"><summary>FT Manager’s own help text${page.parts ? `: ${esc(part.name)}` : ''}</summary><div>${helpHtml(part.help)}</div></details>`;
   }
-  if (!can && info.edit.why) html += `<p class="why">${esc(info.edit.why)}</p>`;
-  const pageCan = can && (editOff || !page.off);
-  html += `<div class="blocks">${page.blocks.map((block) => blockHtml(block, pageCan, page.off ? page.why : '')).join('')}</div>`;
-  packing.sizes = page.blocks.map(weigh);
-  const tables = page.tables.filter((table) => offToo || !table.off);
-  if (tables.length) {
-    html += `<h2 class="part">Tables</h2><div class="cards">${tables.map((table) =>
-      `<button type="button" data-parameter="${table.parameter}"${table.off ? ' class="unused"' : ''}${tipped(table.off ? table.why : '')}>${esc(table.title)}${table.off ? TAGS.off(table.why) : ''}</button>`).join('')}</div>`;
-  }
-  const left = page.tables.length - tables.length;
-  if (left) html += `<p class="hint">${left} table${left === 1 ? '' : 's'} of this page ${left === 1 ? 'is' : 'are'} not in use with the tune as it is, and left out.</p>`;
-  if (page.help) html += `<details class="ft-help"><summary>FT Manager’s own help text</summary><div>${helpHtml(page.help)}</div></details>`;
   box.innerHTML = html;
   box.hidden = false;
   packBlocks(true);
   fitChoices();
-  box.scrollTop = place;
+  drawCards(focus);
+  if (focus == null) box.scrollTop = place;
 }
 
 /** Send one change of a setting; the field shows it at once, and what is true is drawn when the app has answered. */
@@ -248,6 +347,19 @@ export function wirePages() {
   const box = $('feature-page');
   // a wider or narrower window: the blocks are set out anew, and each field to choose in takes the form that fits
   new ResizeObserver(() => { packBlocks(); fitChoices(); }).observe(box);
+  // a press on the copy of a table makes it the table worked on, and goes on to what is then under the pointer: a
+  // cell to choose, a point of a curve to pull
+  box.addEventListener('mousedown', (event) => {
+    const card = event.target.closest('.t-card');
+    if (!card || card === app.card || !card.querySelector('.copy') || event.button !== 0) return;
+    takeCard(card);
+    const under = document.elementFromPoint(event.clientX, event.clientY);
+    if (!under) return;
+    const press = { button: 0, target: under, clientX: event.clientX, clientY: event.clientY, metaKey: event.metaKey, ctrlKey: event.ctrlKey,
+      shiftKey: event.shiftKey, preventDefault: () => event.preventDefault() };
+    if (under.closest('#grid')) pickPress(press);
+    else if (under.closest('#curve')) pullStart(press);
+  }, true);
   box.addEventListener('click', (event) => {
     const table = event.target.closest('button[data-parameter]');
     if (table) { window.location.hash = `#tables/${table.dataset.parameter}`; return; }

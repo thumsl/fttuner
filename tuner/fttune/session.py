@@ -89,7 +89,7 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 2                                # what the page needs of this program: it says so when it is given less
+PAGE = 3                                # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
@@ -1550,26 +1550,42 @@ class Session:
                                 found.append((1, {"kind": "table", "title": entry["name"], "detail": where + state,
                                                   "go": "#tables/%d" % entry["table"], "off": entry["off"]}))
                         elif entry.get("page"):
-                            told = catalog.fueltech_help(items.get(entry["id"])) or ""
-                            if has(entry["name"], heading, "off" if entry["off"] else ""):
-                                found.append((0, {"kind": "page", "title": entry["name"], "detail": where + state,
-                                                  "go": "#page/" + entry["id"], "off": entry["off"]}))
-                            elif told and has(entry["name"], told):     # the words as written come before the words scattered
+                            # a page of ours is found by the words of every entry it puts together: their names, their
+                            # tables, their settings and FT Manager's help for them
+                            go = "#page/" + entry["id"]
+                            page = view.page(entry["id"], self._table_state)
+                            parts = [part for part in ((page.get("parts") or [page]) if page else [])
+                                     if off_too or not part["off"] or not page.get("parts")]
+                            names = [part["name"] for part in parts if part["name"] != entry["name"]]
+                            told = "\n".join(filter(None, (catalog.fueltech_help(items.get(part["id"])) for part in parts)))
+                            if has(entry["name"], heading, *names, "off" if entry["off"] else ""):
+                                through = next((name for name in names if not has(entry["name"], heading) and has(entry["name"], heading, name)), None)
+                                found.append((0, {"kind": "page", "title": entry["name"], "go": go, "off": entry["off"],
+                                                  "detail": where + state + (" \u00b7 has %s" % through if through else "")}))
+                            elif told and has(entry["name"], *names, told):     # the words as written come before the words scattered
                                 found.append((3 if " ".join(words) in told.lower() else 4,
                                               {"kind": "page", "title": entry["name"], "detail": around(told),
-                                               "go": "#page/" + entry["id"], "off": entry["off"]}))
-                            page = view.page(entry["id"], self._table_state)
-                            for row, block in _rows_of(page["blocks"] if page else []):
-                                if row.get("disabled") and not off_too:
+                                               "go": go, "off": entry["off"]}))
+                            for table in entry.get("tables", []):
+                                if table["off"] and not off_too:
                                     continue
-                                label = "%s \u203a %s" % (block, row["label"]) if block else row["label"]
-                                chosen = next((option["label"] for option in row.get("options", []) if option["value"] == row["value"]),
-                                              {"true": "on", "false": "off"}.get(row["value"], row["value"]))
-                                if has(label, row["path"], str(row["value"]), chosen):
-                                    found.append((2, {"kind": "setting", "title": label,
-                                                      "detail": "%s%s \u00b7 %s%s" % (chosen, " " + row["unit"] if row.get("unit") else "",
-                                                                                 entry["name"], state),
-                                                      "go": "#page/" + entry["id"], "off": entry["off"]}))
+                                kind = catalog.tables(compat)[table["table"]]
+                                if has(table["name"], kind.key, entry["name"], heading, "off" if table["off"] else ""):
+                                    found.append((1, {"kind": "table", "title": table["name"], "off": table["off"],
+                                                      "detail": "%s \u203a %s%s" % (where, entry["name"], ", off" if table["off"] else ""),
+                                                      "go": "#tables/%d" % table["table"] if table["off"] else "%s/%d" % (go, table["table"])}))
+                            for part in parts:
+                                for row, block in _rows_of(part["blocks"]):
+                                    if row.get("disabled") and not off_too:
+                                        continue
+                                    label = "%s \u203a %s" % (block, row["label"]) if block else row["label"]
+                                    chosen = next((option["label"] for option in row.get("options", []) if option["value"] == row["value"]),
+                                                  {"true": "on", "false": "off"}.get(row["value"], row["value"]))
+                                    if has(label, row["path"], str(row["value"]), chosen):
+                                        found.append((2, {"kind": "setting", "title": label,
+                                                          "detail": "%s%s \u00b7 %s%s" % (chosen, " " + row["unit"] if row.get("unit") else "",
+                                                                                     part["name"], ", off" if part["off"] else state),
+                                                          "go": go, "off": entry["off"] or part["off"]}))
                         walk(entry.get("items", []), heading, entry["name"])
 
                 for heading in view.menu(self._table_state):
@@ -1603,7 +1619,8 @@ class Session:
             page = view.page(entry, self._table_state)
             if page is None:
                 return None
-            page["help"] = catalog.fueltech_help(view.found["items"].get(entry)) if view.found["items"].get(entry) else None
+            for part in page.get("parts") or [page]:
+                part["help"] = catalog.fueltech_help(view.found["items"].get(part["id"])) if view.found["items"].get(part["id"]) else None
             return page
 
     def feature(self, item):

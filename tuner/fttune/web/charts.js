@@ -16,7 +16,7 @@ export function ordinalColour(share, dark) {
 export function renderLines(shape, table, low, high) {
   const svg = $('curve');
   const many = shape.rows.length > 1, dark = isDark();
-  const width = Math.max(320, svg.clientWidth), height = many ? Math.max(260, svg.clientHeight || 440) : 240;
+  const width = Math.max(320, svg.clientWidth), height = many ? Math.max(260, svg.clientHeight || 440) : app.card ? 170 : 240;   // (lower among others on a page)
   const margin = { left: 56, right: 18, top: 14, bottom: 28 };
   const xs = shape.columns;
   const { ticks, decimals } = niceTicks(low, high, many ? 6 : 4);

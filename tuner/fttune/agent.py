@@ -124,9 +124,13 @@ class App:
         found = []
         for result in self._ask("/api/search?q=%s" % urllib.parse.quote(str(query)))["results"]:
             where = urllib.parse.unquote(result["go"].split("/", 1)[1])
+            on_page = None
+            if result["kind"] == "table" and result["go"].startswith("#page/"):    # a table its page draws: "page/parameter"
+                on_page, where = where.rsplit("/", 1)
             key = int(where) if result["kind"] in ("table", "channel") else where
             name = {"table": "parameter", "channel": "channel", "log": "file", "page": "page", "setting": "page"}.get(result["kind"], "feature")
-            found.append({"kind": result["kind"], "name": result["title"], "context": result["detail"], name: key})
+            found.append(dict({"kind": result["kind"], "name": result["title"], "context": result["detail"], name: key},
+                              **({"page": on_page} if on_page else {})))
         return {"results": found}
 
     def list_features(self):
@@ -170,7 +174,9 @@ class App:
         under plain headings (Fuel, Ignition, Idle, Engine, Boost, ...).
 
         Each entry: ``page`` (the key for read_page, where it has settings), ``name``, ``heading``, ``under`` (the
-        entry it sits under, if any), ``table`` (a parameter for read_table, where it is a table), and ``on``.
+        entry it sits under, if any: the tables a page shows are listed under it), ``table`` (a parameter for
+        read_table, where it is a table), ``parts`` (the entries of FT Manager a page of fttune's own puts
+        together), and ``on``.
         ``on`` is FT Manager's own rule for whether it shows the entry with the tune as it is: an entry that is
         off does nothing in the engine (a table by TPS while the main map is by MAP, the pages of a feature
         that is switched off). Entries that are off are left out unless ``include_off``; then ``why`` says which
@@ -187,12 +193,18 @@ class App:
                     found["under"] = above
                 if entry.get("page"):
                     found["page"] = entry["id"]
+                if entry.get("parts"):
+                    found["parts"] = [part["name"] for part in entry["parts"] if include_off or not part["off"]]
                 if entry.get("table") is not None:
                     found["table"] = entry["table"]
                 if entry["off"]:
                     found["why"] = entry.get("why")
                 if "page" in found or "table" in found:
                     listed.append(found)
+                for table in entry.get("tables", []):           # the tables its page shows
+                    if include_off or not table["off"]:
+                        listed.append(dict({"name": table["name"], "heading": heading, "under": entry["name"], "table": table["table"],
+                                            "on": not table["off"]}, **({"why": table.get("why")} if table["off"] else {})))
                 walk(entry.get("items", []), heading, entry["name"])
 
         state = self._ask("/api/state")
@@ -209,7 +221,9 @@ class App:
         (true or false, a number, or the ``value`` of one of ``choices``). ``usable`` is false where FT Manager
         would not let the field be changed with the tune as it is, and ``why`` names the setting it waits for:
         such a field does nothing until then. ``tables`` are the page's tables with whether each is in use.
-        ``on`` false means the whole feature is off; ``switch`` is the setting that switches it on.
+        ``on`` false means the whole feature is off; ``switch`` is the setting that switches it on. A page whose key
+        begins "our:" puts several of FT Manager's entries together (``parts`` in list_pages): it gives each of them,
+        as one page is given, under ``parts``.
         """
         try:
             found = self._ask("/api/page?entry=%s" % urllib.parse.quote(str(page)))
@@ -249,15 +263,22 @@ class App:
                 out += blocks(block.get("blocks", []), now_off, reason, title)
             return out
 
-        answer = {"page": found["id"], "name": found["name"], "heading": found["heading"], "on": not found["off"],
-                  "blocks": blocks(found["blocks"], found["off"], found.get("why")),
-                  "tables": [{"parameter": t["parameter"], "title": t["title"], "in_use": not t["off"], "why": t["why"]}
-                             for t in found["tables"]]}
-        if found["off"]:
-            answer["why"] = found.get("why")
-        if found.get("switch"):
-            answer["switch"] = {"path": found["switch"]["path"], "value": "true" if found["switch"]["on"] else "false"}
-        return answer
+        def told(part):
+            answer = {"page": part["id"], "name": part["name"], "heading": found["heading"], "on": not part["off"],
+                      "blocks": blocks(part["blocks"], part["off"], part.get("why")),
+                      "tables": [{"parameter": t["parameter"], "title": t["title"], "in_use": not t["off"], "why": t["why"]}
+                                 for t in part["tables"]]}
+            if part["off"]:
+                answer["why"] = part.get("why")
+            if part.get("switch"):
+                answer["switch"] = {"path": part["switch"]["path"], "value": "true" if part["switch"]["on"] else "false"}
+            return answer
+
+        if not found.get("parts"):
+            return told(found)
+        # a page of fttune's own that puts several of FT Manager's entries together: each of them, as read_page gives one
+        return {"page": found["id"], "name": found["name"], "heading": found["heading"], "on": not found["off"],
+                "parts": [told(part) for part in found["parts"]]}
 
     def find_settings(self, search, fresh=False):
         """Find settings anywhere in the tune by the words in their names: every setting is looked at, also the many
