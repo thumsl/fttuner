@@ -270,7 +270,7 @@ def _told(thing, how, asked):
         if field in (PART, HAS):
             said = next((text for text in texts if _fit(word, " %s " % " ".join(words(text)), (run_together(text),)) is not None), None)
             if said:
-                return "%s · has %s" % (detail, said)
+                return "%s \u00b7 has %s" % (detail, said)
     for field, texts, _, word in how:
         if field == KEY:
             if word is not None and any(_fit(word, said, runs) is not None for where, _, said, runs in thing.fields
@@ -279,7 +279,7 @@ def _told(thing, how, asked):
             keyed = _ROOT_ASKED.sub("", word) if word is not None else None
             key = next((text for text in texts if keyed is None or
                         _fit(keyed, " %s " % " ".join(pieces(text)), (run_together(bare(text)),)) is not None), texts[0])
-            return "%s · %s" % (detail, key)
+            return "%s \u00b7 %s" % (detail, key)
     return detail
 
 
@@ -288,4 +288,4 @@ def _around(text, asked):
     found = re.search("[^a-z0-9]+".join(re.escape(word) for word in asked), text, re.IGNORECASE)
     at = found.start() if found else 0
     start = max(0, at - 60)
-    return ("…" if start else "") + text[start:at + 120].replace("\n", " ") + ("…" if at + 120 < len(text) else "")
+    return ("\u2026" if start else "") + text[start:at + 120].replace("\n", " ") + ("\u2026" if at + 120 < len(text) else "")

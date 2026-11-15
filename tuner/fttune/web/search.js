@@ -14,7 +14,7 @@ export const SPOT_KINDS = { page: 'page', feature: 'page', table: 'table', setti
 const OPENS = ['open-tune', 'open-log', 'save', 'check', 'changes', 'send', 'agent', 'prefs'];
 
 /** The words of a text the way the program looks for them (finding.py): lower case, letters and digits. */
-export const wordsOf = (text) => text.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').match(/[a-z0-9]+/g) || [];
+export const wordsOf = (text) => text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/g) || [];
 
 const runTogether = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
