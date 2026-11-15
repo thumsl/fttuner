@@ -18,6 +18,8 @@
   --warning: #fab219;
   --serious: #ec835a;
   --critical: #d03b3b;
+  --tip: #262624;
+  --tip-ink: #f5f4f1;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -35,6 +37,8 @@
     --wash: rgba(255, 255, 255, 0.06);
     --series-1: #3987e5;
     --series-2: #d95926;
+    --tip: #2f2f2d;
+    --tip-ink: #f0efec;
   }
 }
 
@@ -52,6 +56,8 @@
   --wash: rgba(255, 255, 255, 0.06);
   --series-1: #3987e5;
   --series-2: #d95926;
+  --tip: #2f2f2d;
+  --tip-ink: #f0efec;
 }
 
 * { box-sizing: border-box; }
@@ -637,6 +643,13 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 
 /* hover readout */
 
+/* what a thing says about itself (tips.js): over the page, beside the thing */
+.tip {
+  position: fixed; z-index: 60; max-width: min(360px, calc(100vw - 16px)); padding: 7px 10px; border-radius: 7px;
+  background: var(--tip); color: var(--tip-ink); box-shadow: 0 0 0 1px var(--border), 0 8px 24px rgba(0, 0, 0, 0.22);
+  font-size: 12px; font-weight: 400; line-height: 1.45; white-space: normal; overflow-wrap: break-word; pointer-events: none;
+}
+
 .tooltip {
   position: fixed; z-index: 50; pointer-events: none; padding: 6px 9px; border-radius: 6px;
   background: var(--ink-1); color: var(--surface); font-size: 12px; line-height: 1.4; white-space: nowrap;
@@ -696,7 +709,23 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 }
 /* a wide block sets its fields in columns; the line over a field that begins a column is cut away with the top edge */
 .feature .block > .body { column-count: var(--columns, 1); column-gap: 28px; clip-path: inset(1px -8px -8px -8px); }
-.feature .block > .body .row, .feature .block > .body .hint, .feature .block.inner { break-inside: avoid; }
+.feature .block > .body .row, .feature .block.inner, .feature .foot .fact, .feature .foot .note { break-inside: avoid; }
+/* a block is a column: its fields first, then at its foot, as low as the block reaches, what is only shown and FT
+   Manager's notes, quiet, so that they read as remarks and take no room from the fields */
+.feature .block:not(.inner) { display: flex; flex-direction: column; }
+.feature .block > .body + .foot { margin-top: auto; }
+.feature .foot { column-count: var(--columns, 1); column-gap: 28px; padding-top: 8px; color: var(--ink-3); font-size: 12px; line-height: 1.4; }
+.feature .block.inner .foot { column-count: 1; padding-top: 4px; }
+.feature header + .foot, .feature .why + .foot { padding-top: 2px; }
+.feature .facts { margin: 0; }
+.feature .fact { display: block; padding: 1px 0; }
+.feature .fact b { margin-left: 6px; color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.feature .fact b:first-child { margin-left: 0; }
+.feature .fact .unit { margin-left: 3px; }
+.feature .note { margin: 4px 0 0; }
+.feature .foot > :first-child { margin-top: 0; }
+.feature .note.long { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; cursor: help; }
+.feature .note.long:hover { color: var(--ink-2); }
 .feature .block.inner { margin: 8px 0 0; padding: 8px 0 0; border-radius: 0; box-shadow: inset 0 1px 0 var(--line); background: none; }
 .feature .block > .body > .block.inner:first-child { margin-top: 0; padding-top: 0; box-shadow: none; }
 .feature .block header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; margin-bottom: 4px; }
@@ -707,9 +736,10 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 .feature .row.own { min-height: 0; padding: 0; box-shadow: none; }
 .feature .row .what { min-width: 0; color: var(--ink-2); line-height: 1.3; }
 .feature .row .what small, .pref small { display: block; margin-top: 1px; color: var(--ink-3); font-size: 11px; line-height: 1.35; }
-.feature .row .field { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 62%; }
+.feature .row .field { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; max-width: 62%; }
 .feature .row .field b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.feature .row .unit { min-width: 22px; color: var(--ink-3); font-size: 12px; }
+/* the room for a unit beside every box, whether it has one or not: the boxes of a block line up */
+.feature .row .unit { flex: none; min-width: 34px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
 /* a number is typed where it stands: it looks like the box it is */
 .num {
   width: 78px; padding: 3px 7px; border: 0; border-radius: 6px; background: var(--plane); box-shadow: inset 0 0 0 1px var(--axis);
@@ -723,15 +753,26 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
   max-width: 100%; padding: 3px 6px; border: 0; border-radius: 6px; background: var(--plane); box-shadow: inset 0 0 0 1px var(--axis);
   font: inherit; font-weight: 600; color: var(--ink-1);
 }
+.feature select { text-overflow: ellipsis; }
 .feature select:disabled { color: var(--ink-3); box-shadow: inset 0 0 0 1px var(--line); }
 /* one of a few: side by side, the chosen one filled */
-.seg { display: inline-flex; flex-wrap: wrap; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--axis); overflow: hidden; }
-/* on a page of settings every field to choose in is the same width, whatever it offers, so that they line up */
-.feature .row.choice .field { flex: 0 0 min(236px, 62%); max-width: none; }
-.feature .row.choice.bare .field { flex: 1 1 auto; }
+.seg { display: inline-flex; flex-wrap: nowrap; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--axis); overflow: hidden; }
+/* on a page of settings every field to choose in is the same width, whatever it offers, so that they line up. It is
+   buttons side by side where they fit that width, never one over another, and a list where they do not */
+.feature .row.choice .field { flex: 0 0 min(264px, 62%); min-width: 0; max-width: none; }
+.feature .row.choice.bare .field { flex: 1 1 0; }
 .feature .row.choice .seg { display: flex; flex: 1; min-width: 0; }
 .feature .row.choice .seg button { flex: 1 1 auto; }
-.feature .row.choice select { flex: 1; width: 100%; min-width: 0; }
+.feature .row.choice select { display: none; flex: 1; width: 100%; min-width: 0; }
+.feature .row.choice.squeezed .seg { display: none; }
+.feature .row.choice.squeezed select { display: block; }
+/* FT Manager's note on a field: a small mark after its name; the note is its tip */
+.info {
+  display: inline-grid; place-items: center; width: 15px; height: 15px; margin: 0 0 0 6px; padding: 0; vertical-align: 0;
+  border: 0; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink-3);
+  font: italic 600 10px/1 Georgia, "Times New Roman", serif; cursor: help;
+}
+.info:hover, .info:focus-visible { color: var(--ink-1); box-shadow: inset 0 0 0 1px var(--ink-2); }
 .seg button { padding: 3px 9px; border: 0; background: none; font: inherit; color: var(--ink-2); white-space: nowrap; cursor: pointer; }
 .seg button + button { box-shadow: inset 1px 0 0 var(--axis); }
 .seg button:hover:not(:disabled) { background: var(--wash); color: var(--ink-1); }

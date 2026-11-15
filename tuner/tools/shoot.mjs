@@ -9,6 +9,7 @@
 //   "an expression"                     run in the page; what it gives is printed (a promise is waited for)
 //   400                                 wait so many ms
 //   {"mouse": "#selector", "clicks": 1, "modifiers": 0}       a real press and release in its middle
+//   {"hover": "#selector"}              the pointer moved to its middle, and nothing pressed
 //   {"drag": ["#from", "#to" or [dx, dy]], "hold": ms, "keep": true (do not let go), "release": true (let go only)}
 //   {"key": "v" or "Enter", "modifiers": 0}    one key (Enter, Escape, Tab, Backspace and what can be typed;
 //                                              for arrows dispatch a KeyboardEvent on document.body in an expression)
@@ -76,6 +77,12 @@ try {
         for (let count = 1; count <= (step.clicks || 1); count += 1) {
           for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: point[0], y: point[1], button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: count, modifiers });
         }
+        continue;
+      }
+      if (typeof step === 'object' && step.hover) {      // {hover: selector}: the pointer comes to rest on it
+        const point = await middle(step.hover);
+        if (!point) { problems.push('nothing to hover: ' + step.hover); continue; }
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point[0], y: point[1], button: 'none' });
         continue;
       }
       if (typeof step === 'object' && step.drag) {       // {drag: [from, to], modifiers?}: press on one, move to the other, let go

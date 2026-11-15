@@ -9,8 +9,8 @@ import { working } from './menu.js';
 import { matches } from './search.js';
 
 export const TAGS = {
-  off: (why) => `<span class="tag off" title="${esc(why || 'Not in use in this tune')}">off</span>`,
-  extra: '<span class="tag" title="FT Manager’s own display list leaves this value out">extra</span>',
+  off: (why) => `<span class="tag off" data-tip="${esc(why || 'Not in use in this tune')}">off</span>`,
+  extra: '<span class="tag" data-tip="FT Manager’s own display list leaves this value out">extra</span>',
 };
 
 /** Whether a table of the tune on show is in use (what is not is listed and changed only when a person chose so). */

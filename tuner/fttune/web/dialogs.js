@@ -74,7 +74,7 @@ function paintChanges() {
 // ---- preferences -----------------------------------------------------------------------------------
 
 const levels = (now, can = true) => `<span class="seg" role="group">${LEVELS.map(([level, label]) =>
-  `<button type="button" data-level="${level}" aria-pressed="${level === now}"${can ? '' : ' disabled'} title="${LEVEL_SAYS[level]}">${label}</button>`).join('')}</span>`;
+  `<button type="button" data-level="${level}" aria-pressed="${level === now}"${can ? '' : ' disabled'} data-tip="${LEVEL_SAYS[level]}">${label}</button>`).join('')}</span>`;
 
 const tick = (name, label, more) => `<label class="pref"><input type="checkbox" data-pref="${name}"${prefs()[name] ? ' checked' : ''}>` +
   `<span><b>${label}</b><small>${more}</small></span></label>`;
@@ -117,7 +117,7 @@ function paintAgent() {
   const on = Boolean(agent.on), level = agent.limits.level || 'custom';
   $('agent-panel').innerHTML = `<h2>Agent</h2>
     <div class="pref"><span><b>An agent may change the ECU’s tune</b><small>Over MCP, in the ECU’s working memory only. Saving to the ECU stays with you.</small></span>` +
-    `<button type="button" class="toggle${on ? ' on' : ''}" data-agent="${on ? 'off' : 'on'}" aria-pressed="${on}"${agent.can ? '' : ' disabled'} title="${esc(agent.can ? '' : agent.why || '')}"><i></i></button></div>
+    `<button type="button" class="toggle${on ? ' on' : ''}" data-agent="${on ? 'off' : 'on'}" aria-pressed="${on}"${agent.can ? '' : ' disabled'} aria-label="An agent may change the ECU’s tune"${agent.can ? '' : ` data-tip="${esc(agent.why || '')}"`}><i></i></button></div>
     ${agent.can ? '' : `<p class="why">${esc(agent.why || '')}</p>`}
     <div class="pref"><span><b>How far it moves a cell at a time</b><small>${esc(howFar(agent.limits))}</small></span>${levels(level, agent.can)}</div>
     <label class="pref"><input type="checkbox" data-pref="agent_at_start"${prefs().agent_at_start ? ' checked' : ''}><span><b>Switch it on whenever an ECU is connected</b><small>Otherwise it is off at every start.</small></span></label>`;

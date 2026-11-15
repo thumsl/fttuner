@@ -37,6 +37,16 @@ than once; a change to the page keeps all of them.
 - Rows of blocks fill the width with one gap everywhere, and the blocks of a row are one height. A block that
   fits beside another goes beside it (`pages.js` packs them; a wide block sets its fields in columns).
 - Fields of one kind are one width, whatever they offer.
+- Buttons side by side never wrap one over another: where they do not fit that width, the field is a list
+  (`pages.js` measures it, also when the window changes).
+- Every box to type in has the room for a unit beside it, whether it has one or not, so that the boxes of a
+  block line up. A box that waits for a switch beside it is greyed while that switch is off.
+- FT Manager's note on a field is a small ⓘ after its name, the note its tip; never a paragraph among the
+  fields.
+- What is shown and not changed from here, and FT Manager's notes on a block, sit quietly at the foot of the
+  block, as low as it reaches; a long note is cut to two lines, its tip holds the whole.
+- A tip is the page's own (`data-tip`, `tips.js`), not the browser's `title`; what still has a `title` moves
+  over when it is next touched.
 
 ## Tables
 

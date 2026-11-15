@@ -25,62 +25,93 @@ export async function showPage(entry) {
   renderPage(again);
 }
 
+const tipped = (text) => (text ? ` data-tip="${esc(text)}"` : '');
+
 const toggle = (row, can, why) => {
   const on = row.value === 'true';
-  if (!can) return `<span class="toggle${on ? ' on' : ''}" role="img" aria-label="${on ? 'on' : 'off'}" title="${esc(why || '')}"><i></i></span>`;
-  return `<button type="button" class="toggle${on ? ' on' : ''}" data-path="${esc(row.path)}" data-to="${on ? 'false' : 'true'}" aria-pressed="${on}" title="Click to switch ${on ? 'off' : 'on'}"><i></i></button>`;
+  if (!can) return `<span class="toggle${on ? ' on' : ''}" role="img" aria-label="${on ? 'on' : 'off'}"${tipped(why)}><i></i></span>`;
+  return `<button type="button" class="toggle${on ? ' on' : ''}" data-path="${esc(row.path)}" data-to="${on ? 'false' : 'true'}" aria-pressed="${on}"` +
+    `${row.gates ? ` data-gates="${esc(row.gates)}"` : ''}><i></i></button>`;
+};
+
+// FT Manager's note on a field, or on a block: a mark that shows it, not a paragraph in the way of the fields
+const info = (text) => `<button type="button" class="info" data-tip="${esc(text)}" aria-label="${esc(text)}">i</button>`;
+
+const GATE_OFF = 'Not used while the switch beside it is off.';
+const SEG_MOST = 4;                    // more choices than this are always a list
+const LONG_NOTE = 120;                 // a note longer than this is cut to two lines; the whole of it is its tip
+
+/** What a choice says it is set to. */
+const chosen = (row) => {
+  const now = row.options.find((option) => option.value === row.value);
+  return now ? now.label : row.value;
 };
 
 /** One field: what it is called, and the thing to change it with. */
-function rowHtml(row, can, offWhy) {
-  const usable = can && !row.fixed, why = row.why || offWhy || '';
-  const reason = !can && why ? why : row.fixed && row.kind !== 'text' ? 'Shown, not changed from here' : '';
+function rowHtml(row, allowed, offWhy) {
+  const can = allowed && !row.fixed, why = row.why || offWhy || '';
+  const reason = !allowed && why ? why : row.fixed ? 'Shown, not changed from here.' : '';
   let field = '';
   if (row.kind === 'switch') {
-    field = toggle(row, usable, reason);
-  } else if (row.kind === 'choice' && row.fixed) {
-    const now = row.options.find((option) => option.value === row.value);
-    field = `<b>${esc(now ? now.label : row.value)}</b>`;
+    field = toggle(row, can, reason);
   } else if (row.kind === 'choice') {
-    // side by side while they fit the room such a field has, which is the same for every one of a page (the whole
-    // line where the field has no label); a list to choose from otherwise
-    const wide = row.options.reduce((sum, option) => sum + option.label.length, 0) * 6.2 + row.options.length * 19;
-    const short = row.options.length <= 4 && wide <= (row.label ? 236 : 330);
-    if (short) {
-      field = `<span class="seg${usable ? '' : ' fixed'}" role="group">${row.options.map((option) =>
-        `<button type="button" data-path="${esc(row.path)}" data-to="${esc(option.value)}" aria-pressed="${option.value === row.value}"` +
-        `${usable && !option.disabled ? '' : ' disabled'} title="${esc(option.disabled ? option.why || '' : '')}">${esc(option.label)}</button>`).join('')}</span>`;
-    } else {
-      field = `<select data-path="${esc(row.path)}"${usable ? '' : ' disabled'}>${row.options.map((option) =>
-        `<option value="${esc(option.value)}"${option.value === row.value ? ' selected' : ''}${option.disabled ? ' disabled' : ''}>${esc(option.label)}</option>`).join('')}` +
-        `${row.options.some((option) => option.value === row.value) ? '' : `<option selected>${esc(row.value)}</option>`}</select>`;
-    }
-  } else if (row.kind === 'number' && !row.fixed) {
-    const limits = [row.min != null ? `from ${row.min}` : '', row.max != null ? `up to ${row.max}` : ''].filter(Boolean).join(' ');
-    field = `${row.gate ? toggle({ path: row.gate.path, value: row.gate.value }, can, reason) : ''}` +
-      `<input class="num" data-path="${esc(row.path)}" data-was="${esc(row.value)}" value="${esc(row.value)}" inputmode="decimal" autocomplete="off" spellcheck="false"` +
-      `${row.min != null ? ` data-min="${row.min}"` : ''}${row.max != null ? ` data-max="${row.max}"` : ''}` +
-      `${usable ? '' : ' disabled'} aria-label="${esc(row.label)}" title="${esc(limits)}">${row.unit ? `<span class="unit">${esc(row.unit)}</span>` : ''}`;
+    // buttons side by side while they fit the room such a field has (the same for every one of a page, the whole
+    // line where it has no label), a list otherwise: both are made, and fitChoices() shows the one that fits. The
+    // buttons never wrap onto a second line.
+    const label = chosen(row);
+    const select = `<select data-path="${esc(row.path)}"${can ? '' : ' disabled'}${label.length > 26 ? tipped(label) : ''}>${row.options.map((option) =>
+      `<option value="${esc(option.value)}"${option.value === row.value ? ' selected' : ''}${option.disabled ? ' disabled' : ''}>${esc(option.label)}</option>`).join('')}` +
+      `${row.options.some((option) => option.value === row.value) ? '' : `<option selected>${esc(row.value)}</option>`}</select>`;
+    const seg = row.options.length > SEG_MOST ? '' : `<span class="seg" role="group" aria-label="${esc(row.label)}">${row.options.map((option) =>
+      `<button type="button" data-path="${esc(row.path)}" data-to="${esc(option.value)}" aria-pressed="${option.value === row.value}"` +
+      `${can && !option.disabled ? '' : ' disabled'}${tipped(option.disabled ? option.why : '')}>${esc(option.label)}</button>`).join('')}</span>`;
+    field = seg + select;
+  } else if (row.kind !== 'number') {
+    field = `<b>${esc(row.value)}</b>`;
   } else {
-    field = `<b>${esc(row.value)}</b>${row.unit ? `<span class="unit">${esc(row.unit)}</span>` : ''}`;
+    // a box to type in, and the room for its unit whether it has one or not, so that the boxes of a block line up.
+    // One that waits for a switch beside it is greyed while that is off
+    const limits = [row.min != null ? `from ${row.min}` : '', row.max != null ? `up to ${row.max}` : ''].filter(Boolean).join(' ');
+    const waits = Boolean(row.gate && row.gate.value !== 'true');
+    field = `${row.gate ? toggle({ path: row.gate.path, value: row.gate.value, gates: row.path }, can, reason) : ''}` +
+      `<input class="num" data-path="${esc(row.path)}" data-was="${esc(row.value)}" value="${esc(row.value)}" inputmode="decimal" autocomplete="off" spellcheck="false"` +
+      `${row.min != null ? ` data-min="${row.min}"` : ''}${row.max != null ? ` data-max="${row.max}"` : ''} data-limits="${esc(limits)}"` +
+      `${can && !waits ? '' : ' disabled'} aria-label="${esc(row.label)}"${tipped(can && waits ? GATE_OFF : limits)}>` +
+      `<span class="unit">${esc(row.unit || '')}</span>`;
   }
-  const choice = row.kind === 'choice' && !row.fixed ? ` choice${row.label ? '' : ' bare'}` : '';
-  return `<div class="row${choice}${can ? '' : ' off'}" title="${esc(reason)}"><span class="what">${esc(row.label)}` +
-    `${row.hint ? `<small>${esc(row.hint)}</small>` : ''}</span><span class="field">${field}</span></div>`;
+  const kind = row.kind === 'choice' ? ` choice${row.options.length > SEG_MOST ? ' squeezed' : ''}${row.label ? '' : ' bare'}` : '';
+  return `<div class="row${kind}${allowed ? '' : ' off'}"${tipped(reason)}><span class="what">${esc(row.label)}` +
+    `${row.hint ? info(row.hint) : ''}</span><span class="field">${field}</span></div>`;
 }
+
+/** A field that is shown and not changed from here: a line at the foot of its block, read and passed over. */
+function factHtml(row) {
+  let value = row.value;
+  if (row.kind === 'switch') value = row.value === 'true' ? 'on' : 'off';
+  else if (row.kind === 'choice') value = chosen(row);
+  const why = row.several ? 'FT Manager sets several settings from this field; it is shown, not changed from here.'
+    : 'Shown, not changed from here.';
+  return `<span class="fact"${tipped(why)}>${row.label ? `<span class="what">${esc(row.label)}</span>` : ''}` +
+    `<b>${esc(value)}</b>${row.unit ? `<span class="unit">${esc(row.unit)}</span>` : ''}</span>`;
+}
+
+const noteHtml = (note) => (note.length > LONG_NOTE ? `<p class="note long"${tipped(note)}>${esc(note)}</p>` : `<p class="note">${esc(note)}</p>`);
 
 function blockHtml(block, can, pageWhy, inner = false) {
   const editOff = prefs().edit_off;
   const off = Boolean(block.disabled), waits = Boolean(block.idle);
   const why = block.why || pageWhy || '';
-  const rows = block.rows.map((row) => rowHtml(row, can && (editOff || !(row.disabled || off)), why)).join('');
+  const rows = block.rows.filter((row) => !row.fixed).map((row) => rowHtml(row, can && (editOff || !(row.disabled || off)), why)).join('');
+  const facts = block.rows.filter((row) => row.fixed).map(factHtml).join('');
   const head = block.title || block.switch
     ? `<header><h2>${esc(block.title)}${off ? TAGS.off(why) : ''}</h2>${block.switch ? rowHtml({ ...block.switch, label: '' }, can && (editOff || !(off || block.switch.disabled)), block.switch.why || why).replace('class="row', 'class="row own') : ''}</header>` : '';
   const body = `${rows ? `<div class="rows">${rows}</div>` : ''}` +
-    `${(block.notes || []).map((note) => `<p class="hint">${esc(note)}</p>`).join('')}` +
     `${(block.blocks || []).map((within) => blockHtml(within, can, why, true)).join('')}`;
+  // what is only shown, and FT Manager's notes, at the foot of the block: the fields come first
+  const foot = facts || (block.notes || []).length
+    ? `<footer class="foot">${facts ? `<div class="facts">${facts}</div>` : ''}${(block.notes || []).map(noteHtml).join('')}</footer>` : '';
   return `<section class="block${off || waits ? ' off' : ''}${inner ? ' inner' : ''}">${head}` +
-    `${off && why ? `<p class="why">${esc(why)}</p>` : ''}${inner ? body : `<div class="body">${body}</div>`}</section>`;
+    `${off && why ? `<p class="why">${esc(why)}</p>` : ''}${inner ? body : body ? `<div class="body">${body}</div>` : ''}${foot}</section>`;
 }
 
 // ---- how the blocks of a page are set side by side ---------------------------------------------------------------
@@ -95,9 +126,12 @@ function weigh(block) {
   const lines = (text, each) => Math.ceil(String(text || '').length / each);
   let head = block.title || block.switch ? 1 : 0;
   if (block.disabled && block.why) head += 0.5 * lines(block.why, 60);
-  const items = block.rows.map((row) => 1 + (row.hint ? 0.5 * lines(row.hint, 50) : 0) + (String(row.label || '').length > 34 ? 0.6 : 0));
-  for (const note of block.notes || []) items.push(0.3 + 0.5 * lines(note, 55));
+  const items = block.rows.filter((row) => !row.fixed).map((row) => 1 + (String(row.label || '').length > 34 ? 0.6 : 0));
   for (const within of block.blocks || []) { const size = weigh(within); items.push(0.5 + size.head + size.body); }
+  // the foot: what is only shown runs along one line, a note takes two at the most
+  const facts = block.rows.filter((row) => row.fixed).map((row) => `${row.label} ${row.value}`).join('   ');
+  if (facts) items.push(0.2 + 0.7 * lines(facts, 50));
+  for (const note of block.notes || []) items.push(0.25 + 0.6 * Math.min(2, lines(note, 55)));
   return { head, body: items.reduce((sum, one) => sum + one, 0), tallest: Math.max(0, ...items) };
 }
 
@@ -149,6 +183,16 @@ function packBlocks(force = false) {
   });
 }
 
+/** Each field to choose in as buttons side by side where they fit its room, as a list where they do not. */
+function fitChoices() {
+  const box = $('feature-page');
+  if (!box.clientWidth) return;
+  const rows = [...box.querySelectorAll('.row.choice')].filter((row) => row.querySelector('.seg'));
+  rows.forEach((row) => row.classList.remove('squeezed'));
+  const tight = rows.filter((row) => { const seg = row.querySelector('.seg'); return seg.scrollWidth > seg.clientWidth + 0.5; });
+  tight.forEach((row) => row.classList.add('squeezed'));
+}
+
 export function renderPage(keepPlace = false) {
   const page = app.page, box = $('feature-page'), place = keepPlace ? box.scrollTop : 0;
   clearStage();
@@ -177,7 +221,7 @@ export function renderPage(keepPlace = false) {
   const tables = page.tables.filter((table) => offToo || !table.off);
   if (tables.length) {
     html += `<h2 class="part">Tables</h2><div class="cards">${tables.map((table) =>
-      `<button type="button" data-parameter="${table.parameter}"${table.off ? ' class="unused"' : ''} title="${esc(table.off ? table.why || '' : '')}">${esc(table.title)}${table.off ? TAGS.off(table.why) : ''}</button>`).join('')}</div>`;
+      `<button type="button" data-parameter="${table.parameter}"${table.off ? ' class="unused"' : ''}${tipped(table.off ? table.why : '')}>${esc(table.title)}${table.off ? TAGS.off(table.why) : ''}</button>`).join('')}</div>`;
   }
   const left = page.tables.length - tables.length;
   if (left) html += `<p class="hint">${left} table${left === 1 ? '' : 's'} of this page ${left === 1 ? 'is' : 'are'} not in use with the tune as it is, and left out.</p>`;
@@ -185,6 +229,7 @@ export function renderPage(keepPlace = false) {
   box.innerHTML = html;
   box.hidden = false;
   packBlocks(true);
+  fitChoices();
   box.scrollTop = place;
 }
 
@@ -201,7 +246,8 @@ function change(path, value, node) {
 
 export function wirePages() {
   const box = $('feature-page');
-  new ResizeObserver(() => packBlocks()).observe(box);          // a wider or narrower window: the blocks are set out anew
+  // a wider or narrower window: the blocks are set out anew, and each field to choose in takes the form that fits
+  new ResizeObserver(() => { packBlocks(); fitChoices(); }).observe(box);
   box.addEventListener('click', (event) => {
     const table = event.target.closest('button[data-parameter]');
     if (table) { window.location.hash = `#tables/${table.dataset.parameter}`; return; }
@@ -212,16 +258,28 @@ export function wirePages() {
       button.classList.toggle('on', on);
       button.setAttribute('aria-pressed', String(on));
       button.dataset.to = on ? 'false' : 'true';
+      if (button.dataset.gates) {                    // the box beside it is used, or not, from now on
+        const input = button.parentElement.querySelector('input.num');
+        if (input) {
+          input.disabled = !on;
+          input.dataset.tip = on ? input.dataset.limits : GATE_OFF;
+        }
+      }
       change(button.dataset.path, on ? 'true' : 'false', button);
       return;
     }
     if (button.getAttribute('aria-pressed') === 'true') return;
     for (const other of button.parentElement.children) other.setAttribute('aria-pressed', String(other === button));
+    const select = button.closest('.field').querySelector('select');
+    if (select) select.value = button.dataset.to;
     change(button.dataset.path, button.dataset.to, button.parentElement);
   });
   box.addEventListener('change', (event) => {
     const select = event.target.closest('select[data-path]');
-    if (select) change(select.dataset.path, select.value, select);
+    if (!select) return;
+    const seg = select.closest('.field').querySelector('.seg');
+    if (seg) for (const one of seg.children) one.setAttribute('aria-pressed', String(one.dataset.to === select.value));
+    change(select.dataset.path, select.value, select);
   });
   const commit = (input) => {
     const typed = input.value.trim().replace(',', '.');
@@ -229,7 +287,7 @@ export function wirePages() {
     // not a number, or beyond what FT Manager lets this field hold: it is not sent, and the box says so for a moment
     const beyond = (input.dataset.min !== undefined && Number(typed) < Number(input.dataset.min)) || (input.dataset.max !== undefined && Number(typed) > Number(input.dataset.max));
     if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(typed) || beyond) {
-      if (beyond) notify(`${input.getAttribute('aria-label') || 'This field'} holds ${input.title}.`);
+      if (beyond) notify(`${input.getAttribute('aria-label') || 'This field'} holds ${input.dataset.limits}.`);
       input.value = input.dataset.was;
       input.classList.add('bad');
       setTimeout(() => input.classList.remove('bad'), 900);

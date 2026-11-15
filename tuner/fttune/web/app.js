@@ -5,6 +5,7 @@ import { $, api, app, isDark, PAGE, readColours, store } from './core.js';
 import { paintNumbers, refresh, renderConnection } from './connection.js';
 import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
 import { showPage, wirePages } from './pages.js';
+import { wireTips } from './tips.js';
 import { wireDialogs } from './dialogs.js';
 import { openScope, wireScope } from './scope.js';
 import { drawSurface, surface } from './charts.js';
@@ -264,6 +265,7 @@ export async function start() {
   wireSpot();
   wirePick();
   wirePages();
+  wireTips();
   wireDialogs();
   wireScope();
   wireLive();
