@@ -28,8 +28,7 @@ that something works on a real ECU.
 ## How to work here
 
 - Build what was asked straight away, check it once, hand over. For the page that is one round with
-  `tuner/tools/shoot.mjs`; for Python it is the test file of what changed, run in the background. The whole
-  suite takes 17 minutes: once, in the background, before a commit.
+  `tuner/tools/shoot.mjs`; for Python it is the test file of what changed, run in the background.
 - A short line now and then on what is being done.
 - Before changing anything under `tuner/fttune/web/`, read `tuner/UI.md`: the rules the page holds to.
 
