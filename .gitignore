@@ -22,6 +22,7 @@ obj/
 /tuner/journal/
 /tuner/backups/
 /tuner/notes/
+/tuner/prefs.json
 
 __pycache__/
 *.pyc
