@@ -65,8 +65,8 @@ FuelTech's is in it, in any form (`.gitignore`):
   - `flasher/docs/reference/`: excerpts of the decompiled update form, which
     `flasher/docs/UPDATE-SEQUENCE.md` cites. Made by `flasher/tools/reverse/proxymap.py`.
 - Build outputs, and what fttune writes while it runs (`tuner/journal/`, `tuner/backups/`,
-  `tuner/notes/`, `tuner/prefs.json`): they carry the unit's serial number or are your own
-  choices, and belong to the car and to you.
+  `tuner/notes/`, `tuner/logs/` with the logs read out of an ECU's own memory, `tuner/prefs.json`):
+  they carry the unit's serial number or are your own choices, and belong to the car and to you.
 
 So a fresh clone neither runs nor passes its tests until those are made again: unpack
 `SetupFTManager_v5.72.exe` into `installer-payload/`, decompile `FTManager.exe` into

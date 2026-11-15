@@ -24,6 +24,7 @@ from fttune.session import Session
 TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE = os.path.join(os.path.dirname(TUNER), "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS",
                       "Import Drag Race", "FT550 VQ35DE 60-2 VVT.ftm")
+ECU_LOGS = ["list_ecu_logs", "fetch_ecu_log"]       # the ECU's own logs: listing them reads, reading one out asks the ECU
 READING = ["status", "list_tables", "search", "list_features", "read_feature", "list_pages", "read_page", "find_settings", "read_table", "live_values", "sample_live",
            "live_on_table", "list_channels",
            "list_logs", "read_log", "log_readings", "log_on_table"]
@@ -64,11 +65,14 @@ class McpTest(unittest.TestCase):
 
     def test_every_tool_is_offered_and_says_what_it_does(self):
         tools = self.ask(lambda client: client.list_tools()).tools
-        self.assertEqual([tool.name for tool in tools], READING + ["watch_channels", "scope", "scope_window", "edit_status",
+        self.assertEqual([tool.name for tool in tools], READING + ECU_LOGS + ["watch_channels", "scope", "scope_window", "edit_status",
                                                                    "change_table", "read_notes", "add_note", "change_setting",
                                                                    "undo_change", "put_back_changes"])
         for tool in tools:
             self.assertGreater(len(tool.description), 80, tool.name)
+        marks = {tool.name: tool.annotations for tool in tools}
+        self.assertTrue(marks["list_ecu_logs"].read_only_hint)
+        self.assertEqual((marks["fetch_ecu_log"].read_only_hint, marks["fetch_ecu_log"].destructive_hint), (False, False))
 
     def test_tools_that_only_read_are_marked_as_such(self):
         tools = {tool.name: tool for tool in self.ask(lambda client: client.list_tools()).tools}

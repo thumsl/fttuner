@@ -31,6 +31,7 @@
         <p class="menu-part" data-part="ecu" translate="no">ECU</p>
         <button type="button" role="menuitem" data-act="send" disabled>Send a tune to the ECU…</button>
         <button type="button" role="menuitem" data-act="agent" disabled>Agent…</button>
+        <button type="button" role="menuitem" data-act="ecu-logs" disabled>Logs on the ECU…</button>
         <p class="menu-part" translate="no">fttune</p>
         <button type="button" role="menuitem" data-act="prefs">Preferences…</button>
       </div>
@@ -163,6 +164,7 @@
 
   <section class="view" id="view-logs" hidden>
     <aside class="sidebar">
+      <div class="table-list files ecu-logs" id="ecu-logs" aria-label="Logs on the ECU" hidden></div>
       <div class="table-list files" id="log-list"></div>
       <input type="search" id="log-search" placeholder="Find a channel" aria-label="Find a channel">
       <div class="checks" id="log-channels"></div>

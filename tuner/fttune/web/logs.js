@@ -45,7 +45,7 @@ export async function openLogs(wanted) {
 export function renderLogList() {
   $('log-list').innerHTML = logs.list.length ? `<h3>${t('Log files')} <span class="quiet">${logs.list.length}</span></h3>` + logs.list.map((entry) =>
     `<button type="button" data-file="${esc(entry.file)}"${entry.file === logs.file ? ' aria-current="true"' : ''}>${esc(entry.file.replace(/\.ftml$/i, ''))}` +
-    `<small>${fmt(entry.bytes / 1e6, 1)} MB${entry.added ? ` \u00b7 ${t('opened here')}` : ''}</small></button>`).join('') : '';
+    `<small>${fmt(entry.bytes / 1e6, 1)} MB${entry.ecu ? ` \u00b7 ${t('from the ECU')}` : entry.added ? ` \u00b7 ${t('opened here')}` : ''}</small></button>`).join('') : '';
 }
 
 /** Hand log files picked or dropped on the page to the app, and show the last one. */
@@ -101,12 +101,18 @@ export async function openLog(file) {
   if (!logs.picked.length) logs.picked = sampled.filter((channel) => channel.kind === 'analog').slice(0, 4).map((channel) => channel.id);
   const [from, to] = summary.run;
   logs.range = to > from ? [Math.max(from, summary.start_s), Math.min(to, summary.end_s)] : [summary.start_s, summary.end_s];
-  const facts = [summary.unit, summary.firmware && t('firmware {version}', { version: summary.firmware }),
-    summary.recorded && t('recorded {when}', { when: summary.recorded.slice(0, 16) }),
-    `${fmt(summary.duration_s, 1)} s`, summary.tune && t('tune “{name}”', { name: summary.tune })].filter(Boolean);
-  $('log-sub').textContent = facts.join(' · ');
+  $('log-sub').textContent = logFacts(summary);
   renderLogChannels();
   await fetchLogSeries();
+}
+
+/** The line under a log's title: what recorded it, when, how long, with which tune. A log read out of an ECU's own
+ memory holds no clock time: its time is when it was read out, and what made the file is fttune, not FT Manager. */
+export function logFacts(summary) {
+  const when = summary.recorded && summary.recorded.slice(0, 16);
+  return [summary.unit, !summary.from_ecu && summary.firmware && t('firmware {version}', { version: summary.firmware }),
+    when && (summary.from_ecu ? t('read from the ECU {when}', { when }) : t('recorded {when}', { when })),
+    `${fmt(summary.duration_s, 1)} s`, summary.tune && t('tune “{name}”', { name: summary.tune })].filter(Boolean).join(' · ');
 }
 
 export function renderLogChannels() {

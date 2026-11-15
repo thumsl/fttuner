@@ -605,6 +605,26 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 .table-list.files { flex: 0 1 auto; max-height: 34%; padding-top: 4px; border-bottom: 1px solid var(--line); }
 .table-list.files button { white-space: normal; line-height: 1.3; padding: 6px 8px; }
 .table-list.files small { display: block; color: var(--ink-3); font-size: 11px; font-weight: 400; }
+/* the logs the ECU keeps in its own memory, above the files: its rows as theirs, all of them in view (no scrolling
+   of its own), and the one being read out filled from the left as far as it is */
+#ecu-logs { flex: none; max-height: none; overflow: visible; }
+#ecu-logs h3 { position: static; display: flex; align-items: center; gap: 4px; }
+#ecu-logs h3 > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ecu-logs h3 button {
+  display: inline-flex; flex: none; align-items: center; width: auto; padding: 1px 6px; border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--border); font-size: 11px; font-weight: 500; line-height: 16px; color: var(--ink-2);
+}
+#ecu-logs h3 button:disabled { opacity: 0.5; cursor: default; }
+#ecu-logs h3 kbd {
+  margin-left: 4px; padding: 0 3px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--border);
+  font: inherit; font-size: 10px; line-height: 13px; color: var(--ink-3);
+}
+#ecu-logs button[data-ecu-log] { white-space: nowrap; align-items: baseline; }
+#ecu-logs button[data-ecu-log] small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#ecu-logs button.reading { background: linear-gradient(to right, var(--wash) var(--done, 0%), transparent var(--done, 0%)); }
+#ecu-logs .none { padding: 4px 8px 8px; font-size: 12px; }
+#ecu-logs button.more { color: var(--ink-3); font-size: 12px; }
+.sub .link { font: inherit; line-height: inherit; color: var(--series-1); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .checks { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 12px; color: var(--ink-2); }
 .checks h3 { margin: 0; padding: 8px 8px 4px; color: var(--ink-3); font-size: 11px; font-weight: 600; }
 

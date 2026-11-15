@@ -132,6 +132,7 @@ class LogFile:
         if not isinstance(root, nrbf.Obj) or root.class_name != _LOG_CLASS:
             raise ValueError(tr("%s is not an FT Manager log file (.ftml)") % path)
         self.path = path
+        self.from_ecu = False           # read out of an ECU's log memory here (logmemory.py): set by the Shelf
         self.name = os.path.splitext(os.path.basename(path))[0]
         self.file_version = root.get("FileVersion") or 0
         self.software_version = root.get("SW_Version")
@@ -248,22 +249,25 @@ class LogFile:
             "start_s": round(self.start_s, 4), "end_s": round(self.end_s, 4), "duration_s": round(self.duration_s, 4),
             "run": [round(self.run[0], 4), round(self.run[1], 4)],
             "tune": tune.name if tune is not None else None,
-            "notes": self.notes,
+            "notes": self.notes, "from_ecu": self.from_ecu,
             "channels_count": len(self.channels),
             "channels": [channel.describe() for channel in self.channels],
         }
 
 
 class Shelf:
-    """The log files of one folder, opened when asked for."""
+    """The log files of one folder, opened when asked for; beside them those read out of an ECU's own log memory
+    (logmemory.py), which are in a folder of their own, and those handed over on the page."""
 
-    def __init__(self, folder, keep=3, keep_added=8):
+    def __init__(self, folder, keep=3, keep_added=8, ecu_folder=None):
         self.folder = os.path.abspath(folder) if folder else None
-        self._keep, self._open, self._lock = keep, [], threading.Lock()      # [(file name, when changed, LogFile)]
-        self._keep_added, self._added = keep_added, []                       # [(file name, when, size, LogFile)]
+        self.ecu_folder = os.path.abspath(ecu_folder) if ecu_folder else None
+        self._keep, self._open, self._lock = keep, [], threading.Lock()      # [(path, when changed, LogFile)]
+        self._keep_added, self._added = keep_added, []                       # [(file name, when, size, LogFile, from an ECU)]
 
-    def add(self, name, data):
-        """Take in a log handed over as bytes (a file picked on the page). ValueError if it is not a log.
+    def add(self, name, data, ecu=False):
+        """Take in a log handed over as bytes (a file picked on the page, or a log read out of a simulated ECU, ``ecu``).
+        ValueError if it is not a log.
 
         It is kept in memory under its file name, for as long as the app runs; only the last few are kept.
         """
@@ -271,47 +275,70 @@ class Shelf:
         if not name.lower().endswith(".ftml"):
             name += ".ftml"
         log = LogFile(name, data=data)
-        entry = (name, time.time(), len(data), log)
+        log.from_ecu = bool(ecu)
+        entry = (name, time.time(), len(data), log, bool(ecu))
         with self._lock:
             self._added = ([e for e in self._added if e[0] != name] + [entry])[-self._keep_added:]
-        return {"file": name, "bytes": len(data), "modified": entry[1], "added": True}
+        return {"file": name, "bytes": len(data), "modified": entry[1], "added": True, "ecu": bool(ecu)}
 
-    def list(self):
-        """The log files on offer, newest first: file name, size, when last changed, and whether it was handed over.
+    def has(self, name):
+        """Whether there is a log with this file name."""
+        try:
+            self._where(name)
+            return True
+        except KeyError:
+            return False
 
-        Logs handed over come first; after them the folder's own.
-        """
-        with self._lock:
-            added = [{"file": name, "bytes": size, "modified": when, "added": True}
-                     for name, when, size, _ in reversed(self._added)]
-        taken = {entry["file"] for entry in added}
+    def _found_in(self, folder, ecu, taken):
         found = []
-        if self.folder and os.path.isdir(self.folder):
-            for name in os.listdir(self.folder):
-                path = os.path.join(self.folder, name)
+        if folder and os.path.isdir(folder):
+            for name in os.listdir(folder):
+                path = os.path.join(folder, name)
                 if name.lower().endswith(".ftml") and os.path.isfile(path) and name not in taken:
                     found.append({"file": name, "bytes": os.path.getsize(path), "modified": os.path.getmtime(path),
-                                  "added": False})
+                                  "added": False, "ecu": ecu})
+        return found
+
+    def list(self):
+        """The log files on offer, newest first: file name, size, when last changed, whether it was handed over, and
+        whether it was read out of an ECU.
+
+        Logs handed over come first; after them those read out of an ECU and the folder's own, newest first.
+        """
+        with self._lock:
+            added = [{"file": name, "bytes": size, "modified": when, "added": True, "ecu": ecu}
+                     for name, when, size, _, ecu in reversed(self._added)]
+        taken = {entry["file"] for entry in added}
+        found = self._found_in(self.ecu_folder, True, taken)
+        found += self._found_in(self.folder, False, taken | {entry["file"] for entry in found})
         return added + sorted(found, key=lambda entry: (-entry["modified"], entry["file"]))
 
-    def open(self, name):
-        """The log with this file name. KeyError if there is no such log; ValueError if it is not a log."""
+    def _where(self, name):
+        """(the log handed over with this name, or None; else the path of its file). KeyError if there is none."""
         with self._lock:
             for entry in self._added:
                 if entry[0] == name:
-                    return entry[3]
-        if not self.folder or not name or os.path.basename(name) != name or not name.lower().endswith(".ftml"):
+                    return entry[3], None
+        if not name or os.path.basename(name) != name or not name.lower().endswith(".ftml"):
             raise KeyError(name)
-        path = os.path.join(self.folder, name)
-        if not os.path.isfile(path):
-            raise KeyError(name)
+        for folder in (self.ecu_folder, self.folder):
+            if folder and os.path.isfile(os.path.join(folder, name)):
+                return None, os.path.join(folder, name)
+        raise KeyError(name)
+
+    def open(self, name):
+        """The log with this file name. KeyError if there is no such log; ValueError if it is not a log."""
+        log, path = self._where(name)
+        if log is not None:
+            return log
         changed = os.path.getmtime(path)
         with self._lock:
             for entry in self._open:
-                if entry[0] == name and entry[1] == changed:
+                if entry[0] == path and entry[1] == changed:
                     self._open.remove(entry)
                     self._open.append(entry)
                     return entry[2]
             log = LogFile(path)
-            self._open = [entry for entry in self._open if entry[0] != name][-(self._keep - 1):] + [(name, changed, log)]
+            log.from_ecu = os.path.dirname(path) == self.ecu_folder
+            self._open = [entry for entry in self._open if entry[0] != path][-(self._keep - 1):] + [(path, changed, log)]
             return log

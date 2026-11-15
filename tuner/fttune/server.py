@@ -158,6 +158,13 @@ def _handler(session, shelf):
                     return self._json({"error": said(exc)}, 422)
             if url.path == "/api/unit/sending":
                 return self._json({"sending": session.state()["sending"]})
+            if url.path == "/api/unit/logs":                # the logs in the ECU's own memory: its list is read for it
+                try:
+                    return self._json(session.ecu_logs())
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 422)
+            if url.path == "/api/unit/logs/fetching":
+                return self._json({"fetching": session.logbook.state()})
             if url.path == "/api/edit/check":
                 try:
                     return self._json(session.edit_check())
@@ -209,7 +216,7 @@ def _handler(session, shelf):
             if url.path == "/api/prefs":
                 return self._json(dict(session.prefs.values))
             if url.path == "/api/logs":
-                return self._json({"folder": shelf.folder, "logs": shelf.list()})
+                return self._json({"folder": shelf.folder, "ecu_folder": shelf.ecu_folder, "logs": shelf.list()})
             if url.path in ("/api/log", "/api/log/series", "/api/log/table"):
                 return self._log(url.path, query)
             if url.path == "/api/live":
@@ -274,6 +281,18 @@ def _handler(session, shelf):
                     return self._json({"in_use": session.activate_slot(body["slot"])})
                 except (ValueError, KeyError, TypeError) as exc:
                     return self._json({"error": said(exc) if isinstance(exc, ValueError) else tr("say which slot")}, 422)
+            if url.path in ("/api/unit/logs/fetch", "/api/unit/logs/stop"):
+                # reading logs out of the ECU only reads; only as JSON all the same, as everything that asks the ECU
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    return self._json({"error": tr("send JSON")}, 415)
+                if url.path.endswith("/stop"):
+                    return self._json({"fetching": session.stop_ecu_logs()})
+                try:
+                    logs = body.get("logs")
+                    return self._json({"fetching": session.fetch_ecu_logs(logs if isinstance(logs, list) else None,
+                                                                          who=str(body.get("who") or "page"))}, 202)
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 422)
             if url.path.startswith("/api/agent/"):
                 # what an agent may change of the unit's tune, and the switch for it. Only as JSON, as below.
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
@@ -350,9 +369,13 @@ def _handler(session, shelf):
 def serve(session, port=8765, host="127.0.0.1", shelf=None):
     """Start serving in a background thread; returns the server (``shutdown()`` stops it).
 
-    ``shelf`` is the folder of log files to offer (a logfile.Shelf); without one there are no logs.
+    ``shelf`` is the folder of log files to offer (a logfile.Shelf); without one, only the logs read out of an ECU.
+    The session puts the logs it reads out of a simulated ECU on it.
     """
-    server = ThreadingHTTPServer((host, port), _handler(session, shelf or Shelf(None)))
+    shelf = shelf or Shelf(None)
+    shelf.ecu_folder = shelf.ecu_folder or session.shelf.ecu_folder      # the logs read out of a real ECU are listed too
+    session.shelf = shelf
+    server = ThreadingHTTPServer((host, port), _handler(session, shelf))
     server.daemon_threads = True
     server.stopping = threading.Event()
     stop = server.shutdown

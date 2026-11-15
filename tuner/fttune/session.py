@@ -20,6 +20,7 @@ from . import prefs as prefs_module
 from . import scope as scope_module
 from . import tables as tables_module
 from . import unit as units
+from . import logfile, logmemory
 from .i18n import english, later, reason, said, tr
 from .link import Link
 from .unit import Protected, Unit
@@ -34,6 +35,7 @@ def _product(product_id):
 BACKUPS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backups")
 JOURNAL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "journal")
 NOTES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "notes")
+ECU_LOGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs")     # logs read out of an ECU
 # what the engine was doing when a change was made, for the journal: its name there, the unit's name for the channel
 ENGINE_AT_A_CHANGE = (("rpm", "RPMIndex"), ("map", "MAPIndex"), ("tps", "TPSIndex"), ("lambda", "LambdaMF_Index"),
                       ("engine_temp", "EngineTempIndex"))
@@ -91,7 +93,7 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 5                                # what the page needs of this program: it says so when it is given less
+PAGE = 7                                # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
@@ -123,7 +125,7 @@ class _TuneMoved(Exception):
 
 class Session:
     def __init__(self, check_every_s=1.0, stalled_after_s=2.0, allow_writes=False, backups=BACKUPS, journal=JOURNAL,
-                 settings_from_unit=False, notes=NOTES, prefs=None):
+                 settings_from_unit=False, notes=NOTES, prefs=None, ecu_logs=ECU_LOGS):
         self._lock = threading.RLock()
         self.prefs = prefs or prefs_module.Prefs(None)      # what a person chose once (kept in a file by the app)
         self._seen = {}                         # the tune on show as FT Manager would show it, kept until the tune changes:
@@ -157,6 +159,8 @@ class Session:
         self.sending = None                     # the latest sending of a tune: how far it is, then what came of it
         self._checked_slot = None               # the slot a tune was sent to and read back the same, in this session
         self._harness = None                    # whether FuelTech's own code can be run here (looked up once)
+        self.logbook = logmemory.Logbook(self, ecu_logs)    # the ECU's own log memory, and logs being read out of it
+        self.shelf = logfile.Shelf(None, ecu_folder=ecu_logs)   # the logs on offer (the server's, once it serves)
         self._check_every_s, self._stalled_after_s = check_every_s, stalled_after_s
         self._stop = None               # set to end the thread that keeps the connection up
         self._keeper = None
@@ -186,6 +190,7 @@ class Session:
                 self.link.close()
             self.link = self.unit = self.demo = self.tune = self.opened = self.status = self.compat = None
             self.draft = None
+            self.logbook.close()                # a log being read out of the ECU stops
             self._stop = self._keeper = self._opener = self.problem = None
             self.source, self._tables, self._extra = "none", {}, []
             self.sending = self._checked_slot = self.live = self._picked_up = self._scope = None
@@ -963,8 +968,9 @@ class Session:
             if self.source == "usb" and not self.allow_writes:
                 raise ValueError(tr("The oscilloscope switches a real ECU into another mode for the time of a capture. "
                                     "fttune does that only when it was started with --allow-writes."))
-            if self._scoping or (self.sending is not None and self.sending["stage"] not in OVER):
-                raise ValueError(tr("The ECU is busy with a capture or with a tune being sent: try again when that is over."))
+            if self._scoping or (self.sending is not None and self.sending["stage"] not in OVER) or self.logbook.busy():
+                raise ValueError(tr("The ECU is busy with a capture, a tune being sent or a log being read out: try again "
+                                    "when that is over."))
             unit, rpm = self.unit, self._rpm_now()
             stopped = rpm is not None and rpm < 50
             if self.source == "usb" and not stopped and not self._scope_tried():
@@ -1090,6 +1096,27 @@ class Session:
                     fh.write(line)
         return self.notes()
 
+    # ---- the ECU's own log memory (logmemory.py): only read, never erased ----------------------------------------
+
+    def ecu_logs(self):
+        """The logs in the ECU's memory (logmemory.Logbook.listing). ValueError, with the reason, when not now."""
+        try:
+            return self.logbook.listing()
+        except logmemory.LogError as exc:
+            raise ValueError(reason(exc))
+
+    def fetch_ecu_logs(self, numbers=None, who="page"):
+        """Start reading out some of the ECU's logs (the newest when none are named); returns at once, and
+        state()["ecu_logs"] says how it goes. On a real ECU only with the engine stopped. ValueError, with the reason."""
+        try:
+            return self.logbook.fetch(numbers, who)
+        except logmemory.LogError as exc:
+            raise ValueError(reason(exc))
+
+    def stop_ecu_logs(self):
+        """Stop reading out logs; what was read of the log it was at is not kept."""
+        return self.logbook.stop()
+
     def agent_undo(self):
         """Take the latest change to the ECU's tune back (whoever made it); what it was, or None."""
         with self._lock:
@@ -1206,6 +1233,8 @@ class Session:
                 raise ValueError(why)
             if self.sending is not None and self.sending["stage"] not in OVER:
                 raise ValueError(tr("A tune is being sent already."))
+            if self.logbook.busy():
+                raise ValueError(tr("A log is being read out of the ECU: a tune is sent when that is over."))
             unit, active, slot = self.unit, self._slot_in_use(), int(slot)
             if not 0 <= slot < _slot_count(self.status):
                 raise ValueError(tr("The ECU has no map slot %d.") % (slot + 1))
@@ -1238,6 +1267,8 @@ class Session:
                 raise ValueError(why)
             if self.sending is not None and self.sending["stage"] not in OVER:
                 raise ValueError(tr("A tune is being sent, or a sending rehearsed, already."))
+            if self.logbook.busy():
+                raise ValueError(tr("A log is being read out of the ECU: a sending is rehearsed when that is over."))
             unit, active, slot = self.unit, self._slot_in_use(), int(slot)
             if not 0 <= slot < _slot_count(self.status):
                 raise ValueError(tr("The ECU has no map slot %d.") % (slot + 1))
@@ -1525,6 +1556,7 @@ class Session:
                 "revision": self._revision,
                 "send": dict(zip(("can", "why"), self._send_state()), rehearse=self._reach_state()[0]),
                 "sending": said(dict(self.sending)) if self.sending is not None else None,     # made in its own thread
+                "ecu_logs": self.logbook.state(),       # a reading out of the ECU's logs: how far, what came of it
                 "watching": [channels[i].describe() for i in self._watched() if i in channels],
                 "standard": sorted(i for i in catalog.STANDARD_BROADCAST if i in channels),
                 "vitals": [by_key[key] for key in catalog.VITALS if key in by_key],

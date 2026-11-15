@@ -61,9 +61,10 @@ def start(argv=None, session=None):
     args = parser.parse_args(argv)
     if args.logs and not os.path.isdir(args.logs):
         parser.error("%s is not a folder" % args.logs)
-    shelf = Shelf(args.logs or (SAMPLE_LOGS if os.path.isdir(SAMPLE_LOGS) else None))
     # the app reads an ECU's settings too, and keeps what a person chose in a file
     session = session or Session(settings_from_unit=True, prefs=Prefs(args.prefs))
+    # the folder's log files, and beside them those read out of an ECU's own log memory (tuner/logs)
+    shelf = Shelf(args.logs or (SAMPLE_LOGS if os.path.isdir(SAMPLE_LOGS) else None), ecu_folder=session.shelf.ecu_folder)
     session.allow_writes = args.allow_writes        # a real unit is written to only when fttune was started so
     try:
         if args.demo:

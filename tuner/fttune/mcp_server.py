@@ -22,6 +22,8 @@ INSTRUCTIONS = (
     "measurements) or just a map file is open. The tools talk to the fttune app on this computer, which a "
     "person has to have started. Then call read_notes: it holds what earlier sessions learned about this car; "
     "write down with add_note what the next session should know. "
+    "After a drive, fetch_ecu_log reads the newest log out of the ECU's own log memory (engine stopped on a real "
+    "ECU) and gives its file for read_log, log_readings and log_on_table; list_ecu_logs lists the ECU's logs. "
     "Most tools only read; watch_channels only changes which live values the ECU reports, and scope has the "
     "unit sample its trigger inputs for a moment (its own oscilloscope: read that tool's notes first). Four tools change "
     "the tune the engine is running on: change_table, change_setting, undo_change and put_back_changes. They "
@@ -131,6 +133,15 @@ def build(url=agent.DEFAULT_URL):
     async def log_on_table(file: str, parameter: int, channel: int, start: Optional[float] = None,
                            end: Optional[float] = None) -> dict[str, Any]:
         return await answer(app.log_on_table, file, parameter, channel, start, end)
+
+    @server.tool(description=_about(agent.App.list_ecu_logs), annotations=READS)
+    async def list_ecu_logs() -> dict[str, Any]:
+        return await answer(app.list_ecu_logs)
+
+    # it asks the ECU for its log and keeps a file of it; nothing of the ECU changes
+    @server.tool(description=_about(agent.App.fetch_ecu_log), annotations=ASKS)
+    async def fetch_ecu_log(log: Optional[int] = None) -> dict[str, Any]:
+        return await answer(app.fetch_ecu_log, log)
 
     @server.tool(description=_about(agent.App.watch_channels), annotations=ASKS)
     async def watch_channels(channels: list[int]) -> dict[str, Any]:

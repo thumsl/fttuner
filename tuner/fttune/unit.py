@@ -4,6 +4,7 @@ Requests are built the way FT Manager's Device class builds them:
   status          GetStatusInfo
   one parameter   ReadRam          one parameter (a table, a block of settings) of one map slot
   live values     ConfigBroadcast  "send me these channels", then the ECU broadcasts them
+  a memory        ReadMemory       bytes of one of its memories, such as its log memory (logmemory.py)
   writing         StartWriteAdjust, WriteRamAndFlash, EndWriteAdjust, SetActiveAdjust
 The real-time packets the firmware sends unasked say which map slot is in use.
 
@@ -17,8 +18,8 @@ import time
 
 from . import catalog, scope, tables
 from .i18n import later, tr
-from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_RAM, REALTIME,
-                   SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, Link)
+from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_MEMORY, READ_RAM,
+                   REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, T_REPLY, Link)
 from ftflash import model, packet                                   # noqa: E402  (link made it importable)
 from ftflash.bootmap import ECU                                     # noqa: E402
 
@@ -27,6 +28,12 @@ ACTIVE_SLOT = 281                       # the parameter that says which map slot
 RECENT_PACKETS = 20 * 60 * 10           # live values are kept for this many packets: ten minutes at twenty a second
 SLOT_NAMES = (113, 114, 116, 118, 165)  # the parameters that hold the names of map slots 1 to 5
 NAME_LENGTH = 26
+# Reading one of the ECU's memories (Device.ReadMemory): in pieces of this many bytes, and FT Manager gives up after
+# this many pieces in a row that came back with nothing usable. A refusal that the ECU is busy is one of those too.
+MEMORY_PIECE, MEMORY_TRIES, ERROR_BUSY = 2048, 100, 7
+# Device.ErrorType, for saying what a refusal means
+MEMORY_ERRORS = {1: "group not found", 2: "command not found", 3: "parameter not found", 4: "address not found",
+                 5: "invalid size", 6: "invalid memory", 7: "busy", 8: "invalid position", 9: "read size invalid"}
 
 
 class Protected(Exception):
@@ -39,6 +46,15 @@ class Refused(IOError):
     def __init__(self, message, code):
         super().__init__(message)
         self.code = code
+
+
+class Stopped(Exception):
+    """A long reading was told to stop; what it says is why."""
+
+
+def memory_request(memory, address, size):
+    """Ask for ``size`` bytes of one of the ECU's memories from ``address`` on (Device.ReadMemoryPacket)."""
+    return packet.build(ECU, READ_MEMORY, bytes([memory]) + int(address).to_bytes(4, "big") + int(size).to_bytes(2, "big"))
 
 
 def write_request(parameter, data, slot=0):
@@ -232,6 +248,43 @@ class Unit:
         """The name of map slot ``index`` (counted from 0), read the way FT Manager reads it: through the slot in use."""
         raw = self.read_parameter(SLOT_NAMES[index], slot=active_slot)
         return "" if raw is None else decode_name(raw)
+
+    def read_memory(self, memory, address, size, progress=None, stop=None, tries=MEMORY_TRIES):
+        """``size`` bytes of one of the ECU's memories (``memory``: Device.MemoryType) from ``address`` on, the way
+        Device.ReadMemory reads them: in pieces of 2048 bytes, each one request, so that other requests go on in
+        between. An answer is taken when it is for this memory and this address and holds no more than was asked;
+        any other (a late answer to an earlier piece) is asked again. ``progress(bytes so far, size)`` is called
+        after each piece; ``stop()`` is looked at before each and stops the reading with what it says (Stopped).
+        Refused at once for a refusal, unless the ECU says it is busy; IOError after ``tries`` pieces in a row came
+        back with nothing usable. Nothing half read is returned."""
+        out, at, end, failed = bytearray(), int(address), int(address) + int(size), 0
+        while at < end:
+            why = stop() if stop is not None else None
+            if why:
+                raise Stopped(why)
+            want = min(MEMORY_PIECE, end - at)
+            answer = self.link.request(memory_request(memory, at, want), READ_MEMORY, attempts=1)
+            payload = answer.payload if answer is not None else b""
+            if payload[:1] == bytes([NACK]) and len(payload) > 1 and payload[1] != ERROR_BUSY:
+                raise Refused(later(lambda code=payload[1], where=at: tr("the ECU refused to give its memory at %d (error %d: %s)")
+                                    % (where, code, MEMORY_ERRORS.get(code, "?"))), payload[1])
+            if len(payload) > 6 and payload[0] == ACK and payload[1] == memory and \
+                    int.from_bytes(payload[2:6], "big") == at and len(payload) - 6 <= want:
+                out += payload[6:]
+                at += len(payload) - 6
+                failed = 0
+                if progress is not None:
+                    progress(at - int(address), int(size))
+                continue
+            failed += 1
+            if failed >= tries:
+                raise IOError(later(lambda where=at, count=failed: tr("the ECU did not give its memory at %d (%d tries in a row)")
+                                    % (where, count)))
+            if answer is not None:
+                # It answered, with something else: busy, or late for an earlier piece. Give what is still on its way
+                # the time to arrive, so that it is dropped before the next request and not taken for its answer.
+                time.sleep(T_REPLY)
+        return bytes(out)
 
     def scope(self, rate, seconds, reader=None):
         """Run the ECU's oscilloscope at ``rate`` samples a second for ``seconds`` (see scope.py). Returns

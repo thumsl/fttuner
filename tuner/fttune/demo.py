@@ -13,6 +13,8 @@ firmware's side of a write has never been seen. This ECU answers the way FT Mana
 (Device.WriteRamAndFlash, StartWriteAdjust) expects to be answered: one byte 6 for "done", 21 and
 an error number for "refused" (3: no such parameter). It keeps what it is sent, per map slot, and
 gives the same bytes back when asked; a real ECU may tidy up, limit or refuse what this one keeps.
+
+It has a log memory too, holding a few drives of an engine of its own (demolog.py says what is assumed there).
 """
 import math
 import threading
@@ -20,8 +22,9 @@ import time
 
 from . import catalog, scope, tables
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, END_WRITE, EP_IN, ERROR_PARAMETER_NOT_FOUND,
-                   NACK, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
+                   NACK, READ_MEMORY, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
 from .unit import ACTIVE_SLOT, SLOT_NAMES, encode_name
+from . import demolog
 from ftflash import model, packet                                   # noqa: E402
 from ftflash.bootmap import ECU                                     # noqa: E402
 from ftflash.transport import Transport, TransportError             # noqa: E402
@@ -140,6 +143,14 @@ class DemoUnit(Transport):
         self._scope = None                          # while it runs: {"rate", "since", "sent": samples so far}
         self.scope_refused = None                   # an error number: it turns the oscilloscope down with it
         self.scope_sticks = False                   # True: it never confirms leaving the mode
+        # its log memory (demolog.py, where what is assumed of it is said), made the first time it is read
+        self.log_memory = None
+        self.memory_delay_s = 0.02                  # ASSUMPTION: how long it takes to answer for a piece of it
+        self.memory_refused = None                  # an error number: it refuses every read of a memory with it
+        self.memory_deaf_after = None               # after this many more pieces it answers nothing (a pulled cable)
+        self.memory_stale_once = False              # True: the next piece is answered with the address of another
+        self._last_piece = None
+        self._due = []                              # answers that go out a little later: (when, the bytes)
 
     def note(self, text):
         """What FuelTech's code, when it is the one talking to this ECU in a test, wants remembered: nothing."""
@@ -149,6 +160,7 @@ class DemoUnit(Transport):
         with self._lock:
             self._broadcast = None
             self._outgoing = bytearray()
+            self._due = []
             self.working = {}       # ASSUMPTION: what was only in working memory is lost; the unit starts from its flash
 
     # ---- requests --------------------------------------------------------------------------------
@@ -233,6 +245,8 @@ class DemoUnit(Transport):
             return bytes([ACK])
         if self._scope is not None:
             return None
+        if command == READ_MEMORY and len(payload) == 7:
+            return self._memory(payload)
         if command == STATUS:
             return self._status()
         slot = (request.flags >> 3) & 0x0F
@@ -296,6 +310,34 @@ class DemoUnit(Transport):
             return bytes([ACK])
         return bytes([NACK, 2])                     # command not found
 
+    def _memory(self, payload):
+        """A piece of one of its memories (Device.ReadMemoryPacket): of its log memory only. ASSUMPTION: what it
+        answers for another memory (invalid memory) and past the end of this one (address not found)."""
+        kind, address, size = payload[0], int.from_bytes(payload[1:5], "big"), int.from_bytes(payload[5:7], "big")
+        if self.memory_deaf_after is not None:
+            if self.memory_deaf_after <= 0:
+                self.silent = True
+                return None
+            self.memory_deaf_after -= 1
+        if self.memory_refused is not None:
+            return bytes([NACK, self.memory_refused])
+        if kind != demolog.DATALOGGER:
+            return bytes([NACK, 6])
+        if not size or address + size > model.StatusInfo.parse(self._status()).datalogger_size():
+            return bytes([NACK, 4])
+        if self.log_memory is None:
+            self.log_memory = demolog.Memory(Engine(self.tune), self.tune.compat, self.tune_slot)    # an engine of its own
+        told = address
+        if self.memory_stale_once:                  # as a late answer to an earlier piece would come
+            self.memory_stale_once = False
+            told = self._last_piece if self._last_piece not in (None, address) else address + size
+        self._last_piece = address
+        answer = bytes([ACK, kind]) + told.to_bytes(4, "big") + self.log_memory.read(address, size)
+        if self.memory_delay_s:
+            self._due.append((self._clock() + self.memory_delay_s, _frame(READ_MEMORY, answer)))
+            return None
+        return answer
+
     # ---- what it sends on its own ------------------------------------------------------------------
 
     def _realtime_packet(self):
@@ -317,6 +359,8 @@ class DemoUnit(Transport):
         return _frame(BROADCAST, bytes(body))
 
     def _emit(self, now):
+        while self._due and self._due[0][0] <= now:
+            self._outgoing += self._due.pop(0)[1]
         if self._scope is not None:                     # the oscilloscope is on: scans as they fill, and nothing else
             per_scan = (self.SCOPE_BLOCK - 28) // 4 + (self.SCOPE_BLOCKS - 1) * ((self.SCOPE_BLOCK - 8) // 4)
             while (now - self._scope["since"]) * self._scope["rate"] >= self._scope["sent"] + per_scan:

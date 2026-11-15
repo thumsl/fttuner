@@ -1,5 +1,7 @@
 """What an agent can ask of the running app."""
 import os
+import shutil
+import tempfile
 import time
 import unittest
 
@@ -30,7 +32,9 @@ TURBO = "660ft - Street LS E85 single turbo 5.037s.ftml"
 
 class Served(unittest.TestCase):
     def serve(self, opened):
-        self.session = Session()
+        folder = tempfile.mkdtemp(prefix="fttune-test-")             # never the logs read out of a real ECU
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.session = Session(ecu_logs=folder)
         opened(self.session)
         server = serve(self.session, port=0, shelf=Shelf(LOGS))
         self.addCleanup(self.session.close)
@@ -352,6 +356,41 @@ class LogsTest(Served):
         with self.assertRaises(agent.ToolError) as caught:
             self.app.log_on_table(TURBO, 59, 231)
         self.assertIn("axes", str(caught.exception))
+
+
+def _harness_there():
+    from fttune import sending
+    return sending.harness() is not None
+
+
+@unittest.skipUnless(os.path.exists(SAMPLE) and _harness_there(), "FuelTech's code or its sample maps are not here")
+class EcuLogsTest(Served):
+    """The logs in a simulated ECU's own memory, read out and then read like any other log."""
+
+    def setUp(self):
+        self.app = self.serve(lambda session: session.open_demo(SAMPLE))
+        self.session.demo.memory_delay_s = 0
+        wait_for(lambda: self.session.frame()["slot"] is not None)
+
+    def test_the_newest_is_read_out_and_can_be_looked_into_at_once(self):
+        listed = self.app.list_ecu_logs()
+        self.assertEqual([entry["log"] for entry in listed["logs"]], [3, 2, 1])     # newest first
+        self.assertEqual((listed["logs"][0]["name"], listed["logs"][0]["map_slot"], listed["logs"][0]["file"]), ("Log 3", 1, None))
+        fetched = self.app.fetch_ecu_log()
+        self.assertEqual((fetched["file"], fetched["read_before"]), ("Simulated ECU, log 3.ftml", False))
+        self.assertEqual(fetched["read_log"]["tune"], "VQ35DE 60-2")
+        self.assertIn(24, [channel["channel"] for channel in fetched["read_log"]["channels"]])
+        found = self.app.log_on_table(fetched["file"], 42, 231)
+        self.assertGreater(found["readings"], 100)
+        self.assertIn({"file": fetched["file"], "from_ecu": True},
+                      [{key: entry[key] for key in ("file", "from_ecu")} for entry in self.app.list_logs()["logs"]])
+        again = self.app.fetch_ecu_log(3)                   # read before: not read out again
+        self.assertEqual((again["file"], again["read_before"]), (fetched["file"], True))
+
+    def test_a_log_the_ecu_does_not_have_is_refused_in_plain_words(self):
+        with self.assertRaises(agent.ToolError) as caught:
+            self.app.fetch_ecu_log(9)
+        self.assertIn("no log 9", str(caught.exception))
 
 
 class NotRunningTest(unittest.TestCase):

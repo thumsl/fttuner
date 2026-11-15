@@ -14,6 +14,7 @@ import { afterEdit, sendEdit, wirePick } from './editing.js';
 import { menuAct, notify, wireMenu } from './menu.js';
 import { buildTiles, openPicker, paintTiles, pickerChanged, record, renderDebug, renderPicker, wireLive } from './live.js';
 import { drawStrips, fetchLogSeries, logs, openLogs, wireLogs } from './logs.js';
+import { openEcuLogs, wireEcuLogs } from './ecu-logs.js';
 import { wireSpot } from './search.js';
 import { wireSend } from './sending.js';
 import { closeDash, openDash, wireDash } from './dash.js';
@@ -92,7 +93,7 @@ export function route() {
     }
     paintTiles(true);
   }
-  if (app.view === 'logs') openLogs(argument ? decodeURIComponent(argument) : null);
+  if (app.view === 'logs') { openLogs(argument ? decodeURIComponent(argument) : null); openEcuLogs(); }
   if (app.view === 'scope') openScope();
 }
 
@@ -135,6 +136,7 @@ export async function start() {
     if (app.view === 'logs' && logs.summary) fetchLogSeries();
   });
   wireLogs();
+  wireEcuLogs();
 
   $('table-search').addEventListener('input', buildTableList);
   // in a narrow window the list of tables is what the search field opens, over the table (see the style sheet)

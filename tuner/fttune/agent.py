@@ -19,6 +19,8 @@ from .tables import Table
 DEFAULT_URL = "http://127.0.0.1:8765"
 LONGEST_SAMPLE_S = 60.0
 FRESH_S = 2.0
+FETCH_WAIT_S = 240.0                    # how long fetch_ecu_log waits for a log to be read out before it says how far it is
+_OVER = ("done", "failed", "stopped")   # the stages of reading a log out of the ECU in which it no longer runs
 
 _SOURCES = {"none": "nothing open", "file": "map file", "demo": "simulated ECU", "usb": "unit on USB"}
 _NOTES = {
@@ -715,15 +717,16 @@ class App:
             raise
 
     def list_logs(self):
-        """The log files fttune can show: FT Manager logs (.ftml) in its logs folder, newest first.
+        """The log files fttune can show, newest first: FT Manager logs (.ftml) in its logs folder, and the logs read
+        out of an ECU's own log memory (``from_ecu``; fetch_ecu_log reads one out).
 
-        Use a file name with read_log, log_readings and log_on_table. These are logs saved to
-        files; reading the log memory of a connected unit directly is not built yet.
+        Use a file name with read_log, log_readings and log_on_table.
         """
         listed = self._ask("/api/logs")
-        return {"folder": listed["folder"],
+        return {"folder": listed["folder"], "ecu_folder": listed.get("ecu_folder"),
                 "logs": [{"file": entry["file"], "megabytes": round(entry["bytes"] / 1e6, 2),
-                          "changed": time.strftime("%Y-%m-%d %H:%M", time.localtime(entry["modified"]))}
+                          "changed": time.strftime("%Y-%m-%d %H:%M", time.localtime(entry["modified"])),
+                          "from_ecu": bool(entry.get("ecu"))}
                          for entry in listed["logs"]]}
 
     def read_log(self, file):
@@ -786,3 +789,56 @@ class App:
             if moment is not None:
                 query += "&%s=%r" % (name, float(moment))
         return self._log(query, file)
+
+    def list_ecu_logs(self):
+        """The logs the connected ECU keeps in its own memory (its internal datalogger), newest first: number, name
+        ("Log N", as FT Manager calls it), size, how much of the log memory it takes, the map slot it was recorded
+        on (from 1), and the file it was put in if it was read out before (read_log works on that at once).
+
+        This reads the ECU's list of logs (a few kilobytes), at any time, also with the engine running. The ECU's
+        logs carry no clock time: which is newest is known only from their order. fetch_ecu_log reads one out.
+        """
+        listed = self._ask("/api/unit/logs", timeout_s=60.0)
+        return {"logs": [{"log": entry["log"], "name": entry["name"], "kilobytes": round(entry["bytes"] / 1024.0, 1),
+                          "percent_of_memory": entry["share"], "map_slot": entry["slot"], "file": entry["file"]}
+                         for entry in reversed(listed["logs"])],
+                "memory_kilobytes": round(listed["memory"] / 1024.0), "unusable_entries": listed["unusable"]}
+
+    def fetch_ecu_log(self, log=None):
+        """Read one log out of the connected ECU's own log memory (the newest when ``log`` is not given; numbers
+        come from list_ecu_logs) and answer with its file name and what read_log gives for it, so that log_readings
+        and log_on_table can follow at once.
+
+        fttune asks the ECU for the log's bytes (thousands of requests: seconds to minutes) and FuelTech's own code
+        makes the log file of them, with the tune of the map slot the log was recorded on, read from the ECU too.
+        On a real ECU the engine has to be stopped for it. The log carries no clock time: its "recorded" is when it
+        was read out. A log read out before is not read again: its file is answered. If it takes longer than this
+        tool waits, it says how far it is: call it again with the same log to wait on. Nothing is written to the
+        ECU; its log memory is not erased.
+        """
+        listed = self._ask("/api/unit/logs", timeout_s=60.0)["logs"]
+        if not listed:
+            raise ToolError("The ECU holds no logs.")
+        number = int(log) if log is not None else listed[-1]["log"]
+        entry = next((one for one in listed if one["log"] == number), None)
+        if entry is None:
+            raise ToolError("The ECU has no log %d. list_ecu_logs gives the ones it has." % number)
+        if entry["file"]:
+            return {"file": entry["file"], "log": number, "read_before": True, "read_log": self.read_log(entry["file"])}
+        fetching = self._ask("/api/unit/logs/fetching")["fetching"]
+        if not (fetching is not None and fetching["stage"] not in _OVER and fetching["logs"] == [number]):
+            fetching = self._ask("/api/unit/logs/fetch", {"logs": [number], "who": "agent"}, timeout_s=30.0)["fetching"]
+        until = time.monotonic() + FETCH_WAIT_S
+        while fetching["stage"] not in _OVER and time.monotonic() < until:
+            time.sleep(0.5)
+            fetching = self._ask("/api/unit/logs/fetching")["fetching"] or {"stage": "failed", "problem": "it is gone"}
+        if fetching["stage"] == "failed":
+            raise ToolError("Log %d could not be read out: %s" % (number, fetching.get("problem") or "no reason given"))
+        if fetching["stage"] == "stopped":
+            raise ToolError("Reading log %d out was stopped on the page." % number)
+        if fetching["stage"] != "done":
+            return {"log": number, "still_reading": True, "stage": fetching["stage"],
+                    "kilobytes_read": round(fetching["done"] / 1024.0, 1),
+                    "kilobytes_in_all": round(fetching["total"] / 1024.0, 1),
+                    "note": "Still being read out. Call fetch_ecu_log again with log=%d to wait for it." % number}
+        return {"file": fetching["file"], "log": number, "read_before": False, "read_log": self.read_log(fetching["file"])}
