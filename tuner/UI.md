@@ -70,6 +70,8 @@ than once; a change to the page keeps all of them.
 ## Tables
 
 - Every table says what its rows, columns and cells are, with their units.
+- A place on a table is told with its units, the way the headings write them: "6,000 rpm @ 0.6 bar", never bare
+  numbers, which say nothing of what they are. A cell's value has its unit as well ("7.747 → 6.972 ms").
 - Every tool has a button and a key, and the key is shown on the button (I, V, H, S, =, +, -, *, undo,
   select all).
 

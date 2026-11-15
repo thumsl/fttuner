@@ -1,7 +1,7 @@
 // fttune, part of the page
 // What lies over the page for a moment: the changes that are not saved, the preferences, and what an agent may do.
 
-import { $, app, esc, fmt, post, prefs } from './core.js';
+import { $, api, app, decimalsNeeded, esc, fmt, post, prefs, withUnit } from './core.js';
 import { LANGUAGES, systemLanguage, t } from './i18n.js';
 import { refresh } from './connection.js';
 import { afterEdit, sendEdit, undoEdit } from './editing.js';
@@ -30,6 +30,7 @@ export function closeSheet() {
 
 /** Draw again what is open, after the app's state was fetched anew. */
 export function repaintOpen() {
+  describeChanged();                                      // (so that the list of changes has its units when it is opened)
   if (sheet.kind === 'changes') paintChanges();
   if (sheet.kind === 'prefs') paintPrefs();
   if (!$('agent-panel').hidden) paintAgent();
@@ -37,8 +38,36 @@ export function repaintOpen() {
 
 // ---- the changes that are not saved ----------------------------------------------------------------
 
+// The tables that hold changes, as the app describes them (/api/table): the list says where a changed cell is and
+// what it holds in its table's own units. Each is asked for once, when the app's state first tells of a change to it.
+const described = { of: null, tables: new Map() };        // parameter -> the table; null while it is asked for, false if it could not be read
+
+function describeChanged() {
+  const of = app.signature;
+  if (described.of !== of) { described.of = of; described.tables.clear(); }       // another ECU or tune file: other tables
+  for (const change of app.info ? app.info.edit.changes : []) {
+    if (change.kind !== 'cell' || described.tables.has(change.parameter)) continue;
+    described.tables.set(change.parameter, null);
+    api(`/api/table?parameter=${change.parameter}`).catch(() => null).then((table) => {
+      if (described.of !== of) return;
+      described.tables.set(change.parameter, table || false);
+      if (table && sheet.kind === 'changes') paintChanges();
+    });
+  }
+}
+
+/** Where a changed cell is, as its table's headings write it: "6,000 rpm @ 0.6 bar". A curve has only its columns. */
+function placeOf(cell, table) {
+  if (cell.row_value === undefined) return t('row {row}, column {column}', { row: cell.row + 1, column: cell.column + 1 });
+  if (!table) return `${fmt(cell.row_value, decimalsNeeded([cell.row_value]))} @ ${fmt(cell.column_value, decimalsNeeded([cell.column_value]))}`;
+  const column = withUnit(fmt(cell.column_value, decimalsNeeded(table.columns)), table.column_unit);
+  return table.rows.length > 1 ? `${withUnit(fmt(cell.row_value, decimalsNeeded(table.rows)), table.row_unit)} @ ${column}` : column;
+}
+
 export function openChanges() {
   sheet.sure = false;
+  for (const [parameter, table] of described.tables) if (table === false) described.tables.delete(parameter);       // asked for once more
+  describeChanged();
   paintChanges();
 }
 
@@ -50,7 +79,6 @@ function paintChanges() {
     if (!tables.has(change.parameter)) tables.set(change.parameter, { what: change.what, cells: [] });
     tables.get(change.parameter).cells.push(change);
   }
-  const shown = (value) => (typeof value === 'number' ? fmt(value, Number.isInteger(value) ? 0 : 3).replace(/\.?0+$/, '') : esc(String(value)));
   const said = (value) => ({ true: t('on'), false: t('off') }[value] || value);
   let body = changes.length ? `<p class="sheet-lead">${live
     ? t('The engine runs on these already: they are in the ECU’s working memory. They are gone when the ignition is switched off, unless saved to the ECU.')
@@ -60,12 +88,13 @@ function paintChanges() {
       `<div><span class="what" title="${esc(change.path)}">${esc(change.label || change.what)}</span><span class="was">${esc(said(change.before))}</span><span class="to">→</span><b>${esc(said(change.after))}</b></div>`).join('')}</div>`;
   }
   for (const [parameter, table] of tables) {
-    const few = table.cells.slice(0, 8);
-    const where = (cell) => (cell.row_value !== undefined ? `${shown(cell.row_value)} × ${shown(cell.column_value)}`
-      : t('row {row}, column {column}', { row: cell.row + 1, column: cell.column + 1 }));
+    const few = table.cells.slice(0, 8), known = described.tables.get(parameter) || null;
+    // the cells as the table writes them: its decimals (more where a change would not show), the unit after the new value
+    const decimals = Math.max(known ? known.decimals : 0, decimalsNeeded(few.flatMap((cell) => [cell.before, cell.after])));
+    const shown = (value) => (typeof value === 'number' ? fmt(value, decimals) : String(value));
     const cells = table.cells.length;
     body += `<h3><a href="#tables/${parameter}" data-close>${esc(table.what)}</a><span class="quiet"> · ${cells === 1 ? t('{count} cell', { count: cells }) : t('{count} cells', { count: cells })}</span></h3>` +
-      `<div class="changes">${few.map((cell) => `<div><span class="what">${where(cell)}</span><span class="was">${shown(cell.before)}</span><span class="to">→</span><b>${shown(cell.after)}</b></div>`).join('')}` +
+      `<div class="changes">${few.map((cell) => `<div><span class="what">${esc(placeOf(cell, known))}</span><span class="was">${esc(shown(cell.before))}</span><span class="to">→</span><b>${esc(withUnit(shown(cell.after), known ? known.value_unit : ''))}</b></div>`).join('')}` +
       `${cells > few.length ? `<div><span class="what quiet">${t('and {count} more', { count: cells - few.length })}</span></div>` : ''}</div>`;
   }
   const count = changes.length;
