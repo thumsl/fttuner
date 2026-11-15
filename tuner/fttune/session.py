@@ -13,8 +13,9 @@ import shutil
 import tempfile
 import threading
 import time
+import urllib.parse
 
-from . import catalog, demo, edit, features, mapfile, onunit, screens, sending
+from . import catalog, demo, edit, features, finding, mapfile, onunit, screens, sending
 from . import prefs as prefs_module
 from . import scope as scope_module
 from . import tables as tables_module
@@ -89,7 +90,7 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 3                                # what the page needs of this program: it says so when it is given less
+PAGE = 4                                # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
@@ -99,6 +100,20 @@ def _rows_of(blocks, title=""):
         for row in block["rows"] + ([dict(block["switch"], label=block["switch"]["label"] or "Enabled")] if block.get("switch") else []):
             yield row, own
         yield from _rows_of(block.get("blocks", []), own)
+
+
+def _labels_of(blocks):
+    """The names on a page's blocks: of each block and each field."""
+    for block in blocks:
+        yield from filter(None, [block["title"]] + [row["label"] for row in block["rows"]])
+        yield from _labels_of(block.get("blocks", []))
+
+
+def _notes_of(blocks):
+    """FT Manager's notes on a page's blocks and fields."""
+    for block in blocks:
+        yield from filter(None, list(block.get("notes") or []) + [row.get("hint") for row in block["rows"]])
+        yield from _notes_of(block.get("blocks", []))
 
 
 class _TuneMoved(Exception):
@@ -111,6 +126,7 @@ class Session:
         self._lock = threading.RLock()
         self.prefs = prefs or prefs_module.Prefs(None)      # what a person chose once (kept in a file by the app)
         self._seen = None                       # the tune on show as FT Manager would show it, kept until the tune changes
+        self._found = None                      # what the search looks through, for what is on show: (its key, finding.Index)
         self.notes_folder = notes               # where what was learned about a car is written down for the next session
         self._notes_here = []                   # the same for a simulated unit: kept only while fttune runs
         # The settings of the tune a unit runs: FuelTech's own code reads the whole tune out of the unit, in the
@@ -1513,101 +1529,107 @@ class Session:
                 "group": kind.group_name, "in_use": None if use is None else use["in_use"],
                 "why": None if use is None else use["why"]}
 
-    def search(self, query, limit=48):
-        """Everything that has to do with some words: features (their FT Manager help text included), tables,
-        settings of the tune and live values. Each result says what it is and where on the page it lives."""
-        words = [word for word in query.lower().split() if word]
-        if not words:
-            return []
-
-        def has(*texts):
-            joined = " ".join(text.lower() for text in texts if text)
-            return all(word in joined for word in words)
-
-        def around(text):
-            low = text.lower()
-            at = min((low.find(word) for word in words if word in low), default=0)
-            start = max(0, at - 60)
-            return ("\u2026" if start else "") + text[start:at + 120].replace("\n", " ") + "\u2026"
-
-        found = []                                      # (rank, result); a low rank comes first
+    def search(self, query, limit=finding.LIMIT, logs=()):
+        """Everything that has to do with some words, the best first (see finding): pages (FT Manager's help text
+        for them included), tables, settings of the tune, live values, and the log files named in ``logs``.
+        {"results": [{"kind", "title", "detail", "go", "off", "score"}], "more": how many more were found than
+        told, "off": how many were found among what is not in use, and left out}. What is not in use is found
+        only when a person chose that in the preferences."""
         with self._lock:
-            compat, tune = self._shown_compat(), self._shown_tune()
-            off_too = self.prefs.get("show_off")            # what is not in use is only found when a person asked for that
-            if compat is not None:
-                view = self._view()
-                items = view.found["items"] if view.found is not None else {}
+            index, off_too = self._findable(), bool(self.prefs.get("show_off"))
+        return index.rank(query, limit, off_too, more=[
+            finding.Thing("log", name, "log file", "#logs/" + urllib.parse.quote(name), keys=[name]) for name in logs])
 
-                def walk(entries, heading, above=None):
-                    for entry in entries:
-                        if entry["off"] and not off_too:
-                            continue
-                        state = ", off" if entry["off"] else ""
-                        where = heading if above is None else "%s \u203a %s" % (heading, above)
-                        if entry.get("table") is not None:
-                            kind = catalog.tables(compat)[entry["table"]]
-                            if has(entry["name"], kind.title, kind.key, heading, above or "", "off" if entry["off"] else ""):
-                                found.append((1, {"kind": "table", "title": entry["name"], "detail": where + state,
-                                                  "go": "#tables/%d" % entry["table"], "off": entry["off"]}))
-                        elif entry.get("page"):
-                            # a page of ours is found by the words of every entry it puts together: their names, their
-                            # tables, their settings and FT Manager's help for them
-                            go = "#page/" + entry["id"]
-                            page = view.page(entry["id"], self._table_state)
-                            parts = [part for part in ((page.get("parts") or [page]) if page else [])
-                                     if off_too or not part["off"] or not page.get("parts")]
-                            names = [part["name"] for part in parts if part["name"] != entry["name"]]
-                            told = "\n".join(filter(None, (catalog.fueltech_help(items.get(part["id"])) for part in parts)))
-                            if has(entry["name"], heading, *names, "off" if entry["off"] else ""):
-                                through = next((name for name in names if not has(entry["name"], heading) and has(entry["name"], heading, name)), None)
-                                found.append((0, {"kind": "page", "title": entry["name"], "go": go, "off": entry["off"],
-                                                  "detail": where + state + (" \u00b7 has %s" % through if through else "")}))
-                            elif told and has(entry["name"], *names, told):     # the words as written come before the words scattered
-                                found.append((3 if " ".join(words) in told.lower() else 4,
-                                              {"kind": "page", "title": entry["name"], "detail": around(told),
-                                               "go": go, "off": entry["off"]}))
-                            for table in entry.get("tables", []):
-                                if table["off"] and not off_too:
-                                    continue
-                                kind = catalog.tables(compat)[table["table"]]
-                                if has(table["name"], kind.key, entry["name"], heading, "off" if table["off"] else ""):
-                                    found.append((1, {"kind": "table", "title": table["name"], "off": table["off"],
-                                                      "detail": "%s \u203a %s%s" % (where, entry["name"], ", off" if table["off"] else ""),
-                                                      "go": "#tables/%d" % table["table"] if table["off"] else "%s/%d" % (go, table["table"])}))
-                            for part in parts:
-                                for row, block in _rows_of(part["blocks"]):
-                                    if row.get("disabled") and not off_too:
-                                        continue
-                                    label = "%s \u203a %s" % (block, row["label"]) if block else row["label"]
-                                    chosen = next((option["label"] for option in row.get("options", []) if option["value"] == row["value"]),
-                                                  {"true": "on", "false": "off"}.get(row["value"], row["value"]))
-                                    if has(label, row["path"], str(row["value"]), chosen):
-                                        found.append((2, {"kind": "setting", "title": label,
-                                                          "detail": "%s%s \u00b7 %s%s" % (chosen, " " + row["unit"] if row.get("unit") else "",
-                                                                                     part["name"], ", off" if part["off"] else state),
-                                                          "go": go, "off": entry["off"] or part["off"]}))
-                        walk(entry.get("items", []), heading, entry["name"])
+    def _findable(self):
+        """What the search looks through (a finding.Index), made again when what is on show changes."""
+        compat = self._shown_compat()
+        view = self._view() if compat is not None else None
+        key = (self._seen[0] if view is not None else None, self.compat)
+        if self._found is not None and self._found[0] == key:
+            return self._found[1]
+        things = []
+        if view is not None:
+            kinds = catalog.tables(compat)
+            items = view.found["items"] if view.found is not None else {}
 
-                for heading in view.menu(self._table_state):
-                    walk(heading["items"], heading["name"])
-                if view.found is None:                      # nothing was read out of FT Manager here: the tables by their names
-                    for kind in catalog.tables(compat).values():
-                        if has(kind.title, kind.key, kind.bundle_name):
-                            found.append((1, {"kind": "table", "title": kind.title, "detail": kind.group_name,
-                                              "go": "#tables/%d" % kind.parameter, "off": False}))
-            channels = catalog.channels(self.compat if self.compat is not None else catalog.NEWEST)
-        for channel in channels.values():
-            if has(channel.label, channel.key, "extra" if channel.hidden else ""):
-                detail = "live value" + (", " + channel.unit if channel.unit else "") + (", extra" if channel.hidden else "")
-                found.append((2, {"kind": "channel", "title": channel.label, "detail": detail,
-                                  "go": "#live/%d" % channel.id}))
-        found.sort(key=lambda pair: (pair[0], pair[1]["title"].lower()))
-        results, taken = [], {}
-        for _, result in found:                         # a few of each kind, so that one kind does not crowd out the rest
-            if taken.get(result["kind"], 0) < 12 and len(results) < limit:
-                taken[result["kind"]] = taken.get(result["kind"], 0) + 1
-                results.append(result)
-        return results
+            def table(name, number, detail, go, off, place, entry=None, page=None):
+                kind = kinds[number]
+                return finding.Thing("table", name, detail, go, off, keys=[entry, kind.key, kind.path, str(number)],
+                                     place=list(place) + [kind.title, kind.bundle_name, kind.group_name],
+                                     has=[kind.row_name, kind.column_name, kind.value_name], page=page)
+
+            def walk(entries, heading, above=None, off_above=False):
+                for entry in entries:
+                    off = entry["off"] or off_above
+                    where = heading if above is None else "%s \u203a %s" % (heading, above)
+                    if entry.get("table") is not None:
+                        things.append(table(entry["name"], entry["table"], where + (", off" if off else ""), "#tables/%d" % entry["table"],
+                                            off, (heading, above), entry=entry["id"]))
+                    elif entry.get("page"):
+                        page_of(entry, heading, above, where, off)
+                    walk(entry.get("items", []), heading, entry["name"], off)
+
+            def page_of(entry, heading, above, where, off):
+                # a page is found by everything on it: the names of what it puts together, its tables, its
+                # settings and FT Manager's help for it. Of a page of ours that is in use, what of it is off is
+                # found only when what is off is found too.
+                go = "#page/" + entry["id"]
+                page = view.page(entry["id"], self._table_state)
+                parts = (page.get("parts") or [page]) if page else []
+                together = bool(page and page.get("parts"))
+                used = [part for part in parts if off or not together or not part["off"]]
+                unused = [part for part in parts if part not in used]
+
+                def found_by(of, tables):
+                    return {finding.PART: [part["name"] for part in of if part["name"] != entry["name"]],
+                            finding.KEY: [part["id"] for part in of if not part["id"].startswith(screens.OURS)],
+                            finding.HAS: [table["name"] for table in tables] +
+                                         [label for part in of for label in _labels_of(part["blocks"])],
+                            finding.TEXT: [catalog.fueltech_help(items.get(part["id"])) for part in of] +
+                                          [note for part in of for note in _notes_of(part["blocks"])]}
+                tables = entry.get("tables", [])
+                mine = found_by(used, [table for table in tables if off or not table["off"]])
+                spare = found_by(unused, [table for table in tables if table["off"] and not off])
+                things.append(finding.Thing(
+                    "page", entry["name"], where + (", off" if off else ""), go, off,
+                    parts=mine[finding.PART], keys=[entry["id"]] + mine[finding.KEY] if not entry["id"].startswith(screens.OURS)
+                    else mine[finding.KEY], place=[heading, above], has=mine[finding.HAS], text=mine[finding.TEXT],
+                    aside={field: texts for field, texts in spare.items() if texts}))
+                for listed in tables:
+                    things.append(table(listed["name"], listed["table"],
+                                        "%s \u203a %s%s" % (where, entry["name"], ", off" if listed["off"] else ""),
+                                        "#tables/%d" % listed["table"] if listed["off"] else "%s/%d" % (go, listed["table"]),
+                                        off or listed["off"], (entry["name"], heading, above), page=go))
+                for part in parts:
+                    part_off = off or part["off"]
+                    for row, block in _rows_of(part["blocks"]):
+                        options = row.get("options", [])
+                        chosen = next((option["label"] for option in options if option["value"] == row["value"]),
+                                      {"true": "on", "false": "off"}.get(row["value"], row["value"]))
+                        things.append(finding.Thing(
+                            "setting", " \u203a ".join(text for text in (block, row["label"]) if text),
+                            "%s%s \u00b7 %s%s" % (chosen, " " + row["unit"] if row.get("unit") else "", part["name"],
+                                                    ", off" if part_off else ""),
+                            go, part_off, hidden=row.get("disabled"), keys=[row["path"]],
+                            place=[part["name"], entry["name"], heading, above, chosen if options else None, row.get("unit")],
+                            text=[row.get("hint")], page=go))
+
+            for heading in view.menu(self._table_state):
+                walk(heading["items"], heading["name"])
+            if view.found is None:                      # nothing was read out of FT Manager here: the tables by their names
+                for kind in kinds.values():
+                    things.append(finding.Thing("table", kind.title, kind.group_name, "#tables/%d" % kind.parameter,
+                                                keys=[kind.key, kind.path, str(kind.parameter)],
+                                                place=[kind.bundle_name, kind.group_name],
+                                                has=[kind.row_name, kind.column_name, kind.value_name]))
+        for channel in catalog.channels(self.compat if self.compat is not None else catalog.NEWEST).values():
+            things.append(finding.Thing("channel", channel.label,
+                                        "live value" + (", " + channel.unit if channel.unit else "") + (", extra" if channel.hidden else ""),
+                                        "#live/%d" % channel.id, keys=[channel.key, str(channel.id)],
+                                        place=[channel.unit, "extra" if channel.hidden else None],
+                                        worth=-25 if channel.hidden else 0))
+        self._found = (key, finding.Index(things))
+        return self._found[1]
 
     def page(self, entry):
         """One entry of the list as a page: its blocks of settings with their values, and its tables (see

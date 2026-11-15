@@ -639,6 +639,8 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 .spot-results .what { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .spot-results .detail { display: block; color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .spot-results .none { padding: 14px 10px; color: var(--ink-3); }
+.spot-results mark { background: none; color: var(--series-1); }
+.spot-results button.more { color: var(--ink-2); font-size: 12px; }
 .spot-hint { margin: 0; padding: 8px 18px 10px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 11px; }
 
 /* hover readout */

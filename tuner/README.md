@@ -83,9 +83,15 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   over the page, the keys and the live mark are its; a press on another makes that one the table and chooses
   the cell pressed (a point of a curve is pulled with a second press, so picking a table changes nothing). Grid, Lines, 3D
   and Swap axes are for all of the page's tables, and Read again reads them all.
-- **Search** (⌘K on a Mac, Ctrl+K elsewhere, or /) looks through tables, pages, settings (by FT Manager's
-  labels), live values, logs and FT Manager's help texts at once. A page that puts several entries together
-  is found by the words of each of them, and a table on a page opens that page at the table.
+- **Search** (⌘K on a Mac, Ctrl+K elsewhere, or /) looks through pages, tables, settings, live values, logs,
+  the views and the menu at once: by their names, by FT Manager's own names for them (a page's key such as
+  `nodeInjFastDecayPulse`, a setting's path such as `Config/FastInjDeltaMaxTps_0`, a channel's key: whole, by a
+  piece or by the words they are made of), by where they are and by FT Manager's help texts. A word in a name
+  counts most and one in the help least; a word found nowhere is taken for a slip of the keyboard. The best
+  dozen come first, a few of each kind, and "Show all" adds the rest under them. The words found are marked,
+  and a thing found by what its name does not say tells what that was (the piece of help, FT Manager's name).
+  A page that puts several entries together is found by the words of each of them, and a table on a page
+  opens that page at the table. The list's own filter finds an entry by FT Manager's key too.
 - **A table** can be shown as a grid coloured by value (cool colours for low, hot for high), as lines
   (one per row) or as a 3D surface that turns when dragged. The grid and one of the two charts can be
   shown side by side. In all of them a ring marks where the engine is right now. The grid always shares
@@ -413,6 +419,7 @@ fttune/catalog.py             channels, tables, names and menu groups (data/*.js
 fttune/screens.py             FT Manager's own menu, screens and rules applied to the tune on show: the list, a page, what is in use
 fttune/features.py            the rules of ours for what FT Manager's do not cover (bank B, simple mode), and an older view of features
 fttune/prefs.py               what a person chose once, kept in prefs.json
+fttune/finding.py             how the search finds and ranks: names, FT Manager's own names, where things are, help texts
 fttune/tables.py, mapfile.py  tables on the wire and in .ftm files
 fttune/edit.py                changes to a tune file: cells, settings, the tools for several cells, undo
 fttune/link.py, unit.py       the USB conversation (framing and USB code come from ../flasher)

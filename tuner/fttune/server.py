@@ -10,7 +10,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import catalog
+from . import catalog, finding
 from .logfile import Shelf
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -174,14 +174,11 @@ def _handler(session, shelf):
                 self.end_headers()
                 return self.wfile.write(data)
             if url.path == "/api/search":
-                asked = query.get("q", [""])[0]
-                words = [word for word in asked.lower().split() if word]
-                results = session.search(asked)
-                if words:
-                    results += [{"kind": "log", "title": entry["file"], "detail": "log file",
-                                 "go": "#logs/" + quote(entry["file"])} for entry in shelf.list()
-                                if all(word in entry["file"].lower() for word in words)][:6]
-                return self._json({"results": results})
+                try:
+                    limit = max(1, min(200, int(query.get("limit", [str(finding.LIMIT)])[0])))
+                except ValueError:
+                    limit = finding.LIMIT
+                return self._json(session.search(query.get("q", [""])[0], limit, logs=[entry["file"] for entry in shelf.list()]))
             if url.path == "/api/notes":
                 return self._json(session.notes())
             if url.path == "/api/scope":

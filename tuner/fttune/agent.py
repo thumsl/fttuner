@@ -112,17 +112,22 @@ class App:
         return {"count": len(tables), "tables": tables}
 
     def search(self, query):
-        """Find anything to do with some words: features (FT Manager's help text for them is searched too), tables,
-        settings of the tune, live values and log files.
+        """Find anything to do with some words, the best first: pages (FT Manager's help text for them is searched
+        too), tables, settings of the tune, live values and log files.
 
-        Every word has to be found. "extra" finds live values FT Manager's own display list leaves out.
-        What is not in use in the tune as it is (FT Manager would not show it) is left out, unless the person
-        chose to have it listed in fttune's preferences. Each result says what kind of thing it is, its name,
-        a line of context, and the key to read it with (a table's parameter for read_table, a page's key for
-        read_page, a channel's number, a log's file name).
+        Every word has to be found. A word counts most in a thing's name, then in FT Manager's own names for it
+        (a page's key such as "nodeInjFastDecayPulse", a setting's path, a table's or a channel's key: whole, by
+        the words they are made of, or by a piece of one), then in where it is, then in FT Manager's help text. A
+        word found nowhere is taken for a slip of the keyboard. "extra" finds live values FT Manager's own display
+        list leaves out. What is not in use in the tune as it is (FT Manager would not show it) is left out,
+        unless the person chose to have it listed in fttune's preferences: ``off`` counts what was left out so.
+        ``more`` counts what was found beyond these results; more words narrow it. Each result says what kind of
+        thing it is, its name, a line of context, and the key to read it with (a table's parameter for
+        read_table, a page's key for read_page, a channel's number, a log's file name).
         """
+        answer = self._ask("/api/search?limit=30&q=%s" % urllib.parse.quote(str(query)))
         found = []
-        for result in self._ask("/api/search?q=%s" % urllib.parse.quote(str(query)))["results"]:
+        for result in answer["results"]:
             where = urllib.parse.unquote(result["go"].split("/", 1)[1])
             on_page = None
             if result["kind"] == "table" and result["go"].startswith("#page/"):    # a table its page draws: "page/parameter"
@@ -131,7 +136,7 @@ class App:
             name = {"table": "parameter", "channel": "channel", "log": "file", "page": "page", "setting": "page"}.get(result["kind"], "feature")
             found.append(dict({"kind": result["kind"], "name": result["title"], "context": result["detail"], name: key},
                               **({"page": on_page} if on_page else {})))
-        return {"results": found}
+        return dict({"results": found}, **{told: answer[told] for told in ("more", "off") if answer.get(told)})
 
     def list_features(self):
         """An older view of the tune's features, kept for the keys it gives; list_pages and read_page show the

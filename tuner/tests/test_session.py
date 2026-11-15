@@ -155,27 +155,61 @@ class FeaturesOfTheTuneTest(unittest.TestCase):
         self.assertTrue(page["help"].startswith("Active Traction Control"))
 
     def test_search_finds_features_tables_settings_and_live_values_by_a_word(self):
-        found = self.session.search("idle")
+        found = self.session.search("idle")["results"]
         self.assertTrue({"page", "table", "setting", "channel"} <= {result["kind"] for result in found})
         self.assertEqual((found[0]["kind"], found[0]["title"], found[0]["go"]),
                          ("page", "Idle actuator", "#page/nodeConfigIdleActuator"))
 
     def test_search_looks_inside_ft_managers_help_texts(self):
         # the page it is about is switched off in this tune: found once a person chose to find what is off
-        self.assertNotIn("Active traction control", [r["title"] for r in self.session.search("wheel speed difference")])
+        self.assertNotIn("Active traction control", [r["title"] for r in self.session.search("wheel speed difference")["results"]])
         self.session.set_prefs({"show_off": True})
-        found = self.session.search("wheel speed difference")
+        found = self.session.search("wheel speed difference")["results"]
         self.assertEqual((found[0]["kind"], found[0]["title"], found[0]["off"]), ("page", "Active traction control", True))
         self.assertIn("wheel speed difference", found[0]["detail"])
 
     def test_search_for_extra_finds_values_ft_manager_does_not_show(self):
-        found = self.session.search("extra cpu")
+        found = self.session.search("extra cpu")["results"]
         self.assertIn(("channel", "CPU temperature"), [(r["kind"], r["title"]) for r in found])
         self.assertTrue(all(r["kind"] == "channel" and "extra" in r["detail"] for r in found))
 
     def test_search_takes_every_word_into_account_and_nothing_matches_nothing(self):
-        self.assertEqual(self.session.search("   "), [])
-        self.assertEqual(self.session.search("traction zzzzzz"), [])
+        self.assertEqual(self.session.search("   ")["results"], [])
+        self.assertEqual(self.session.search("traction zzzzzz")["results"], [])
+
+    def test_search_finds_things_by_ft_managers_own_names_for_them(self):
+        for asked in ("InjFastDecayPulse", "nodeInjFastDecayPulse", "FastDecay"):
+            found = self.session.search(asked)["results"][0]
+            self.assertEqual((found["kind"], found["title"], found["go"]),
+                             ("page", "Acceleration fuel enrichment and decay", "#page/nodeInjFastDecayPulse"), asked)
+            self.assertIn("nodeInjFastDecayPulse", found["detail"])     # what it was found by, where its name does not say
+        found = self.session.search("Config/FastInjDeltaMaxTps_0")["results"]
+        self.assertEqual([(r["kind"], r["title"]) for r in found], [("setting", "TPS/MAP variation for max fuel pump shot")])
+        self.assertEqual(self.session.search("TPSIndex")["results"][0]["go"], "#live/0")
+
+    def test_search_takes_a_slip_of_the_keyboard_for_the_word_meant(self):
+        self.assertEqual(self.session.search("acceleraton enrichment")["results"][0]["title"], "Acceleration fuel enrichment and decay")
+
+    def test_search_tells_the_best_few_of_each_kind_and_counts_the_rest(self):
+        found = self.session.search("ignition")
+        self.assertEqual(len(found["results"]), 12)
+        self.assertEqual((found["results"][0]["kind"], found["results"][0]["title"]), ("page", "Ignition"))
+        self.assertTrue({"page", "setting", "channel"} <= {r["kind"] for r in found["results"]})
+        self.assertGreater(found["more"], 20)
+        everything = self.session.search("ignition", limit=200)      # "Show all": what was shown stays, the rest follow
+        self.assertEqual(len(everything["results"]), len(found["results"]) + found["more"])
+        self.assertEqual(everything["results"][:12], found["results"])
+        scores = [r["score"] for r in everything["results"][12:]]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+
+    def test_search_counts_what_it_left_out_for_being_off(self):
+        found = self.session.search("traction control")       # switched off in this tune
+        self.assertFalse([r for r in found["results"] if r["kind"] in ("page", "table")])
+        self.assertGreater(found["off"], 10)
+        self.session.set_prefs({"show_off": True})
+        found = self.session.search("traction control")
+        self.assertEqual(found["off"], 0)
+        self.assertIn(("page", "Active traction control"), [(r["kind"], r["title"]) for r in found["results"]])
 
     def test_feature_the_tune_does_not_have_has_no_page(self):
         self.assertIsNone(self.session.feature("SEC_ITEM_NO_SUCH_THING"))

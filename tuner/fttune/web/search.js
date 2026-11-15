@@ -3,55 +3,136 @@
 
 import { $, api, esc, prefs } from './core.js';
 import { route } from './app.js';
+import { menuAct } from './menu.js';
 
-export const spot = { results: [], at: 0, asked: 0 };
+// all: everything found is shown, not only the best (pressed "Show all"); more: how many were not shown
+export const spot = { results: [], at: 0, asked: 0, all: false, more: 0 };
 
-export const SPOT_KINDS = { page: 'page', feature: 'page', table: 'table', setting: 'setting', channel: 'live value', log: 'log' };
+export const SPOT_KINDS = { page: 'page', feature: 'page', table: 'table', setting: 'setting', channel: 'live value', log: 'log', view: 'view', menu: 'menu' };
 
-/** Whether every word of a filter is found in the texts; a flag such as "extra" or "off" counts as a word too. */
+// the entries of the menu that the search opens: those that open something, not those that change the tune or put it back
+const OPENS = ['open-tune', 'open-log', 'save', 'check', 'changes', 'send', 'agent', 'prefs'];
+
+/** The words of a text the way the program looks for them (finding.py): lower case, letters and digits. */
+export const wordsOf = (text) => text.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').match(/[a-z0-9]+/g) || [];
+
+const runTogether = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+/** Whether every word of a filter is found in the texts, also inside one of FT Manager's names run together
+ *  ("fastdecay" in InjFastDecayPulse); a flag such as "extra" or "off" counts as a word too. */
 export function matches(filter, texts, flags = []) {
-  const all = texts.join(' ').toLowerCase();
-  return filter.split(/\s+/).every((word) => !word || all.includes(word) || flags.includes(word));
+  const all = texts.join(' ').toLowerCase(), runs = texts.map(runTogether);
+  return filter.toLowerCase().split(/\s+/).every((word) => !word || all.includes(word) || flags.includes(word) ||
+    (runTogether(word).length >= 3 && runs.some((run) => run.includes(runTogether(word)))));
 }
 
-export function renderSpot(results) {
-  spot.results = results;
-  spot.at = 0;
-  const offToo = prefs().show_off;
-  const nothing = $('spot-input').value.trim() ? `Nothing found${offToo ? '' : ' among what is in use in this tune'}.`
-    : 'Tables, pages, settings, live values, logs, and what FT Manager’s help says about them.';
-  $('spot-hint').textContent = `↑ ↓ to move · Enter to open · Esc to close${offToo ? ' · what is off is found too, and marked' : ' · what is off in this tune is left out (see Preferences)'}`;
-  $('spot-results').innerHTML = results.map((result, i) => `<button type="button" data-at="${i}"${i === 0 ? ' aria-current="true"' : ''}${result.off ? ' class="unused"' : ''}>` +
-    `<span class="what">${esc(result.title)}<span class="tag">${SPOT_KINDS[result.kind] || esc(result.kind)}</span>${result.off ? '<span class="tag off">off</span>' : ''}</span>` +
-    `<span class="detail">${esc(result.detail)}</span></button>`).join('') || `<p class="none">${nothing}</p>`;
+/** What a name scores for some words, as the program scores a thing's name (finding.py); 0 if a word is not in it. */
+function nameScore(words, title) {
+  const said = ` ${wordsOf(title).join(' ')} `, phrase = words.join(' ');
+  let score = 0;
+  for (const word of words) {
+    const fit = said.includes(` ${word} `) ? 100 : said.includes(` ${word}`) ? 80 : word.length >= 3 && said.includes(word) ? 50 : 0;
+    if (!fit) return 0;
+    score += fit;
+  }
+  const name = said.trim();
+  return score + (name === phrase ? 60 : name.startsWith(phrase) ? 40 : words.length > 1 && said.includes(` ${phrase}`) ? 25 : 0);
 }
 
-export async function askSpot() {
+/** The page's own views and the entries of the menu that can be used now, found by their names. */
+function ownFound(words) {
+  const own = [...document.querySelectorAll('.views a[data-view]')].map((link) => ({
+    kind: 'view', title: link.textContent.trim(), detail: link.dataset.tip || link.title || 'In the top row', go: link.getAttribute('href') }));
+  for (const entry of $('menu-list').querySelectorAll('[data-act]')) {
+    if (!OPENS.includes(entry.dataset.act) || entry.disabled || entry.hidden) continue;
+    const title = [...entry.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('').trim();
+    own.push({ kind: 'menu', title, detail: entry.dataset.tip || entry.title || 'In the menu', act: entry.dataset.act });
+  }
+  return own.map((thing) => ({ ...thing, score: nameScore(words, thing.title) })).filter((thing) => thing.score > 0);
+}
+
+/** A text with the words searched for marked: at the start of a word, or anywhere for three letters or more
+ *  (one of FT Manager's names is found by a piece of it). */
+function marked(text, words) {
+  const low = text.toLowerCase(), spans = [];
+  if (low.length !== text.length) return esc(text);
+  for (const word of words) {
+    for (let at = low.indexOf(word); at >= 0; at = low.indexOf(word, at + 1)) {
+      const starts = at === 0 || !/[a-z0-9]/.test(low[at - 1]) || /[a-z][A-Z]/.test(text.slice(at - 1, at + 1));
+      if (starts || word.length >= 3) spans.push([at, at + word.length]);
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  let html = '', from = 0;
+  for (const [start, end] of spans) {
+    if (end <= from) continue;
+    html += `${esc(text.slice(from, Math.max(start, from)))}<mark>${esc(text.slice(Math.max(start, from), end))}</mark>`;
+    from = end;
+  }
+  return html + esc(text.slice(from));
+}
+
+/** What was found, with ``at`` the one chosen (after "Show all": the first of those it added). */
+export function renderSpot(answer = { results: [] }, at = 0) {
+  const words = wordsOf($('spot-input').value);
+  // the views and the menu among what the program found, each before the first that scores less: what the
+  // program put in its order stays in it
+  spot.results = [...answer.results];
+  for (const own of words.length ? ownFound(words) : []) {
+    const before = spot.results.findIndex((result) => (result.score || 0) < own.score);
+    spot.results.splice(before < 0 ? spot.results.length : before, 0, own);
+  }
+  spot.more = answer.more || 0;
+  spot.at = Math.min(at, Math.max(0, spot.results.length - 1));
+  const offToo = prefs().show_off, off = answer.off || 0;
+  const nothing = !words.length
+    ? 'Pages, tables, settings, live values, logs and the menu: by their names, by FT Manager’s own names for them (such as InjFastDecayPulse or Config/IdleIgnMin) and by what FT Manager’s help says.'
+    : offToo || !off ? `Nothing found${offToo ? '' : ' among what is in use in this tune'}.`
+      : `Nothing in use in this tune. ${off} found among what is off: the preferences can list ${off === 1 ? 'it' : 'them'}.`;
+  $('spot-hint').textContent = `↑ ↓ to move · Enter to open · Esc to close${offToo ? ' · what is off is found too, and marked'
+    : off ? ` · ${off} found ${off === 1 ? 'is' : 'are'} off in this tune and left out (see Preferences)` : ' · what is off in this tune is left out (see Preferences)'}`;
+  const rows = spot.results.map((result, i) => `<button type="button" data-at="${i}"${i === spot.at ? ' aria-current="true"' : ''}${result.off ? ' class="unused"' : ''}>` +
+    `<span class="what">${marked(result.title, words)}<span class="tag">${SPOT_KINDS[result.kind] || esc(result.kind)}</span>${result.off ? '<span class="tag off">off</span>' : ''}</span>` +
+    `<span class="detail">${marked(result.detail, words)}</span></button>`);
+  if (spot.more) rows.push(`<button type="button" class="more" data-at="${rows.length}">Show all ${spot.results.length + spot.more}</button>`);
+  $('spot-results').innerHTML = rows.join('') || `<p class="none">${nothing}</p>`;
+  if (spot.at) $('spot-results').querySelector('[aria-current]').scrollIntoView({ block: 'nearest' });
+}
+
+export async function askSpot(at = 0) {
   const asked = spot.asked += 1, query = $('spot-input').value.trim();
-  if (!query) { renderSpot([]); return; }
+  if (!query) { renderSpot(); return; }
   try {
-    const answer = await api(`/api/search?q=${encodeURIComponent(query)}`);
-    if (asked === spot.asked) renderSpot(answer.results);
+    const answer = await api(`/api/search?q=${encodeURIComponent(query)}${spot.all ? '&limit=200' : ''}`);
+    if (asked === spot.asked) renderSpot(answer, at);
   } catch { /* what is shown stays */ }
 }
 
 export function openSpot() {
   $('spot').hidden = false;
   $('spot-input').value = '';
-  renderSpot([]);
+  spot.all = false;
+  renderSpot();
   $('spot-input').focus();
 }
 
 export function goSpot(index) {
+  if (index === spot.results.length && spot.more) {      // "Show all": the rest follow what is shown, the best first
+    spot.all = true;
+    askSpot(index);
+    $('spot-input').focus();
+    return;
+  }
   const result = spot.results[index];
   if (!result) return;
   $('spot').hidden = true;
-  if (window.location.hash === result.go) route(); else window.location.hash = result.go;
+  if (result.act) menuAct(result.act);
+  else if (window.location.hash === result.go) route(); else window.location.hash = result.go;
 }
 
 export function wireSpot() {
   $('spot-open').addEventListener('click', openSpot);
-  $('spot-input').addEventListener('input', askSpot);
+  $('spot-input').addEventListener('input', () => { spot.all = false; askSpot(); });
   $('spot-input').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') { goSpot(spot.at); return; }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;

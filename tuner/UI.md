@@ -38,6 +38,10 @@ than once; a change to the page keeps all of them.
   and six tables in use, or its parts are listed apart again. The main tables are always alone.
 - The search finds a page by the words of everything on it: the names of its parts and tables, its settings,
   FT Manager's help for each part. A table on a page is found as itself and opens the page at it.
+- Anything can be searched for: names, FT Manager's own names for things (InjFastDecayPulse, a setting's path,
+  a channel's key), where things are, the views and the menu. It does not overwhelm: the best dozen come first,
+  a few of each kind, and "Show all" adds the rest under them without moving them. A word in a name counts
+  more than one in FT Manager's help.
 
 ## Pages of settings
 

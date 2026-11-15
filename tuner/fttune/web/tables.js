@@ -34,7 +34,9 @@ function listed(item, filter, offToo, above) {
   if (item.off && !offToo) return null;
   // a page is found by what is on it too: the tables drawn there, and the entries of FT Manager it puts together
   const on = [...(item.tables || []), ...(item.parts || [])].filter((thing) => offToo || !thing.off).map((thing) => thing.name);
-  const hit = !filter || matches(filter, [item.name, above || '', ...on], item.off ? ['off'] : []);
+  // ... and by FT Manager's own name for it (nodeInjFastDecayPulse), without the "node" all of them begin with
+  const key = /^node[A-Z]/.test(item.id || '') ? item.id.slice(4) : '';
+  const hit = !filter || matches(filter, [item.name, above || '', ...on, key], item.off ? ['off'] : []);
   const under = (item.items || []).map((inner) => listed(inner, hit ? '' : filter, offToo, item.name)).filter(Boolean);
   const own = item.table != null || item.page;
   if (!under.length && !(own && hit)) return null;

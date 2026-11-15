@@ -213,7 +213,7 @@ class SessionPagesTest(unittest.TestCase):
 
     def test_state_lists_what_ft_manager_lists_and_says_what_is_off(self):
         state = self.session.state()
-        self.assertEqual(state["page"], 3)
+        self.assertEqual(state["page"], 4)
         tables = {table["parameter"]: table for table in state["tables"]}
         self.assertEqual((tables[IGN_MAP]["in_use"], tables[IGN_TPS]["in_use"]), (True, False))
         main = state["menu"][0]
@@ -237,20 +237,20 @@ class SessionPagesTest(unittest.TestCase):
             self.session.edit_setting("Config/IdleFlags/ActuatorType", "Sideways")
 
     def test_search_leaves_out_what_is_off_unless_a_person_chose_to_find_it(self):
-        found = self.session.search("main ignition")
+        found = self.session.search("main ignition")["results"]
         self.assertIn("Main ignition table (by MAP)", [result["title"] for result in found])
         self.assertNotIn("Main ignition table (by TPS)", [result["title"] for result in found])
         self.session.set_prefs({"show_off": True})
-        found = {result["title"]: result for result in self.session.search("main ignition")}
+        found = {result["title"]: result for result in self.session.search("main ignition")["results"]}
         self.assertTrue(found["Main ignition table (by TPS)"]["off"])
         self.assertIn("off", found["Main ignition table (by TPS)"]["detail"])
 
     def test_search_finds_a_page_put_together_by_the_words_of_each_of_its_parts(self):
-        found = {result["title"]: result for result in self.session.search("fuel pump")}
+        found = {result["title"]: result for result in self.session.search("fuel pump")["results"]}
         self.assertEqual(found["Fans and pumps"]["go"], "#page/our:cooling-and-pumps-fans-and-pumps")
-        found = {result["title"]: result for result in self.session.search("fan #1 pwm")}
+        found = {result["title"]: result for result in self.session.search("fan #1 pwm")["results"]}
         self.assertEqual(found["Fan #1 PWM by engine temperature"]["go"], "#page/our:cooling-and-pumps-fans-and-pumps/957")
-        found = {result["title"]: result for result in self.session.search("deceleration fuel decay")}
+        found = {result["title"]: result for result in self.session.search("deceleration fuel decay")["results"]}
         self.assertEqual(found["Deceleration fuel decay"]["go"], "#page/nodeInjFastDecayPulse/49")
         page = self.session.page("our:fuel-starting")
         self.assertEqual([part["name"] for part in page["parts"]], ["Prime pulse", "Engine start", "Post start enrichment"])
