@@ -1,0 +1,590 @@
+"""What an agent can ask of the running app: what the page shows, as plain answers.
+
+These go through the app's local HTTP interface, because the app is what holds the connection
+to the unit. Almost everything here reads. Four tools change the tune the unit runs (change_table,
+change_setting, undo_change, put_back_changes): only after a person has switched that on in the app,
+only within limits, and only in the unit's working memory; any table and any setting, unless that person
+kept them to some tables. Nothing here writes the unit's flash, sends a tune file or selects a map.
+
+The docstrings of the tool methods are what an agent is told about each tool.
+"""
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from .tables import Table
+
+DEFAULT_URL = "http://127.0.0.1:8765"
+LONGEST_SAMPLE_S = 60.0
+FRESH_S = 2.0
+
+_SOURCES = {"none": "nothing open", "file": "map file", "demo": "simulated unit", "usb": "unit on USB"}
+_NOTES = {
+    "none": "Nothing is open. fttune has to be started with a unit, with --demo, or with --map FILE.",
+    "file": "A map file on its own: its tables can be read, there are no live values.",
+    "demo": "This is a simulated unit running a made-up engine: its live values are not measurements. "
+            "edit_status says whether its tables can be changed.",
+    "usb": "A real engine control unit. edit_status says whether its tables can be changed; everything else only reads.",
+}
+
+
+class ToolError(Exception):
+    """A tool cannot give an answer; the text says why, in words meant for whoever asked."""
+
+
+class App:
+    def __init__(self, url=DEFAULT_URL, timeout_s=5.0):
+        self.url, self.timeout_s = url.rstrip("/"), timeout_s
+
+    # ---- talking to the app ------------------------------------------------------------------------
+
+    def _ask(self, path, body=None, timeout_s=None):
+        request = urllib.request.Request(self.url + path)
+        if body is not None:
+            request = urllib.request.Request(self.url + path, data=json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout_s or self.timeout_s) as reply:
+                return json.loads(reply.read())
+        except urllib.error.HTTPError as exc:
+            try:
+                reason = json.loads(exc.read()).get("error", "")
+            except ValueError:
+                reason = ""
+            finally:
+                exc.close()
+            raise ToolError(reason or "the app answered with error %d" % exc.code)
+        except (urllib.error.URLError, OSError, ValueError):
+            raise ToolError("fttune is not running at %s. Someone has to start it first (bin/fttune for the ECU on USB, "
+                            "bin/fttune --demo for a simulated unit, bin/fttune --map FILE for a map file)." % self.url)
+
+    def _connected(self):
+        state = self._ask("/api/state")
+        if not state["connected"]:
+            raise ToolError("No unit is connected, so there are no live values. %s"
+                            % (state["problem"] or _NOTES[state["source"]]))
+        return state
+
+    # ---- the tools ---------------------------------------------------------------------------------
+
+    def status(self):
+        """What fttune has open right now: a unit on USB, a simulated unit, or a map file on its own.
+
+        Gives the unit's product, firmware version and number of map slots, the map file if there is
+        one, which map slot is in use (counted from 1, as on the unit's screen), and how many live
+        values arrive per second. Call this first: the note says whether the live values are real
+        measurements or come from a simulation.
+        """
+        state, frame = self._ask("/api/state"), self._ask("/api/frame")
+        return {
+            "source": _SOURCES[state["source"]], "connected": state["connected"], "problem": state["problem"],
+            "unit": state["unit"], "map": state["map"],
+            "map_in_use": None if frame["slot"] is None else frame["slot"] + 1,
+            "live_updates_per_second": frame["rate"],
+            "live_values_being_sent": len(state["watching"]) if state["connected"] else 0,
+            "tables": len(state["tables"]),
+            "note": _NOTES[state["source"]],
+        }
+
+    def list_tables(self, search=""):
+        """The tables of the map: parameter number, title and section, the six main fuel and ignition tables first.
+
+        ``search`` narrows the list to tables whose title or feature contains that text. Use the parameter
+        number with read_table. ``feature`` and ``menu`` say where FT Manager's menu puts the table.
+        ``in_use`` is false when a setting of the tune means the table is not used (``why`` names the
+        setting), true when a setting says it is, and null when that is not known. Only the six main
+        tables have hand-written titles and units; other titles are FuelTech's internal names.
+        """
+        wanted = search.strip().lower()
+        tables = []
+        for t in self._ask("/api/state")["tables"]:
+            if wanted and not any(wanted in text.lower() for text in (t["title"], t["key"], t["feature"])):
+                continue
+            entry = {"parameter": t["parameter"], "title": t["title"], "main": t["main"], "feature": t["feature"],
+                     "menu": t["group"], "in_use": t["in_use"]}
+            if t["in_use"] is False:
+                entry["why"] = t["why"]
+            tables.append(entry)
+        return {"count": len(tables), "tables": tables}
+
+    def search(self, query):
+        """Find anything to do with some words: features (FT Manager's help text for them is searched too), tables,
+        settings of the tune, live values and log files.
+
+        Every word has to be found. "extra" finds live values FT Manager's own display list leaves out,
+        "off" finds tables the tune does not use. Each result says what kind of thing it is, its name, a
+        line of context, and the key to read it with (a table's parameter, a feature's key, a channel's
+        number, a log's file name).
+        """
+        found = []
+        for result in self._ask("/api/search?q=%s" % urllib.parse.quote(str(query)))["results"]:
+            where = urllib.parse.unquote(result["go"].split("/", 1)[1])
+            key = int(where) if result["kind"] in ("table", "channel") else where
+            name = {"table": "parameter", "channel": "channel", "log": "file"}.get(result["kind"], "feature")
+            found.append({"kind": result["kind"], "name": result["title"], "context": result["detail"], name: key})
+        return {"results": found}
+
+    def list_features(self):
+        """The features of the tune the way FT Manager's menu groups them (for example "Active traction control"),
+        with how many tables each has and whether the tune has it switched on.
+
+        ``on`` is true or false where a setting of the tune says so, and null where fttune has no rule for
+        the feature or the settings are not known. A unit's settings are read from it in the background after
+        it connects, which takes some seconds; ``settings_known`` says whether they are there yet. Use the
+        ``feature`` key with read_feature.
+        """
+        state = self._ask("/api/state")
+        return {"settings_known": state["features_known"],
+                "features": [{"feature": f["key"], "name": f["name"], "menu": f["group"], "tables": f["tables"],
+                              "on": f["on"]} for f in state["features"] if f["key"]]}
+
+    def read_feature(self, feature):
+        """One feature by its key from list_features: whether it is switched on and which setting says so, its
+        other settings as the tune stores them, and its tables with whether each is in use.
+
+        Setting names and values are FuelTech's internal ones (some are Portuguese: Avancado is advanced,
+        Simples is simple). Which settings belong to a feature is worked out from their names. Each setting
+        has a ``path``: that is what change_setting takes.
+        """
+        try:
+            page = self._ask("/api/feature?item=%s" % urllib.parse.quote(str(feature)))
+        except ToolError as exc:
+            if str(exc) == "no such feature":
+                raise ToolError("This tune has no feature %s. list_features gives the keys." % feature)
+            raise
+        return {"feature": page["key"], "name": page["name"], "menu": page["group"], "on": page["on"],
+                "switched_by": page["switches"], "settings_known": page["settings_known"], "settings": page["settings"],
+                "tables": [{"parameter": t["parameter"], "title": t["title"], "in_use": t["in_use"], "why": t["why"]}
+                           for t in page["tables"]]}
+
+    def find_settings(self, search):
+        """Find settings anywhere in the tune by the words in their names: every setting is looked at, also the many
+        that no feature lists (injector data, sensors, outputs). Names are FuelTech's internal ones, often
+        Portuguese or abbreviated (Bico or Inj for injector, TempoMorto or DeadTime for dead time, Vazao for
+        flow, Bobina for coil, Avanco for advance), so try several short words, one at a time. Gives each
+        setting's ``path`` (what change_setting takes) and its value as stored. An empty search lists the first ones."""
+        answer = self._ask("/api/settings?search=%s" % urllib.parse.quote(str(search)))
+        return {"settings": answer["settings"], "more_not_shown": answer["more"]}
+
+    def read_table(self, parameter, fresh=False):
+        """One table of the map, by its parameter number: both axes and every cell, in engineering units.
+
+        ``cells[i][j]`` belongs to row ``row_axis.values[i]`` and column ``column_axis.values[j]``.
+        A table with a single row is a curve over its column axis (its one row value means nothing).
+        For the main tables, while live values arrive, ``engine_now`` says where on the table the
+        engine is: the live values along both axes, the nearest breakpoints and their cell, and
+        ``table_value``, the table read at exactly that point (interpolated between the four cells
+        around it; the unit applies its own corrections on top, so this is not the final injection
+        time or advance). A table read from a unit is remembered; ``fresh`` reads it again, which
+        matters if the map was changed on the unit's own screen.
+        """
+        try:
+            table = self._ask("/api/table?parameter=%d%s" % (int(parameter), "&fresh=1" if fresh else ""))
+        except ToolError as exc:
+            if "no such table" in str(exc):
+                raise ToolError("This map has no table %s. list_tables gives the parameter numbers." % parameter)
+            raise
+        answer = {
+            "parameter": table["parameter"], "title": table["title"], "internal_name": table["key"],
+            "section": table["section"], "value_unit": table["value_unit"], "decimals": table["decimals"],
+            "row_axis": {"unit": table["row_unit"], "live_channel": table["row_channel"], "values": table["rows"]},
+            "column_axis": {"unit": table["column_unit"], "live_channel": table["column_channel"],
+                            "values": table["columns"]},
+            "cells": table["cells"],
+        }
+        if "slot" in table:
+            answer["map"] = table["slot"] + 1
+            answer["read_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(table["read_at"]))
+        now = self._engine_on(table)
+        if now:
+            answer["engine_now"] = now
+        return answer
+
+    def _engine_on(self, table):
+        if table["row_channel"] is None or table["column_channel"] is None or not table["rows"] or not table["columns"]:
+            return None
+        frame = self._ask("/api/frame")
+        row_value = frame["values"].get(str(table["row_channel"]))
+        column_value = frame["values"].get(str(table["column_channel"]))
+        if frame["age"] is None or frame["age"] > FRESH_S or row_value is None or column_value is None:
+            return None
+        shaped = Table(None, table["rows"], table["columns"], table["cells"])
+        r, c = shaped.locate(row_value, column_value)
+        i, j = int(round(r)), int(round(c))
+        return {"row_value": row_value, "column_value": column_value,
+                "nearest_row": table["rows"][i], "nearest_column": table["columns"][j],
+                "nearest_cell": table["cells"][i][j],
+                "table_value": round(shaped.at(row_value, column_value), table["decimals"] + 1)}
+
+    def live_values(self, search=""):
+        """The engine's live values as the unit is sending them right now: name, value and unit of each.
+
+        ``search`` narrows them to names containing that text. ``age_seconds`` is how old the newest
+        values are; more than a second or two means the unit stopped sending. The unit sends 47
+        standard values; list_channels and watch_channels add others.
+        """
+        state, frame = self._connected(), self._ask("/api/frame")
+        wanted = search.strip().lower()
+        values = [{"channel": c["id"], "name": c["label"], "value": frame["values"][str(c["id"])], "unit": c["unit"]}
+                  for c in sorted(state["watching"], key=lambda c: (c["group"], c["order"], c["id"]))
+                  if str(c["id"]) in frame["values"] and (not wanted or wanted in c["label"].lower()
+                                                          or wanted in c["key"].lower())]
+        answer = {"source": _SOURCES[state["source"]], "age_seconds": frame["age"],
+                  "map_in_use": None if frame["slot"] is None else frame["slot"] + 1, "values": values}
+        if frame["age"] is None or frame["age"] > FRESH_S:
+            answer["note"] = "No live values are arriving at the moment; these are the last ones received."
+        return answer
+
+    def sample_live(self, seconds=5.0, channels=None, series=False):
+        """Watch live values for a while (60 seconds at most) and sum up what each did: lowest, highest, mean, first, last.
+
+        ``channels`` are channel numbers (from live_values or list_channels); without them the main
+        engine values are watched (engine speed, manifold pressure, throttle, lambda, injection
+        time, injector duty, ignition advance, temperatures, battery, oil and fuel pressure).
+        ``series`` adds every reading taken, with its time in seconds from the start. Readings are
+        taken about twenty times a second. The call takes as long as ``seconds``.
+        """
+        seconds = float(seconds)
+        if not 0 < seconds <= LONGEST_SAMPLE_S:
+            raise ToolError("A sample can be at most %d seconds long (and longer than nothing)." % LONGEST_SAMPLE_S)
+        state = self._connected()
+        described = {c["id"]: c for c in state["watching"]}
+        wanted = [int(i) for i in channels] if channels else state["vitals"]
+        unknown = [i for i in wanted if i not in described]
+        if unknown:
+            raise ToolError("The unit is not sending channel %s. live_values lists what it sends; watch_channels adds more."
+                            % ", ".join(str(i) for i in unknown))
+        times, readings, last_age = [], {i: [] for i in wanted}, None
+        started = time.monotonic()
+        while True:
+            frame = self._ask("/api/frame")
+            elapsed = time.monotonic() - started
+            fresh = frame["age"] is not None and frame["age"] < 0.5
+            if fresh and all(str(i) in frame["values"] for i in wanted):
+                times.append(round(elapsed, 3))
+                for i in wanted:
+                    readings[i].append(frame["values"][str(i)])
+            last_age = frame["age"]
+            if elapsed >= seconds:
+                break
+            time.sleep(0.05)
+        if not times:
+            raise ToolError("No live values arrived in %.1f seconds (the newest are %s seconds old)."
+                            % (seconds, "?" if last_age is None else round(last_age, 1)))
+        answer = {"source": _SOURCES[state["source"]], "seconds": round(times[-1] - times[0], 3), "samples": len(times),
+                  "channels": [{"channel": i, "name": described[i]["label"], "unit": described[i]["unit"],
+                                "min": min(readings[i]), "max": max(readings[i]),
+                                "mean": round(sum(readings[i]) / len(readings[i]), described[i]["decimals"] + 1),
+                                "first": readings[i][0], "last": readings[i][-1]} for i in wanted]}
+        if series:
+            answer["series"] = dict({"seconds": times}, **{str(i): readings[i] for i in wanted})
+        return answer
+
+    def list_channels(self, search="", limit=60):
+        """Every live value this firmware can send (about 1,350), with number, name, unit and whether it is being sent now.
+
+        ``search`` narrows by name; at most ``limit`` are returned and ``matching`` says how many there
+        were. Most names are FuelTech's internal ones with the underscores removed.
+        """
+        wanted = search.strip().lower()
+        sent = {c["id"] for c in self._ask("/api/state")["watching"]}
+        found = [c for c in self._ask("/api/channels")
+                 if not wanted or wanted in c["label"].lower() or wanted in c["key"].lower()]
+        found.sort(key=lambda c: (c["id"] not in sent, c["label"].lower()))
+        return {"matching": len(found),
+                "channels": [{"channel": c["id"], "name": c["label"], "unit": c["unit"], "being_sent": c["id"] in sent}
+                             for c in found[:max(1, int(limit))]]}
+
+    def watch_channels(self, channels):
+        """Ask the unit to send these live values (channel numbers from list_channels) on top of the 47 standard ones.
+
+        This replaces any earlier extra selection; an empty list goes back to the standard ones.
+        It changes only what the unit reports, not the tune. How many extra values a real unit
+        will send at once is not known yet.
+        """
+        state = self._connected()
+        wanted = [int(i) for i in channels]
+        known = {c["id"] for c in self._ask("/api/channels")}
+        unknown = [i for i in wanted if i not in known]
+        if unknown:
+            raise ToolError("This firmware has no channel %s. list_channels gives the numbers."
+                            % ", ".join(str(i) for i in unknown))
+        now = self._ask("/api/watch", {"ids": wanted})["watching"]
+        standard = set(state["standard"])
+        return {"extra": sorted(i for i in now if i not in standard), "being_sent": len(now)}
+
+    # ---- changing the tune the unit runs ---------------------------------------------------------------
+
+    _WORKING_MEMORY = ("Changes go to the unit's working memory: the engine runs on them at once. They are not in the "
+                       "unit's flash; only a person can save them there, with the Save to unit button on fttune's page. "
+                       "A change that is not saved is taken to be gone when the ignition is switched off, but that has "
+                       "not been confirmed on a real unit.")
+
+    @staticmethod
+    def _cell(change, row_unit, column_unit):
+        """One changed cell the way a tool hands it over: its axis values under their units, before and after."""
+        row_name = row_unit if row_unit and row_unit != column_unit else "row_value"
+        column_name = column_unit if column_unit and column_unit != row_unit else "column_value"
+        return {row_name: change["row_value"], column_name: change["column_value"], "row": change["row"],
+                "column": change["column"], "before": change["before"], "after": change["after"]}
+
+    def _vitals(self, state):
+        frame = self._ask("/api/frame")
+        if frame["age"] is None or frame["age"] > FRESH_S:
+            return {}
+        watched = {c["id"]: c for c in state["watching"]}
+        return {"%s (%s)" % (watched[i]["label"], watched[i]["unit"]) if watched[i]["unit"] else watched[i]["label"]:
+                frame["values"][str(i)] for i in state["vitals"] if i in watched and str(i) in frame["values"]}
+
+    def edit_status(self):
+        """Whether the tools that change the tune (change_table, undo_change, put_back_changes) can be used right now.
+
+        ``can_change`` is true only after a person has switched it on in fttune (it is off at every start, and
+        off again whenever the unit was away); ``why_not`` says what is missing. With ``any_table`` every table
+        of the tune may be changed (list_tables gives them); otherwise ``tables`` are the only ones.
+        ``limits`` says how far one cell may be moved (the person chooses the level): in one change, and in
+        all, counted from
+        what the table held before the changes (per cent of the cell's value; degrees for ignition tables).
+        ``changes_not_kept`` lists every cell that differs from that, whoever changed it. Read this before
+        changing anything, and again whenever a change is refused.
+        """
+        state = self._ask("/api/state")
+        agent, titles = state["agent"], {t["parameter"]: t["title"] for t in state["tables"]}
+        kept_to = agent["tables"]                       # None: any table
+        why = None
+        if not agent["can"]:
+            why = agent["why"]
+        elif not agent["on"]:
+            why = ("Changing the unit's tables is not switched on for agents. A person switches it on in fttune's menu "
+                   "(Let an agent change tables).")
+        elif state.get("viewing"):
+            why = ("A tune file is open on the page, so the tables on show are that file's and not the unit's. Someone "
+                   "has to go back to the unit's tune on the page first.")
+        limits = agent["limits"]
+        if limits.get("free"):
+            how_far = {"level": "free", "how": "Nothing limits how far a cell is moved. Only a person can have chosen this."}
+        else:
+            how_far = {"level": limits.get("level", "custom"),
+                       "percent_per_change": limits["step"], "percent_in_all": limits["total"],
+                       "degrees_per_change": limits["degrees"], "degrees_in_all": limits["degrees_total"],
+                       "how": "Ignition tables: degrees. Main fuel tables: per cent of what the cell itself holds. Every "
+                              "other table: that per cent of the table's largest value, whatever the cell holds, so small "
+                              "cells, cells at nought and cells below it can be moved. 'In all' counts from what the "
+                              "table held before the changes, or when a person last kept them."}
+        return {"can_change": why is None, "why_not": why,
+                "any_table": kept_to is None,
+                "tables": [{"parameter": p, "title": titles.get(p)} for p in kept_to or []],
+                "limits": how_far,
+                "changes_not_kept": [{"parameter": c["parameter"], "table": c["what"], "row_value": c["row_value"],
+                                      "column_value": c["column_value"], "before": c["before"], "after": c["after"]}
+                                     for c in state["edit"]["changes"] if c["kind"] == "cell"] if state["edit"]["live"] else [],
+                "source": _SOURCES[state["source"]], "note": self._WORKING_MEMORY}
+
+    def change_table(self, parameter, cells=None, operation=None, value=None, along=None, rows=None, columns=None):
+        """Change cells of one table of the tune the engine is running on. The engine uses the new values at once.
+
+        Name the cells one of two ways. By where they lie: ``rows`` and ``columns``, each a range [from, to] in the
+        values of that axis, ends included (for a main table: engine speed and load, for example
+        rows=[2000, 3000], columns=[-0.4, 0.0]; one value twice for a single line). Or as ``cells``, [row, column]
+        pairs counted from 0 as in read_table's ``cells[row][column]``.
+        ``operation``: "set", "add", "subtract" or "multiply" with ``value``; "interpolate" with ``along``
+        "rows", "columns" or "both" (straight lines between the outermost chosen cells, measured along the
+        table's real axis values); "smooth" (each chosen cell moves towards its four neighbours). Either every
+        chosen cell is changed or none. The unit is asked for the table again afterwards and what it holds is
+        compared with what was sent.
+
+        It is refused, with the reason, unless edit_status says ``can_change``; for a table outside the ones
+        it is kept to, if it is kept to some; and when a cell would move further than the limits allow, in this
+        change or in all (the refusal says how far it may go; edit_status explains the limits). A real engine
+        runs on these values: when it runs lean under load, add fuel first and look for the cause afterwards.
+        One call does it all: the answer lists every changed cell with its axis values, before and after, and
+        what the engine was doing at that moment, so nothing has to be read again to check it.
+        """
+        if not operation:
+            raise ToolError("Say what to do with the cells: set, add, subtract, multiply, interpolate or smooth.")
+        answer = self._ask("/api/agent/apply", {"parameter": int(parameter), "cells": cells, "operation": operation,
+                                                 "value": value, "along": along, "rows": rows, "columns": columns})
+        moved = sum(1 for c in answer["changed"] if c.get("by_unit"))
+        note = self._WORKING_MEMORY if not moved else (
+            "The unit keeps this table in a form of its own: %d cell%s you did not name moved with the ones you changed "
+            "(marked moved_by_unit). ``after`` is what the unit holds now. " % (moved, "" if moved == 1 else "s") + self._WORKING_MEMORY)
+        return {"table": answer["table"], "parameter": int(parameter), "cells_changed": answer["cells"],
+                "value_unit": answer.get("value_unit"),
+                "changed": [dict(self._cell(c, answer.get("row_unit"), answer.get("column_unit")),
+                                 **({"moved_by_unit": True} if c.get("by_unit") else {}))
+                            for c in answer["changed"]],
+                "cells_still_changed": answer["not_kept"], "engine_now": answer.get("engine", {}),
+                "note": note}
+
+    def live_on_table(self, parameter, channels=None, seconds=30.0):
+        """Where on a table the engine has been in the last ``seconds`` (600 at most), and what live values read
+        there. It answers at once, from the live values the app keeps: there is nothing to wait for, so this is
+        the quick way to see where the engine runs lean or rich while it is being driven.
+
+        Per visited cell: its axis values, what the table holds there, how many readings fell nearest to it and
+        for how long, and the lowest, mean and highest of each channel. ``channels`` are channel numbers;
+        without them: lambda as the closed loop sees it, the lambda it aims for, and its correction, where the
+        unit sends them. ``engine_now`` is where the engine is at this moment. Works for the six main tables
+        (parameters 42 to 47), whose axes are known. A cell with few readings says little, and a lambda sensor
+        lags behind the engine: readings taken while speed or load were changing quickly belong partly to the
+        cells before.
+        """
+        state = self._connected()
+        if channels is None:
+            numbers = {c["key"]: c["id"] for c in state["watching"]}
+            channels = [numbers[key] for key in ("LambdaMF_Index", "LambdaTargetIndex", "LambdaCorrectionIndex") if key in numbers]
+        try:
+            seen = self._ask("/api/live/table?parameter=%d&channels=%s&seconds=%r" % (
+                int(parameter), ",".join(str(int(number)) for number in channels), min(600.0, float(seconds))))
+        except ToolError as exc:
+            if "no such table" in str(exc):
+                raise ToolError("The unit has no table %s. list_tables gives the parameter numbers." % parameter)
+            raise
+        row_unit, column_unit = seen["row_axis"]["unit"], seen["column_axis"]["unit"]
+        row_name = row_unit if row_unit and row_unit != column_unit else "row_value"
+        column_name = column_unit if column_unit and column_unit != row_unit else "column_value"
+        now = seen["engine_now"]
+        return {"table": seen["table"]["title"], "parameter": seen["table"]["parameter"],
+                "value_unit": seen["table"]["value_unit"], "seconds": seen["seconds"], "readings": seen["readings"],
+                "cells": [{row_name: c["row"], column_name: c["column"], "table_value": c["table_value"],
+                           "readings": c["readings"], "seconds": c["seconds"], "values": c["values"]} for c in seen["cells"]],
+                "engine_now": None if now is None else {row_name: now["row_value"], column_name: now["column_value"],
+                                                        "nearest_cell": {row_name: now["nearest_row"],
+                                                                         column_name: now["nearest_column"]}},
+                "source": _SOURCES[state["source"]],
+                "note": "A lambda sensor lags behind the engine, and a cell with few readings says little."}
+
+    def change_setting(self, setting, value):
+        """Change one setting of the tune the engine is running on: a number, or a switch (true or false). The
+        engine uses the new value at once.
+
+        ``setting`` is the ``path`` of a setting as read_feature lists it (for example "Config/IdlePID_KP");
+        ``value`` is given the way read_feature shows values. What goes to the unit is worked out by FuelTech's
+        own code: a byte or two of one of the unit's blocks of settings, the rest of the block as the unit has
+        it. The block is read back afterwards and compared. It takes a second or two. Settings with named
+        choices cannot be changed yet.
+
+        The limits level of edit_status applies: a number moves by that percent of itself at a time, or by one
+        step of its last digit if that is more (so 3 can go to 4), and by the level's total from where it
+        started; at the careful level switches are left alone; at the free level there is no limit.
+        Returns the value before and after and the main engine values at that moment. undo_change and
+        put_back_changes take it back.
+        """
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        answer = self._ask("/api/agent/setting", {"path": str(setting), "value": value}, timeout_s=30.0)
+        return {"setting": str(setting), "before": answer["before"], "after": answer["after"],
+                "engine_now": answer["engine"], "changes_not_saved": answer["not_kept"], "note": self._WORKING_MEMORY}
+
+    def undo_change(self):
+        """Take the latest change to the unit's tune back, on the unit (whoever made it: these tools or a person
+        on the page). Says which table or setting it was, or that there was nothing to take back. Can be called
+        again for the change before it."""
+        answer = self._ask("/api/agent/undo", {})
+        undone = answer["undone"]
+        return {"taken_back": undone["what"] if undone else None, "cells": undone.get("cells", 0) if undone else 0,
+                "cells_still_changed": answer["not_kept"]}
+
+    def read_notes(self):
+        """What earlier sessions wrote down about this car: what was found, what was changed and why, what to
+        leave alone. Read it before changing anything. Empty if nobody has written anything yet."""
+        answer = self._ask("/api/notes")
+        return {"notes": answer["notes"] or "(nothing written down yet)", "kept_in": answer["file"]}
+
+    def add_note(self, text):
+        """Write down, for whoever works on this car next (a later session of yours included), one thing worth
+        knowing: a finding with its numbers, a change and the reason for it, something that did not work. One or
+        two sentences; the date is added. It needs no switch: it changes nothing on the unit."""
+        answer = self._ask("/api/agent/note", {"text": str(text)})
+        return {"written": True, "kept_in": answer["file"]}
+
+    def put_back_changes(self):
+        """Put every changed table and setting of the unit back as it was before the changes (or as a person last
+        saved it), on the unit, at once. Use it when the engine runs worse than before and it is not clear which change did it."""
+        answer = self._ask("/api/agent/revert", {})
+        return {"put_back": answer["put_back"], "cells_still_changed": answer["not_kept"]}
+
+    # ---- logs --------------------------------------------------------------------------------------
+
+    def _log(self, path, file):
+        try:
+            return self._ask(path)
+        except ToolError as exc:
+            if str(exc) == "no such log":
+                raise ToolError("There is no log %s. list_logs gives the file names." % file)
+            raise
+
+    def list_logs(self):
+        """The log files fttune can show: FT Manager logs (.ftml) in its logs folder, newest first.
+
+        Use a file name with read_log, log_readings and log_on_table. These are logs saved to
+        files; reading the log memory of a connected unit directly is not built yet.
+        """
+        listed = self._ask("/api/logs")
+        return {"folder": listed["folder"],
+                "logs": [{"file": entry["file"], "megabytes": round(entry["bytes"] / 1e6, 2),
+                          "changed": time.strftime("%Y-%m-%d %H:%M", time.localtime(entry["modified"]))}
+                         for entry in listed["logs"]]}
+
+    def read_log(self, file):
+        """What one log holds: the unit and firmware that recorded it, when, how long, the name of the tune stored
+        with it, and every recorded channel with its unit, how often it was sampled, and its lowest and highest value.
+
+        Times are seconds on the log's own clock. Zero is where FT Manager puts it (for a drag run, the
+        launch), so a log usually starts at a negative time. ``run`` is the stretch FT Manager shows first.
+        Channel kinds: analog is a measured value; digital, cut and gear are switches and states (0 or 1,
+        or a gear number).
+        """
+        summary = self._log("/api/log?file=%s" % urllib.parse.quote(file), file)
+        return {
+            "file": summary["file"], "recorded": summary["recorded"], "unit": summary["unit"],
+            "firmware": summary["firmware"], "tune": summary["tune"], "notes": summary["notes"],
+            "starts_at_s": summary["start_s"], "ends_at_s": summary["end_s"], "duration_s": summary["duration_s"],
+            "run": {"from_s": summary["run"][0], "to_s": summary["run"][1]},
+            "channels": [{"channel": c["id"], "name": c["label"], "unit": c["unit"], "kind": c["kind"],
+                          "every_ms": c["every_ms"], "samples": c["samples"], "min": c["min"], "max": c["max"]}
+                         for c in summary["channels"] if c["samples"]],
+        }
+
+    def log_readings(self, file, channels, start=None, end=None, points=120):
+        """Readings of some channels of a log (channel numbers from read_log) between two moments in seconds on the
+        log's clock; without them, the whole log.
+
+        Per channel: how many readings the stretch holds, their lowest, highest and mean (worked out from
+        all of them), and the readings themselves thinned to at most ``points`` (2,000 at most). Every
+        reading returned is a real one with its time; the thinning keeps the lowest and the highest of each
+        slice of time, so peaks survive. Ask for a short stretch to get every reading.
+        """
+        wanted = ",".join(str(int(number)) for number in channels)
+        if not wanted:
+            raise ToolError("Name at least one channel number; read_log lists them.")
+        query = "/api/log/series?file=%s&channels=%s&points=%d" % (urllib.parse.quote(file), wanted,
+                                                                  min(2000, max(2, int(points))))
+        for name, moment in (("start", start), ("end", end)):
+            if moment is not None:
+                query += "&%s=%r" % (name, float(moment))
+        answer = self._log(query, file)
+        return {"file": answer["file"], "log_starts_at_s": answer["start_s"], "log_ends_at_s": answer["end_s"],
+                "channels": [dict({"channel": s["id"], "name": s["label"], "unit": s["unit"], "samples": s["samples"]},
+                                  **{key: s[key] for key in ("min", "max", "mean", "seconds", "values") if key in s})
+                             for s in answer["series"]]}
+
+    def log_on_table(self, file, parameter, channel, start=None, end=None):
+        """Where on a table the engine was during a log, and what one channel read there: the usual way to judge a
+        fuel or ignition table against a log (for instance lambda over the main fuel table).
+
+        The table is taken from the tune stored inside the log, which is the one that was in the unit when it
+        was recorded. For every reading of ``channel`` (between ``start`` and ``end`` seconds, if given) the
+        nearest cell is found from the values along the table's two axes at that moment. Per visited cell:
+        its row and column values, what the table holds there, how many readings and seconds the engine
+        spent there, and the channel's lowest, mean and highest. Works for the six main tables (parameters
+        42 to 47), whose axes are known. Cells with few readings say little; so do readings taken while
+        the engine was changing quickly, since a sensor such as lambda lags behind.
+        """
+        query = "/api/log/table?file=%s&parameter=%d&channel=%d" % (urllib.parse.quote(file), int(parameter), int(channel))
+        for name, moment in (("start", start), ("end", end)):
+            if moment is not None:
+                query += "&%s=%r" % (name, float(moment))
+        return self._log(query, file)
