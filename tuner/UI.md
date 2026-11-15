@@ -1,0 +1,72 @@
+# The page's rules
+
+What the page (`fttune/web/`) holds to. Each rule came from the person who tunes with it, most of them more
+than once; a change to the page keeps all of them.
+
+## Still
+
+- Nothing moves when state changes: a view switched, cells chosen, a message, a capture starting. Reserve the
+  room for what may appear, or lay it over the page.
+- A view fits its window. Scrolling happens at the edge of the page only, never inside a component. A table
+  fits the room it has: check with about 30 columns by 26 rows, not only the 11-column sample.
+- The top row holds in a small window: words become icons or counts, and the theme switch and the search
+  button go before anything wraps or overlaps. The table and its charts stay in view there too.
+
+## Quiet
+
+- Marks are quiet: an edited cell marks its number, not its box; tags ("off", "extra") are small. FT Manager's
+  help text sits folded at the bottom, because it is often wrong.
+- Chrome is small: file actions live in the menu beside the logo, what is open (an ECU or a tune file) is told
+  in the top row, and the sidebar holds the list and nothing else: no notes, no banners, no big buttons.
+- What is used all the time is a visible button (Save to ECU), not a menu entry.
+- Colour separates values clearly: several hues, never one ramp of a single hue.
+
+## The list
+
+- What is off is left out of the list and of the search. The preferences can list it, marked "off", and can
+  allow changing it. A feature that is switched on shows everywhere at once.
+- An entry that folds is only a label; one that holds a single thing opens that thing. The count beside an
+  entry counts everything under it, pages too.
+- Headings of ours in place of FT Manager's "Other functions". "Main" comes first, with the main tables and
+  "Features (Map options)", the page that switches features on; Idle is a heading of its own.
+
+## Pages of settings
+
+- The blocks are FT Manager's. A field looks like what it is: a switch, a box to type in, buttons side by
+  side for a few choices, a list for many. What does not apply is greyed and says what it waits for.
+- Rows of blocks fill the width with one gap everywhere, and the blocks of a row are one height. A block that
+  fits beside another goes beside it (`pages.js` packs them; a wide block sets its fields in columns).
+- Fields of one kind are one width, whatever they offer.
+
+## Tables
+
+- Every table says what its rows, columns and cells are, with their units.
+- Every tool has a button and a key, and the key is shown on the button (I, V, H, S, =, +, -, *, undo,
+  select all).
+
+## Words
+
+- "ECU", never "unit": a unit is a unit of measurement.
+- Plain names, no hedging: "Crank trigger", not "taken to be the crank trigger". A doubt belongs in the README.
+- Key labels follow the platform: ⌘ on a Mac, Ctrl elsewhere.
+
+## What lies over the page
+
+- A modal sits in the middle of the window and blurs what is behind it.
+- "N changes not saved" opens the list of those changes. "Agent on" opens the agent's panel: one click there
+  switches the agent on, and a click on the label itself switches nothing off.
+- What a person chose is kept over restarts (`prefs.json`).
+
+## Live data and recordings
+
+- Live data begins with the top row's values in the top row's order (the row itself is left out there), then
+  the starred cards, marked with a slight yellow star, then the rest.
+- A recording is moved about in directly: drag to move, zoom in and out around the pointer, a strip of the
+  whole underneath with the part shown marked. It is drawn while it comes in.
+
+## Looking at a change
+
+One scenario for `tools/shoot.mjs`, run once: a wide window (about 1512 by 900) and a narrow one (760 to 1000
+wide), a dark and a light shot among them, with real presses and keys. Measure overflow
+(`document.documentElement.scrollWidth` against `window.innerWidth`, a block's `getBoundingClientRect()`)
+rather than judging it by eye. A second round only for what the first showed broken.

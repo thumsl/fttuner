@@ -5,7 +5,7 @@ engine's live values, and FT Manager log files, with a dash of gauges to leave r
 It also offers the same data to AI agents (MCP).
 
 A tune *file* can be changed (switches, numbers, table cells) and saved as a new file. Towards a real
-unit it only reads, unless it is started with `--allow-writes`. Then the tables of the tune the ECU
+ECU it only reads, unless it is started with `--allow-writes`. Then the tables of the tune the ECU
 runs can be changed while it runs ("Changing the tune an ECU runs"), by hand or by an agent within
 limits, and a tune file can be sent into a map slot that is not in use ("Sending a tune to an ECU").
 It is not made or approved by FuelTech. It has been used on one real ECU so far, for a few changes to one
@@ -27,7 +27,7 @@ cd ~/personal/ftmanager/tuner
 It prints an address (`http://127.0.0.1:8765`) and opens it in the browser. Ctrl-C stops it.
 `--logs FOLDER` chooses the folder of log files to list (default: FT Manager's sample logs),
 `--port N` another port, `--no-browser` keeps the browser shut. `--allow-writes` unlocks writing to a
-real unit: changing the tune it runs, and sending it a tune file. Read those two sections before using it.
+real ECU: changing the tune it runs, and sending it a tune file. Read those two sections before using it.
 
 Only one program can hold the ECU's USB interface. A second `./bin/fttune` (or FT Manager in a virtual
 machine) started while one is connected is refused by the system and says so.
@@ -46,9 +46,11 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   its value before and after, each table with its changed cells; undo, put back and save are there too.
   "Agent on" opens the agent's panel (its switch and its limits); a click on it switches nothing off.
 - **The list**: every table and every page of settings of the tune. The entries are FT Manager's own
-  (its menu is read out of its program), under headings of ours: Main tables, Fuel, Ignition, Idle,
+  (its menu is read out of its program), under headings of ours: Main, Fuel, Ignition, Idle,
   Engine, Boost, Limits and alerts, Cooling and pumps, Camshaft, Transmission, Traction and launch,
   Nitrous and water-methanol, Outputs, Sensors and inputs, Display and logging, Electric drive.
+  Main holds the main tables and "Features" (FT Manager's Map options), the page that switches each
+  feature on or off.
   An entry with more than one thing under it folds; one that holds a single thing opens it directly.
 - **What is off**: FT Manager shows an entry of its menu only when the tune uses it: the ignition table
   by MAP or the one by TPS, never both; a feature's pages and tables only while the feature is switched
@@ -137,7 +139,7 @@ a cell, choose several and use the bar over the grid, drag the points of a curve
 the ECU at once, the way FT Manager's own screens send one while connected:
 
 1. The table is read from the ECU as bytes. If it is not what fttune last wrote there (changed on the
-   unit's own screen, or the ignition was cycled), nothing is written and what fttune remembered of its
+   ECU's own screen, or the ignition was cycled), nothing is written and what fttune remembered of its
    changes to that table is dropped.
 2. The two bytes of each changed cell are replaced in those bytes; nothing else in them is touched.
 3. The table goes to the ECU's **working memory** (FT Manager's `Device.WriteRam`), which the engine runs
@@ -149,7 +151,7 @@ the ECU at once, the way FT Manager's own screens send one while connected:
    others. If a changed cell does not hold what was sent, fttune puts back what was there and says which
    cells the ECU holds differently.
 
-The top row counts the changes that are on the ECU and not saved, and has a **Save to unit** button beside
+The top row counts the changes that are on the ECU and not saved, and has a **Save to ECU** button beside
 the count (also ⌘S, and in the menu): each changed table or block of settings is written to flash with the
 request a tune write uses, and read back. It does not wait for the engine to stop (the owner's decision: a
 FuelTech saves while it runs). The menu has **Put the ECU back as it was** (everything changed gets back
@@ -158,7 +160,7 @@ not forgotten when fttune is closed, the ECU goes away for a moment or its setti
 finds them in the journal and counts again those the ECU still holds, to be saved or put back (single steps
 of undo do not come back); what the ECU no longer holds is noted in the journal as lost. A table the ECU keeps under a
 password, and a table that repeats an axis value, is left alone. Every change to a real ECU is written to
-`journal/` (one file per unit and day): what, who, when, each cell or setting before and after, and engine
+`journal/` (one file per ECU and day): what, who, when, each cell or setting before and after, and engine
 speed, MAP, throttle, lambda and temperature at that moment.
 
 **Settings** of the ECU's tune (numbers and switches; not yet those with named choices) are changed the same
@@ -266,7 +268,7 @@ what lambda or another channel read in each cell: one call, for reacting while d
 
 `find_settings` searches every setting of the tune by the words in its name, also the many that no feature
 lists; with `fresh` it has the ECU's settings read again first, which is how a setting changed on the ECU's
-own screen comes to be seen. `read_notes` and `add_note` carry what one session learned about a car over to the next: a file per unit in
+own screen comes to be seen. `read_notes` and `add_note` carry what one session learned about a car over to the next: a file per ECU in
 `notes/`, which the server's instructions tell every session to read first.
 
 `scope` takes a capture with the ECU's own oscilloscope (FT Manager's oscilloscope screen: command 273, see
@@ -301,10 +303,10 @@ Checked against FuelTech's own code (the DLLs FT Manager ships, run through `../
   FuelTech's code for the newest map format and for seven older ones (among them 182, a real ECU's).
   That second check exists because of a mistake it would have caught: until 14 November 2026 every map
   format from 129 to 188 was given the lambda scaling of formats 126 to 128, so lambda read ten times too
-  high on such an ECU. The simulated ECU could not show it, because it uses the same scaling both ways. The ECU of a channel is the one
+  high on such an ECU. The simulated ECU could not show it, because it uses the same scaling both ways. The unit of a channel is the one
   FT Manager's own screens write beside it (800 channels have one): its function for that is run and
-  asked for the units it converts nothing from, so the ECU belongs to the value as the ECU sends it.
-  A channel FT Manager writes no ECU beside has none here; nothing is guessed from a name.
+  asked for the units it converts nothing from, so the unit belongs to the value as the ECU sends it.
+  A channel FT Manager writes no unit beside has none here; nothing is guessed from a name.
 - **Logs**: all 141 channels of FT Manager's three sample logs read the same here and through
   FuelTech's loader (count, sum, lowest, highest, first, last, and times), as do date, unit and tune name.
 
@@ -314,9 +316,10 @@ list FT Manager writes into its log files; 61 tables it leaves out are placed by
 channels FT Manager's display list switches off, and its help pages (103 of its menu's items have
 one; a page is matched to an item by their having the same name in the same part of the menu).
 
-Ours, not FuelTech's: the rules for "this feature is switched off" and "this table is not used"
-(`fttune/features.py`). Each names one setting of the tune and is shown with that setting and its
-value, so it can be checked on the ECU's screen; FT Manager's own logic for this could not be read.
+What is "off" (a feature that is switched off, a table that is not used) is FT Manager's own rule for
+showing the entry, read out of its program (`tools/gen_screens.py`, applied in `fttune/screens.py`) and
+shown with the setting and value it turns on. Ours, not FuelTech's, are only the few rules for what its
+rules do not cover (`fttune/features.py`: bank B, simple mode).
 
 Saving tune files is checked against FuelTech's loader: a file saved without changes is read exactly like
 the original (all 352 parameters, byte for byte), and after a change only the changed parameters differ.
@@ -342,8 +345,14 @@ times a second. A rehearsal of a sending then read all 397 parameters of another
 slot different from the one in use in 106 of them (so the ECU keeps its slots apart when read), and found
 no table under a password. The same day, with writing allowed, eleven changes to the main fuel table
 (three from the page, eight by an agent) went to its working memory and read back the same, engine
-stopped. That is all that is known from a real ECU. Nothing it showed has yet been compared here with
-the ECU's own screen; nothing has been written to its flash, and no tune file has been sent to it.
+stopped. Later that evening, by the ECU's journal and the tuning agent's reports: three tables were saved
+to its flash with the engine running at about 920 rpm and read back the same; one setting (`IdlePID_KD`)
+was changed, read back the same and outlasted a save; and the pump shot table (48) turned out to be kept
+by the ECU in a form of its own, so a write to it is accepted when the changed cells hold what was sent
+to within rounding. That is all that is known from a real ECU. Not yet on one: sending a tune file, the
+oscilloscope, what an ignition cycle does to changes that were not saved, and everything built on
+15 November (the pages of settings and their fields, what is "off", the Scope view). Nothing it showed
+has been compared here with the ECU's own screen.
 
 The page itself has no automatic tests. It was driven in a headless browser with real mouse and key
 events (choosing cells, every tool and key, undo, the menu), and what the tools did was compared with
@@ -356,18 +365,27 @@ where that could be found: the name of each screen is matched to its table throu
 (`tools/gen_table_names.py`), which names 278 of the 357 tables of map format 182. The six main tables
 have hand-written titles; 79 tables still carry FuelTech's internal names (a feature with a single table
 shows the feature's name instead), and thirteen of FT Manager's screens could not be placed.
-Of the tables only the six main ones and "Cold start auxiliary" have units: FT Manager keeps no list of
-table units, each of its screens labels its own table, so an ECU is added here (`_TABLE_UNITS` in
-`fttune/catalog.py`) only once that screen's code has been read.
+Every table says what its rows, columns and cells are, with their units. Most of that is FT Manager's own
+(the kinds its main table view gives each entry, read by `tools/gen_screens.py`). About forty tables it
+never shows in that view: it shows them as fields or in a small grid on a feature's screen (the pump shot
+as "Inj. time [ms] for [RPM]"), and for those the units are kept by hand in `_TABLE_UNITS` and
+`_TABLE_NAMES` in `fttune/catalog.py`, each with the place on FT Manager's screen it was read from. Three
+things rest on what the table holds, because FT Manager shows nothing there: the rows of the pump shot
+tables (20 and 80, taken as engine temperature in °C), the line lock's pressures (taken as psi), and which
+row of the Pro-Nitrous RPM window is the upper one. One table of the newest format
+(`EV_TorquePWMOut_Table`) FT Manager shows nowhere, and nothing is said of it. `tools/ui_look.py` prints
+what FT Manager's screens say of a table or a screen, for reading more of this by hand.
 
-Settings, and with them "off" and the feature pages' settings, are read from tune files only. From a
-unit over USB only tables and live values are read so far, so there nothing is marked "off".
+Settings are read from tune files and from an ECU (its whole tune, through FuelTech's own reading code,
+some seconds after connecting), and "off" follows from them in both. A change to a setting on an ECU
+takes about 2.5 seconds, nearly all of it the start of the dotnet harness that runs FuelTech's encoder
+for that one change; a harness that stays running would make it immediate, and is not built.
 
-Not built yet: reading settings and the internal log memory from an ECU, a page for settings that
-belong to no feature with tables (engine setup, sensors), parts of a tune its owner locked with a
-password, changing an ECU's settings, sending back what a slot held from its file in `backups/`,
-setting an agent's limits or its tables from the page (the app takes them, the menu does not offer them yet),
-and alarms on the dash. Tune files in FT Manager's newer wrapping open like any other; that reading is
+Not built yet: what FT Manager's screens do beyond showing and enabling (a tick that sets another tick;
+a field that sets several settings at once is shown and not changed), noticing a change made on the
+ECU's own screen without reading the settings again, the internal log memory of an ECU, parts of a tune
+its owner locked with a password, sending back what a slot held from its file in `backups/`, and alarms
+on the dash. Tune files in FT Manager's newer wrapping open like any other; that reading is
 checked by the data itself (it only decrypts to valid, checksummed XML with the right key), but could
 not be compared with FuelTech's loader, which fails on those files inside the test harness.
 
@@ -393,6 +411,9 @@ tools/gen_*.py, fueltech.py   make data/*.json from FuelTech's code and files
 tools/gen_screens.py          FT Manager's menu, screens, rules and table axes, read out of its program (data/screens.json)
 tools/ui_code.py              follows the methods of FT Manager's scrambled program, for gen_screens.py
 tools/ui_readable.py          writes its decompiled code out readably (beside the decompiled code, never in the repository)
+tools/ui_look.py              prints what FT Manager's screens say of a screen or of a table, for reading by hand what the generator does not
+tools/shoot.mjs               drives the page in a headless Chrome (presses, drags, keys, screenshots): how a change to the page is looked at
+UI.md                         the rules the page holds to
 backups/                      what a map slot held before a tune was sent to it (made on the first sending)
 journal/                      every change made to the tune a real ECU runs (made on the first change)
 ```
