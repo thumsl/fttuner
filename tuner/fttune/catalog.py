@@ -287,7 +287,7 @@ NEWEST = 189                            # the newest map format FT Manager 5.72 
 
 def _load(name):
     if name not in _files:
-        with open(os.path.join(DATA, name)) as fh:
+        with open(os.path.join(DATA, name), encoding="utf-8") as fh:
             _files[name] = json.load(fh)
     return _files[name]
 

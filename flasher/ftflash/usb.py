@@ -34,16 +34,23 @@ class _DeviceDescriptor(ctypes.Structure):
                 ("bNumConfigurations", ctypes.c_uint8)]
 
 
-INSTALL_LIBUSB = ("Install it with:  brew install libusb" if sys.platform == "darwin" else
-                  "Install your system's libusb 1.0 package (libusb on Arch, libusb-1.0-0 on Debian and Ubuntu).")
+if sys.platform == "darwin":
+    INSTALL_LIBUSB = "Install it with:  brew install libusb"
+elif sys.platform == "win32":
+    INSTALL_LIBUSB = ("Put libusb-1.0.dll (from the libusb release's VS2022\\MS64\\dll folder) in a folder on PATH, "
+                      "and give the ECU the WinUSB driver with Zadig.")
+else:
+    INSTALL_LIBUSB = "Install your system's libusb 1.0 package (libusb on Arch, libusb-1.0-0 on Debian and Ubuntu)."
 
 
 def load_libusb(paths=None, search=True):
     candidates = list(LIBUSB_PATHS if paths is None else paths)
     if search:
-        found = ctypes.util.find_library("usb-1.0")
-        if found:
-            candidates.append(found)
+        # Windows names the file libusb-1.0.dll, and find_library looks along PATH for the name as given
+        for name in ("usb-1.0", "libusb-1.0") if sys.platform == "win32" else ("usb-1.0",):
+            found = ctypes.util.find_library(name)
+            if found:
+                candidates.append(found)
     for path in candidates:
         try:
             lib = ctypes.CDLL(path)

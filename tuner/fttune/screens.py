@@ -136,7 +136,7 @@ def data():
         path = os.path.join(catalog.DATA, "screens.json")
         found = None
         if os.path.exists(path):
-            with open(path) as fh:
+            with open(path, encoding="utf-8") as fh:
                 found = json.load(fh)
             found["parent"] = {}
             found["top"] = {}

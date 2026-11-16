@@ -15,6 +15,9 @@ from .i18n import said, tr
 from .logfile import CUTS, Shelf
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+# Windows takes these from its registry, which can say text/plain for .js; a browser then refuses the page's modules
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("application/json", ".json")
 LIVE_HZ = 20.0
 LARGEST_LOG = 256 * 1024 * 1024         # bytes; FT Manager's sample logs are under half a megabyte
 
