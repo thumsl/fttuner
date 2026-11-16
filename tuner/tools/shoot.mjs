@@ -19,6 +19,9 @@
 // modifiers: Alt 1, Ctrl 2, Command 4, Shift 8, added up. One line of JSON is printed for each shot:
 // {"shot", "results": [what the expressions gave], "problems": [console errors, exceptions, steps that failed]}.
 // It ends with 1 if any shot had a problem. Point it at an instance started with --demo, never at a real ECU's.
+// All shots are taken in one tab, one after the other. An address that differs from the one before only after
+// its "#" does not load the page again (what was ticked, the language and the like stay as the last shot left
+// them): put a "?n=2" before the "#" for a shot that is to begin with a page freshly loaded.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

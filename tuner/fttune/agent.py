@@ -738,6 +738,10 @@ class App:
         Channel kinds: analog is a measured value; digital, cut and gear are switches and states (0 or 1,
         or a gear number). ``cuts`` says what cut the engine, if anything did: for each cause (FT Manager's name and
         its cut channel's number) how long it cut in all, when it first and last cut, and its highest per cent.
+        A cut by the safe mode ("Ign Cut - Safe mode") is what an alert set to "Safe mode" makes; its ``why`` names
+        the events the ECU noted in the reading such a cut began in (FT Manager's names: "Overboost", "EGT Cyl. #1 -
+        High Temperature"), which is the alert that set it off where the ECU noted one. A cut that is the log's
+        first reading and no more is left out: it is no cut of the engine.
         log_readings with the channel "cuts" gives every cut of a stretch as [from s, to s, cause, per cent].
         """
         summary = self._log("/api/log?file=%s" % urllib.parse.quote(file), file)
@@ -760,7 +764,8 @@ class App:
         all of them), and the readings themselves thinned to at most ``points`` (2,000 at most). Every
         reading returned is a real one with its time; the thinning keeps the lowest and the highest of each
         slice of time, so peaks survive. Ask for a short stretch to get every reading. "cuts" in place of a
-        channel number gives what cut the engine as ``runs``: [from s, to s, cause (its cut channel), per cent].
+        channel number gives what cut the engine as ``runs``: [from s, to s, cause (its cut channel), per cent],
+        and as ``why`` the moment each cut by the safe mode began with the events the ECU noted in that reading.
         """
         wanted = ",".join("cuts" if str(number).strip().lower() == "cuts" else str(int(number)) for number in channels)
         if not wanted:
@@ -773,7 +778,7 @@ class App:
         answer = self._log(query, file)
         return {"file": answer["file"], "log_starts_at_s": answer["start_s"], "log_ends_at_s": answer["end_s"],
                 "channels": [dict({"channel": s["id"], "name": s["label"], "unit": s["unit"], "samples": s["samples"]},
-                                  **{key: s[key] for key in ("min", "max", "mean", "seconds", "values", "runs") if key in s})
+                                  **{key: s[key] for key in ("min", "max", "mean", "seconds", "values", "runs", "why") if key in s})
                              for s in answer["series"]]}
 
     def log_on_table(self, file, parameter, channel, start=None, end=None):

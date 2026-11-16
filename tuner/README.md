@@ -149,7 +149,13 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   at every start); how far an agent moves a cell at a time; the starred live values.
 - **Logs**: FT Manager log files (`.ftml`). Pick one from the folder, use "Open log file…" in the menu,
   or drop files on the page; "Save log file…" in the menu saves the log on show as the very bytes it is, an
-  `.ftml`. A log opens showing all of it, its channels stacked over one time axis. It is moved about in as a
+  `.ftml`. A log opens showing all of it, its channels stacked over one time axis, each in a colour of its own
+  (six cool hues, in an order in which neighbours are far apart, also for eyes that do not tell red from green;
+  the warm hues are the cuts'), which its tick in the list wears too and which it keeps for as long as it is
+  shown. The strips share the height the window has: every channel ticked is in sight and nothing there scrolls
+  up or down, so a turn of the wheel over a strip only ever looks closer or wider. With many ticked the strips
+  are low, and in the lowest a name lies over its line. The moment under the pointer is said once, on the time
+  axis, and each strip says its value then. It is moved about in as a
   capture of the Scope is: drag a strip to move, scroll to look closer or wider about the pointer (sideways
   to move), double-click to look closer (with Shift wider), Shift-drag to pick a stretch; `←` `→` (with Shift
   a whole screen), `+` `−`, `0` for the whole log, Home and End; the same as buttons beside "The run" (the
@@ -159,7 +165,10 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   of the channels, is everything that cut the engine as one strip: each cause in a hue of its own, a band for
   as long as it cut with its per cent filled in, the causes that cut named in the strip's head with how long
   each cut in all; while it is ticked the other strips carry the same bands faintly, and the strip of the whole
-  marks them. A log that is being opened lies under a layer that says how far it is and has Cancel (Escape):
+  marks them. A cut by the safe mode is told with what set the safe mode off, where the ECU noted that: the
+  event it logged in the reading the cut began in, by FT Manager's name for it ("Overboost"), in the strip's
+  head, beside the band and under the pointer (see "Cuts" under "What is checked, and what is not"). A log
+  that is being opened lies under a layer that says how far it is and has Cancel (Escape):
   the log on show stays until the new one can be shown, and stays if it is cancelled. With an ECU connected the list starts
   with **On the ECU**: the logs the ECU keeps in its own memory, newest first (five, and "Show all"), each with
   its size, its share of the memory and the map it was recorded on. A press reads that log out of the ECU and
@@ -344,12 +353,14 @@ logs. fttune does not look at that password, here or for the tune. The simulated
 here, laid out as FuelTech's reading code expects and as the one real log seen was (`fttune/demolog.py` says
 what is seen and what is assumed); its engine cuts on the rev limiter now and then.
 
-On a real ECU this has run twice, from the page, one log each time (an FT550, firmware 5.31, map format 182,
+On a real ECU this has run four times, from the page, one log each time (an FT550, firmware 5.31, map format 182,
 15 November 2026, engine stopped): 365,056 bytes read out in 17.8 s all told, 25.8 s of 78 channels; and
 3,018,496 bytes in 56.5 s, 205 s of 81 channels. FuelTech's code made a file of each. Both were whole pages
-with the marks FuelTech's reading code expects. That was as it was first built: not yet on a real ECU are the
-early file, the layer with Cancel and stopping midway, more than one log in one go, saving a log file, and the
-agent tools. Nothing it showed has been compared with the ECU's own screen.
+with the marks FuelTech's reading code expects. That was as it was first built. Two more were read out after
+the early file and the layer with Cancel were built (27,648 bytes in 14.4 s, 1,218,816 bytes in 33.5 s, one
+right after the other); the journal does not say whether an early file was made of them. Not yet on a real ECU:
+stopping midway, saving a log file, and the agent tools. Nothing it showed has been compared with the ECU's own
+screen.
 
 ## For agents
 
@@ -373,8 +384,9 @@ waits for it, and answers with the file and what `read_log` says of it, so that 
 `log_on_table` can follow at once; a log read out before is answered from its file. It waits for the file made
 with the tune read fresh, and says which tune the file holds. It is marked as a tool that asks and changes
 nothing. `read_log` gives `cuts`: for each cause that cut the engine, FT Manager's name, how long it cut in all,
-when first and last, and the highest per cent; `log_readings` with the channel `"cuts"` gives every cut of a
-stretch with its cause.
+when first and last, the highest per cent, and for the safe mode `why`: the events the ECU noted as such a cut
+began; `log_readings` with the channel `"cuts"` gives every cut of a stretch with its cause, and as `why` the
+moment each cut by the safe mode began with those events.
 
 `find_settings` searches every setting of the tune by the words in its name, also the many that no feature
 lists; with `fresh` it has the ECU's settings read again first, which is how a setting changed on the ECU's
@@ -432,9 +444,25 @@ Checked against FuelTech's own code (the DLLs FT Manager ships, run through `../
   same log. What is not checked: what a real ECU's log memory holds beyond the two logs seen, and whether FT
   Manager itself opens a log file fttune saved.
 - **Cuts**: the combined strip is fttune's: the cut channels FT Manager keeps one for each cause, read as one.
-  In the first log from the real ECU, safe mode cut 32 readings (up to 90 %) and the burnout rev limiter one
-  (2 %); in the second nothing cut. FT Manager's turbo sample log has its 2-step cut 0.62 s (up to 78 %),
-  which is what fttune counts.
+  FT Manager's turbo sample log has its 2-step cut 0.62 s (up to 78 %), which is what fttune counts. Two things
+  in it are read off four logs of the owner's FT550, and are not something FuelTech's code says:
+  - A cut that is the log's first reading and no more is left out. Two of the four logs begin with the engine
+    running (2,617 and 2,270 rpm) and hold "Rev limiter (Burnout)" at 2 % and at 3 % in the first reading of
+    the cut channel and nothing in the second, the burnout switch off all log long; the two that begin with the
+    engine stopped hold 0 there. FuelTech's converter takes that word as any other, so FT Manager's own channel
+    for that cause holds it, and so does fttune's when it is ticked by itself: only the combined view leaves it
+    out. What the ECU means by that word is not known.
+  - A cut by the safe mode is told with the events noted in the reading it began in. FT Manager's program says
+    this much: an alert has an action, one of them "Safe mode" (`AlertTypeEnum.LimitaRPM`); the cut the safe
+    mode makes is "Ign Cut - Safe mode"; and a log holds what the ECU noted as events (`StatusEventIndex`:
+    numbers of `RealTimeStatusEvents.StatusEventEnum`, which FT Manager's log window lists by its own texts,
+    `tools/gen_names.py`). That the alert's event comes in the very reading the cut begins in is seen, not
+    read: the one log with such cuts has two, each beginning in a reading that holds the event of an alert its
+    tune sets to "Safe mode" ("Overboost" at 6.66 s, the pressure at its highest, 1.44 bar; "EGT Cyl. #1 - High
+    Temperature" at 10.26 s), while an alert that tune sets to "Warning only" ("O2 closed loop: correction
+    limits exceeded") came every 0.1 s before both and cut nothing. A cut by the safe mode that begins in a
+    reading without an event is shown without a reason, and so is every other cause. The other events of a log
+    (trigger errors, a CAN device lost) are not shown on the page.
 
 Taken from FuelTech's own files, so right by construction: the names of 1,278 of the 1,350 channels
 and of the menu's features (FT Manager's English texts), which feature each table belongs to (the
@@ -484,7 +512,7 @@ stopped. Later that evening, by the ECU's journal and the tuning agent's reports
 to its flash with the engine running at about 920 rpm and read back the same; one setting (`IdlePID_KD`)
 was changed, read back the same and outlasted a save; and the pump shot table (48) turned out to be kept
 by the ECU in a form of its own, so a write to it is accepted when the changed cells hold what was sent
-to within rounding. On 15 November two logs were read out of its
+to within rounding. On 15 November four logs were read out of its
 log memory, one at a time (see "Reading the logs an ECU keeps"). That is all that is known from a real ECU. Not yet on one: sending a tune file, the
 oscilloscope, what an ignition cycle does to changes that were not saved, and
 everything built on 15 November (the pages of settings and their fields, what is "off", the Scope view). Nothing it showed
@@ -588,7 +616,7 @@ of the car designs, and a photographed surface grain from Poly Haven (`web/textu
 colour scale is ColorBrewer's "Spectral". The photographs the car designs were drawn from are not part
 of this project; nothing of them is in it.
 
-Tests (602; the thirteen for MCP need the second command, and one is skipped everywhere: see the end of the section above):
+Tests (612; the thirteen for MCP need the second command, and one is skipped everywhere: see the end of the section above):
 
 ```sh
 /usr/bin/python3 -I -B -m unittest discover -s tests -t .

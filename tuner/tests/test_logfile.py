@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from fttune import logfile
+from fttune import catalog, i18n, logfile
 
 TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLES = os.path.join(os.path.dirname(TUNER), "installer-payload", "C:", "Fueltech", "Samples")
@@ -83,6 +83,92 @@ class SampleLogTest(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists(TURBO), "FT Manager's sample logs are not here")
+def a_log(channels):
+    """A log that holds just these channels: {number: (kind, every ms, readings)}."""
+    log = object.__new__(logfile.LogFile)
+    known = catalog.channels(catalog.NEWEST)
+    log.channels = [logfile.Channel(number, kind, every, [float(value) for value in values], True, known.get(number))
+                    for number, (kind, every, values) in channels.items()]
+    log._by_number = {channel.id: channel for channel in log.channels}
+    log.zero_s, log._combined, log._why = 0.0, None, None
+    return log
+
+
+def readings(count, **at):
+    """``count`` readings, 0 but where named: readings(8, _2=90, _3=90)."""
+    return [at.get("_%d" % index, 0) for index in range(count)]
+
+
+SAFE_MODE, REV_LIMITER, BURNOUT_LIMITER, TWO_STEP, EVENTS = 7001, 7002, 7004, 7005, 92
+OVERBOOST, EGT_1_HIGH, CLOSED_LOOP_LIMITS, MISSED_TOOTH = 1271, 1235, 1278, 3
+
+
+class CutsTest(unittest.TestCase):
+    """What cut the engine, seen as one: what counts as a cut, and what a cut by the safe mode is told with."""
+
+    def test_a_cut_that_is_the_first_reading_alone_is_no_cut(self):
+        log = a_log({BURNOUT_LIMITER: ("cut", 10, readings(40, _0=2)), SAFE_MODE: ("cut", 10, readings(40))})
+        self.assertEqual((log.cut_summary(), log.cuts()["runs"]), ([], []))
+        self.assertEqual(log.channel(BURNOUT_LIMITER).values[0], 2.0)        # FT Manager's own channel is as it was
+
+    def test_a_cut_that_goes_on_from_the_first_reading_is_one(self):
+        log = a_log({TWO_STEP: ("cut", 10, readings(40, _0=60, _1=60, _2=55))})
+        summary, = log.cut_summary()
+        self.assertEqual((summary["cause"], summary["seconds"], summary["first_s"], summary["max"]), (TWO_STEP, 0.03, 0.01, 60.0))
+        self.assertEqual(log.cuts()["runs"], [[0.01, 0.03, TWO_STEP, 60.0], [0.03, 0.04, TWO_STEP, 55.0]])
+
+    def test_another_cause_right_after_the_first_reading_leaves_the_first_out(self):
+        log = a_log({BURNOUT_LIMITER: ("cut", 10, readings(40, _0=3)), REV_LIMITER: ("cut", 10, readings(40, _1=50, _2=50))})
+        self.assertEqual([cut["cause"] for cut in log.cut_summary()], [REV_LIMITER])
+
+    def test_a_cut_by_the_safe_mode_is_told_with_the_events_noted_as_it_began(self):
+        cut = readings(60, **{"_%d" % index: 90 for index in list(range(10, 16)) + list(range(30, 40))})
+        noted = readings(60, _5=CLOSED_LOOP_LIMITS, _10=OVERBOOST, _11=CLOSED_LOOP_LIMITS, _30=EGT_1_HIGH, _35=MISSED_TOOTH)
+        log = a_log({SAFE_MODE: ("cut", 10, cut), EVENTS: ("analog", 10, noted)})
+        self.assertEqual(log.cuts()["why"], [
+            {"s": 0.11, "cause": SAFE_MODE, "events": [OVERBOOST], "names": ["Overboost"]},
+            {"s": 0.31, "cause": SAFE_MODE, "events": [EGT_1_HIGH], "names": ["EGT Cyl. #1 - High Temperature"]}])
+        summary, = log.cut_summary()
+        self.assertEqual((summary["seconds"], summary["why"]), (0.16, ["Overboost", "EGT Cyl. #1 - High Temperature"]))
+        self.assertEqual([why["s"] for why in log.cuts(0.2, 0.5)["why"]], [0.31])         # of the stretch asked for
+        self.assertEqual(log.series(["cuts"])[0]["why"], log.cuts()["why"])
+
+    def test_the_names_of_the_events_are_ft_managers_in_the_language_asked_in(self):
+        log = a_log({SAFE_MODE: ("cut", 10, readings(20, _5=90)), EVENTS: ("analog", 10, readings(20, _5=OVERBOOST))})
+        i18n.use("pt")
+        try:
+            self.assertEqual(log.cut_summary()[0]["why"], ["Excesso de pressão de turbo"])
+        finally:
+            i18n.use("en")
+
+    def test_a_cut_by_the_safe_mode_with_nothing_noted_then_says_no_reason(self):
+        log = a_log({SAFE_MODE: ("cut", 10, readings(20, _5=90, _6=90)), EVENTS: ("analog", 10, readings(20, _3=OVERBOOST, _7=OVERBOOST))})
+        self.assertEqual((log.cuts()["why"], log.cut_summary()[0]["why"]), ([], []))
+        without = a_log({SAFE_MODE: ("cut", 10, readings(20, _5=90))})              # a log without the channel of events
+        self.assertEqual((without.cuts()["why"], without.cut_summary()[0]["why"], without.events()), ([], [], []))
+
+    def test_only_the_safe_mode_is_given_a_reason(self):
+        log = a_log({REV_LIMITER: ("cut", 10, readings(20, _5=40)), SAFE_MODE: ("cut", 10, readings(20)),
+                     EVENTS: ("analog", 10, readings(20, _5=MISSED_TOOTH))})
+        self.assertEqual((log.cuts()["why"], log.cut_summary()[0]["why"]), ([], []))
+
+    def test_events_sampled_less_often_than_the_cuts_are_matched_by_the_reading_that_holds_the_moment(self):
+        # the cut begins at 0.07 s; the events' reading that holds that moment is the one at 0.08 s, not the one at 0.06 s
+        log = a_log({SAFE_MODE: ("cut", 10, readings(20, _6=90, _7=90)), EVENTS: ("analog", 20, readings(10, _3=OVERBOOST))})
+        self.assertEqual([why["events"] for why in log.cuts()["why"]], [[OVERBOOST]])
+        before = a_log({SAFE_MODE: ("cut", 10, readings(20, _6=90, _7=90)), EVENTS: ("analog", 20, readings(10, _2=OVERBOOST))})
+        self.assertEqual(before.cuts()["why"], [])
+
+    def test_an_event_ft_manager_has_no_name_for_is_told_by_its_number(self):
+        log = a_log({SAFE_MODE: ("cut", 10, readings(20, _5=90)), EVENTS: ("analog", 10, readings(20, _5=999))})
+        self.assertEqual(log.cuts()["why"][0]["names"], ["Event 999"])
+
+    def test_what_the_ecu_noted_is_listed_with_its_moments(self):
+        log = a_log({EVENTS: ("analog", 10, readings(20, _3=CLOSED_LOOP_LIMITS, _5=OVERBOOST))})
+        self.assertEqual(log.events(), [(0.04, CLOSED_LOOP_LIMITS), (0.06, OVERBOOST)])
+        self.assertEqual(log.events(0.05, 0.2), [(0.06, OVERBOOST)])
+
+
 class SeriesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

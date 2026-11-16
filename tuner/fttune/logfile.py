@@ -11,6 +11,12 @@ Tests compare all of this against FuelTech's own loader.
 FT Manager keeps what cut the engine as one channel for each cause (the rev limiter, the safe mode, ...), each
 holding the per cent cut while its cause cuts and 0 otherwise. Here they are also seen as one: the cuts, each
 reading with what caused it (CUTS, LogFile.cuts).
+
+A cut by the safe mode does not say what set the safe mode off. An alert does, one whose action is what FT Manager
+calls "Safe mode" (AlertActionsFlagsType.AlertTypeEnum.LimitaRPM), and the ECU notes an alert as an event: the
+channel StatusEventIndex holds an event's number in the reading it came in (RealTimeStatusEvents.StatusEventEnum),
+which FT Manager's log window lists beside the log (InfoStatusEventsCtrl). So a cut by the safe mode is told with
+the events noted in the reading it began in (LogFile.cuts, "why"): what is recorded, not a conclusion drawn here.
 """
 import datetime
 import json
@@ -30,6 +36,8 @@ _NOTES = ("Driver", "CarInfo", "Weight", "Track", "TrackTemp", "Comments", "MapI
           "AltPress", "DensityAlt", "CorrFactor")
 _fixups = None
 CUTS = "cuts"                           # what the cut channels together are called where a channel's number goes
+_EVENTS = "StatusEventIndex"            # the channel of what the ECU noted: an event's number in its reading, else 0
+_SAFE_MODE = "CUT_SECURE_MODE_RPM_Index"        # the channel of the cut the safe mode makes
 
 
 def current_channel_number(number, file_version):
@@ -166,7 +174,7 @@ class LogFile:
         self.start_s = min((c.time(0, self.zero_s) for c in sampled), default=0.0)
         self.end_s = max((c.time(len(c.values) - 1, self.zero_s) for c in sampled), default=0.0)
         self.duration_s = self.end_s - self.start_s
-        self._combined = None
+        self._combined = self._why = None
 
     @property
     def tune(self):
@@ -186,7 +194,10 @@ class LogFile:
 
     def _cut_readings(self):
         """The cut channels as one: (the channel they are timed by, or None when the log has none; for each of its
-        readings (per cent, cause), the cause being the number of the cut channel that cut the most then, 0 for none)."""
+        readings (per cent, cause), the cause being the number of the cut channel that cut the most then, 0 for none).
+
+        A cut that is the log's first reading and no more is left out. A log that begins with the engine running holds
+        a cut word there that the next reading does not go on with (README, "Cuts"): no cut of the engine."""
         if self._combined is None:
             cut = [channel for channel in self.channels if channel.kind == "cut" and len(channel.values)]
             if not cut:
@@ -201,18 +212,57 @@ class LogFile:
                         value = channel.values[at] if 0 <= at < len(channel.values) else 0.0
                         if value > readings[index][0]:
                             readings[index] = (value, channel.id)
+                if readings[0][1] and (len(readings) < 2 or readings[1][1] != readings[0][1]):
+                    readings[0] = (0.0, 0)
                 self._combined = (clock, readings)
         return self._combined
 
+    def events(self, start=None, end=None):
+        """What the ECU noted between two moments: [(seconds, the event's number)] for every reading of its event channel
+        that holds one, as FT Manager's log window lists them. [] for a log without that channel."""
+        noted = next((channel for channel in self.channels if channel.key == _EVENTS and len(channel.values)), None)
+        if noted is None:
+            return []
+        first, stop = noted._between(self.zero_s, start, end)
+        return [(round(noted.time(index, self.zero_s), 4), int(round(noted.values[index])))
+                for index in range(first, stop) if noted.values[index]]
+
+    def _reasons(self):
+        """For every stretch the safe mode cut without a break: (seconds it began at, [numbers of the events noted in the
+        reading it began in]); a stretch with no event there is left out. Where the two channels are not sampled alike,
+        "the reading it began in" is every reading of the events that overlaps that reading of the cuts."""
+        if self._why is None:
+            clock, readings = self._cut_readings()
+            noted = next((channel for channel in self.channels if channel.key == _EVENTS and len(channel.values)), None)
+            safe = next((channel.id for channel in self.channels if channel.key == _SAFE_MODE), None)
+            found = []
+            if clock is not None and noted is not None and safe is not None:
+                for index, (_, cause) in enumerate(readings):
+                    if cause != safe or (index and readings[index - 1][1] == safe):
+                        continue
+                    at = (index + 1) * clock.every_ms                               # ms since the log began
+                    low, high = (at - clock.every_ms) // noted.every_ms + 1, -(-(at + noted.every_ms) // noted.every_ms) - 1
+                    numbers = []
+                    for reading in range(max(1, low), min(len(noted.values), high) + 1):
+                        number = int(round(noted.values[reading - 1]))
+                        if number and number not in numbers:
+                            numbers.append(number)
+                    if numbers:
+                        found.append((round(clock.time(index, self.zero_s), 4), numbers))
+            self._why = found
+        return self._why
+
     def cuts(self, start=None, end=None, points=600):
         """What cut the engine between two moments, as one series: {"id": "cuts", "label", "unit": "%", "kind": "cuts",
-        "every_ms", "samples", "min", "max", "runs": [[from s, to s, cause, per cent]]}. A run is readings in a row
-        of one cause and one per cent, from the moment of its first to one period after its last. When there are
-        more runs than ``points`` they are thinned by stretches of time, each giving its highest per cent and the
-        cause of it, from its first cut to its last: no cut is lost, however short."""
+        "every_ms", "samples", "min", "max", "runs": [[from s, to s, cause, per cent]], "why": [{"s", "cause",
+        "events", "names"}]}. A run is readings in a row of one cause and one per cent, from the moment of its first
+        to one period after its last. When there are more runs than ``points`` they are thinned by stretches of time,
+        each giving its highest per cent and the cause of it, from its first cut to its last: no cut is lost, however
+        short. "why": for each cut by the safe mode that began there with events noted in that reading, the moment,
+        the events' numbers and FT Manager's names for them."""
         clock, readings = self._cut_readings()
         answer = {"id": CUTS, "label": tr("Cuts"), "unit": "%", "kind": CUTS, "every_ms": clock.every_ms if clock else 0,
-                  "samples": 0, "min": 0.0, "max": 0.0, "runs": []}
+                  "samples": 0, "min": 0.0, "max": 0.0, "runs": [], "why": []}
         if clock is None:
             return answer
         first, stop = clock._between(self.zero_s, start, end)
@@ -242,25 +292,44 @@ class LogFile:
                     if run[3] > kept[3]:
                         kept[2], kept[3] = run[2], run[3]
             runs = [merged[place] for place in sorted(merged)]
+        low = clock.time(first, self.zero_s) - 1e-6 if stop > first else 0.0
+        high = clock.time(stop - 1, self.zero_s) + 1e-6 if stop > first else -1.0
+        safe = next((channel.id for channel in self.channels if channel.key == _SAFE_MODE), None)
         answer.update(samples=stop - first, max=max((run[3] for run in runs), default=0.0),
-                      runs=[[round(run[0], 4), round(run[1], 4), run[2], run[3]] for run in runs])
+                      runs=[[round(run[0], 4), round(run[1], 4), run[2], run[3]] for run in runs],
+                      why=[{"s": moment, "cause": safe, "events": numbers, "names": [catalog.event_name(n) for n in numbers]}
+                           for moment, numbers in self._reasons() if low <= moment <= high])
         return answer
 
     def cut_summary(self):
         """For each cause that cut the engine: {"cause" (its cut channel's number), "name" (FT Manager's), "seconds" it
-        cut in all, "first_s" and "last_s" (when it first and last cut), "max" per cent}. Empty when nothing cut."""
-        found = []
-        for channel in self.channels:
-            if channel.kind != "cut":
+        cut in all, "first_s" and "last_s" (when it first and last cut), "max" per cent, "why"}. "why": for the safe
+        mode, FT Manager's names of the events the ECU noted as it began to cut, each once, in the order they first
+        came; [] where it noted none, and for every other cause. Empty when nothing cut."""
+        clock, readings = self._cut_readings()
+        found = {}
+        for index, (percent, cause) in enumerate(readings):
+            if not percent:
                 continue
-            cutting = [index for index, value in enumerate(channel.values) if value > 0]
-            if cutting:
-                found.append({"cause": channel.id, "name": channel.label,
-                              "seconds": round(len(cutting) * channel.every_ms / 1000.0, 3),
-                              "first_s": round(channel.time(cutting[0], self.zero_s), 4),
-                              "last_s": round(channel.time(cutting[-1], self.zero_s), 4),
-                              "max": max(channel.values[index] for index in cutting)})
-        return sorted(found, key=lambda cut: (cut["first_s"], cut["cause"]))
+            cut = found.get(cause)
+            if cut is None:
+                cut = found[cause] = {"cause": cause, "name": self.channel(cause).label, "readings": 0, "first": index,
+                                      "max": percent, "why": []}
+            cut["readings"] += 1
+            cut["last"] = index
+            cut["max"] = max(cut["max"], percent)
+        safe = next((channel.id for channel in self.channels if channel.key == _SAFE_MODE), None)
+        if safe in found:
+            for _, numbers in self._reasons():
+                for number in numbers:
+                    name = catalog.event_name(number)
+                    if name not in found[safe]["why"]:
+                        found[safe]["why"].append(name)
+        answer = [{"cause": cut["cause"], "name": cut["name"], "seconds": round(cut["readings"] * clock.every_ms / 1000.0, 3),
+                   "first_s": round(clock.time(cut["first"], self.zero_s), 4),
+                   "last_s": round(clock.time(cut["last"], self.zero_s), 4), "max": cut["max"], "why": cut["why"]}
+                  for cut in found.values()]
+        return sorted(answer, key=lambda cut: (cut["first_s"], cut["cause"]))
 
     def series(self, numbers, start=None, end=None, points=600):
         """For each channel number: its readings between two moments (seconds on the log's clock), thinned and summed up.

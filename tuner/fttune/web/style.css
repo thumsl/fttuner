@@ -628,28 +628,54 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 .checks { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 12px; color: var(--ink-2); }
 .checks h3 { margin: 0; padding: 8px 8px 4px; color: var(--ink-3); font-size: 11px; font-weight: 600; }
 
+/* A colour for each channel of a log that is shown: a few cool hues, in an order in which each is far from the one
+   before and the one after it, also for eyes that do not tell red from green. The warm hues are the cuts'. */
+:root { --line-1: #2a78d6; --line-2: #008300; --line-3: #6250d6; --line-4: #d4589a; --line-5: #22529a; --line-6: #1baf7a; }
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    --line-1: #3987e5; --line-2: #0ca30c; --line-3: #9085e9; --line-4: #d55181; --line-5: #5a96e2; --line-6: #199e70;
+  }
+}
+:root[data-theme="dark"] { --line-1: #3987e5; --line-2: #0ca30c; --line-3: #9085e9; --line-4: #d55181; --line-5: #5a96e2; --line-6: #199e70; }
+
+/* The strips share the height the view has (logs.js gives each its height): none lies out of sight, and nothing here
+   scrolls up or down. A strip's name lies in the room above its line, at the left, and its value under the pointer at
+   the right. */
 .strips {
-  position: relative; flex: 0 1 auto; min-height: 0; overflow-y: auto; cursor: crosshair;
+  position: relative; flex: 0 1 auto; min-height: 0; overflow: hidden; cursor: crosshair;
   background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--border);
 }
-.strip { padding: 8px 14px 0; border-bottom: 1px solid var(--line); }
-.strip .head { display: flex; align-items: baseline; gap: 8px; pointer-events: none; }
-.strip .label { font-weight: 600; }
+.strip { position: relative; padding: 0 14px; border-bottom: 1px solid var(--line); overflow: hidden; }
+.strip .head {
+  position: absolute; z-index: 1; left: 14px; right: 14px; top: 5px; display: flex; align-items: baseline; gap: 8px;
+  white-space: nowrap; pointer-events: none;
+}
+/* where the room runs out, what says most stays whole: the value, then the name, and the rest is cut short first */
+.strip .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.strip.cuts .label { flex: none; }
 .strip .unit, .strip .span { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
-.strip .now { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
-.strip canvas { display: block; width: 100%; height: 72px; }
-.strip.flag canvas { height: 30px; }
-.time-axis { position: sticky; bottom: 0; padding: 0 14px; background: var(--surface); }
+.strip .span { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.strip .now { flex: none; margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.strip canvas { display: block; width: 100%; height: 100%; }
+/* many strips: each is lower, so a name has less room and says less; in the lowest ("over") it lies over the line, on
+   a little of the surface to be read by */
+.strips.tight .strip .head { top: 0; gap: 6px; font-size: 12px; line-height: 16px; }
+.strips.tight .strip .span, .strips.tight .strip .head > .unit { display: none; }
+.strips.tight .strip.over .head > span:not(:empty) { padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--surface) 78%, transparent); }
+.strips.tight .strip.over .head > .label { margin-left: -3px; }
+.strips.tight .strip.over .head > .now { margin-right: -3px; }
+.time-axis { padding: 0 14px 6px; background: var(--surface); }
 .time-axis canvas { display: block; width: 100%; height: 24px; }
 /* moved about in as the Scope's capture is: a strip is dragged, the strip of the whole log under the time axis
    frames the part shown */
 #strips { cursor: default; }
 #strips .strip canvas { cursor: grab; }
 body.grabbing #strips canvas { cursor: grabbing !important; }
-.time-axis canvas.overview { height: 34px; margin-bottom: 6px; border-radius: 4px; }
-/* what cut the engine: one strip, a hue for each cause, and in its head the causes that cut */
-.strip.cuts canvas { height: 30px; }
-.strip .causes { display: flex; gap: 12px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; color: var(--ink-2); }
+.time-axis canvas.overview { height: 34px; border-radius: 4px; }
+/* what cut the engine: one strip, a hue for each cause, and in its head the causes that cut, each with what set it off
+   where the ECU noted that */
+.strip .causes { display: flex; flex: 0 1000 auto; gap: 12px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; color: var(--ink-2); }
+.strip .cause { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .strip .cause i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; vertical-align: 0; }
 .checks .cuts-entry { margin-top: 6px; }
 .checks .cuts-entry input:disabled + .name { color: var(--ink-3); }

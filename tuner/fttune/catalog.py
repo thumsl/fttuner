@@ -297,6 +297,13 @@ def fueltech_names():
     return _load("names.json")
 
 
+def event_name(number):
+    """What FT Manager calls an event an ECU noted in a log (the text its log window lists it by), in the language of
+    the request; "Event N" for a number it has no name for, or where its names were made before they held the events."""
+    name = fueltech_names().get("events", {}).get(str(int(number)))
+    return tr(name) if name else tr("Event %d") % int(number)
+
+
 def fueltech_help(item):
     """FT Manager's own help page for a feature of its menu, as plain text, in the language of the request (FT Manager
     has every page in English, Spanish and Portuguese; the English one where the other was not made here); None if

@@ -1,7 +1,8 @@
 // fttune, part of the page
 // The logs view: FT Manager log files, their channels stacked over one time axis and moved about in as a capture of
 // the Scope view is (timeline.js), with a strip of the whole log under them; what cut the engine as one strip; and a
-// layer over the view while a log is being opened, with a way to stop that.
+// layer over the view while a log is being opened, with a way to stop that. The strips share the height the view
+// has, each channel in a colour of its own: none lies out of sight, and nothing here scrolls up or down.
 
 import { $, api, app, esc, fmt, niceTicks, sized, withLanguage, withUnit } from './core.js';
 import { t } from './i18n.js';
@@ -16,14 +17,23 @@ export const LOG_FIRST = [24, 0, 1, 231, 55, 25];      // shown first when a log
 const CUTS = 'cuts';                   // the cut channels as one, where a channel's number goes
 const OVERVIEW = 24;                   // the strip of the whole log draws engine speed where the log has it
 const HANDFUL = 6;                     // no closer than this many readings of the fastest channel shown
-// a hue for each cause of a cut, in the order they first cut (several hues apart, not one ramp: UI.md)
-const CUT_HUES = ['#d53e4f', '#3288bd', '#f08a24', '#2ca25f', '#8e44ad', '#c51b7d', '#1f9fb4', '#b8860b', '#e7298a', '#5e4fa2'];
+// a hue for each cause of a cut, in the order they first cut (several hues apart, not one ramp: UI.md): the warm ones
+// first, which no channel's line has (theirs are the page's --line-1 to 6); a log with more causes goes on to others
+const CUT_HUES = ['#e34948', '#eb6834', '#d99a00', '#a8552d', '#c2255c', '#8e44ad', '#1f9fb4', '#2ca25f', '#5e4fa2', '#3288bd'];
+// How high a strip is, in px. A measured channel is given what the view has, shared alike, and no more than TALLEST;
+// what says little by its height (a switch, a state, the cuts) takes LOW. Where that leaves a measured one less
+// than ROOMY, the strips are "tight": a low strip takes LOW_TIGHT (the cuts CUTS_TIGHT: their causes are named in
+// it), and a name has less room above its line (HEAD_TIGHT for HEAD), or none in a strip lower than OVER, where it
+// lies over the line.
+const TALLEST = 200, ROOMY = 64, LOW = 54, LOW_TIGHT = 22, CUTS_TIGHT = 38, HEAD = 26, HEAD_TIGHT = 17, OVER = 38;
 
 // whole: the readings of the channels shown over the whole log, thinned ({from, to, series: Map id -> series}): what
 // the strip of the whole is drawn from, and the strips while nothing finer is there. detail: the part looked at, and as
 // much again on either side, fetched finer a moment after the last move. range: the part looked at, in seconds.
+// hues: which of the colours each channel shown has (id -> its place among app.colours.lines). tight: see ROOMY.
 export const logs = { list: null, folder: null, file: null, summary: null, picked: [], cutsOn: false, range: null,
-  whole: null, detail: null, strips: [], hover: null, drag: null, asked: 0, finer: 0, timer: 0, frame: 0, opening: null };
+  whole: null, detail: null, strips: [], hover: null, drag: null, asked: 0, finer: 0, timer: 0, frame: 0, opening: null,
+  hues: new Map(), tight: false };
 
 export function logMessage(text) {
   $('strips').hidden = true;
@@ -52,7 +62,7 @@ export async function openLogs(wanted) {
       t('Open one from the menu beside the name at the top, or drop it anywhere on this page.')}`);
     return;
   }
-  if (file !== logs.file && !(logs.opening && logs.opening.file === file)) await openLog(file); else drawStrips();
+  if (file !== logs.file && !(logs.opening && logs.opening.file === file)) await openLog(file); else { fit(); drawStrips(); }
 }
 
 export function renderLogList() {
@@ -150,7 +160,7 @@ export async function openLog(file, { again = false } = {}) {
     renderLogList();
     showLoading({ what: t('Opening {name}…', { name }), doing: t('Reading the log file…'), cancel: () => controller.abort() });
   }
-  let summary, whole, picked, cutsOn, range;
+  let summary, whole, picked, cutsOn, range, hues;
   try {
     summary = await api(`/api/log?file=${encodeURIComponent(file)}`, { signal: controller.signal });
     const sampled = summary.channels.filter((channel) => channel.samples), has = new Set(sampled.map((channel) => channel.id));
@@ -158,6 +168,7 @@ export async function openLog(file, { again = false } = {}) {
     picked = keep ? logs.picked.filter((id) => has.has(id)) : LOG_FIRST.filter((id) => has.has(id));
     if (!keep && !picked.length) picked = sampled.filter((channel) => channel.kind === 'analog').slice(0, 4).map((channel) => channel.id);
     cutsOn = (keep ? logs.cutsOn : true) && summary.cuts.length > 0;
+    hues = keep ? logs.hues : new Map();
     range = keep ? [Math.max(summary.start_s, logs.range[0]), Math.min(summary.end_s, logs.range[1])] : [summary.start_s, summary.end_s];
     if (!again) showLoading({ what: t('Opening {name}…', { name }), doing: t('Reading its channels…'), cancel: () => controller.abort() });
     const ids = wanted(summary, picked, cutsOn);
@@ -173,7 +184,8 @@ export async function openLog(file, { again = false } = {}) {
   }
   if (logs.opening !== opening) return;
   logs.opening = null;
-  Object.assign(logs, { file, summary, picked, cutsOn, range, whole, detail: null, hover: null, drag: null });
+  Object.assign(logs, { file, summary, picked, cutsOn, range, whole, hues, detail: null, hover: null, drag: null });
+  colour();
   renderLogList();
   $('log-title').textContent = name;
   $('log-sub').classList.remove('noted');
@@ -210,13 +222,13 @@ export function renderLogChannels() {
   const filter = $('log-search').value.trim().toLowerCase();
   const picked = new Set(logs.picked);
   const row = (channel) => `<label title="${t('{key}, channel {id}, every {ms} ms', { key: esc(channel.key), id: channel.id, ms: channel.every_ms })}">
-    <input type="checkbox" value="${channel.id}"${picked.has(channel.id) ? ' checked' : ''}>
+    <input type="checkbox" value="${channel.id}"${picked.has(channel.id) ? ` checked style="accent-color:${lineToken(channel.id)}"` : ''}>
     <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span><span class="more">${esc(channel.unit)}</span></label>`;
   const wantedHere = summary.channels.filter((channel) => channel.samples && matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []));
   const measured = wantedHere.filter((channel) => channel.kind === 'analog'), flags = wantedHere.filter((channel) => channel.kind !== 'analog');
   const cut = summary.cuts.length;
   const cuts = matches(filter, [t('Cuts'), 'cuts'], []) ? `<label class="cuts-entry" data-tip="${esc(cut ? t('Everything that cut the engine, in one strip: what cut, how much and for how long')
-    : t('Nothing cut the engine during this log'))}"><input type="checkbox" value="${CUTS}"${logs.cutsOn ? ' checked' : ''}${cut ? '' : ' disabled'}>
+    : t('Nothing cut the engine during this log'))}"><input type="checkbox" value="${CUTS}" style="accent-color:${CUT_HUES[0]}"${logs.cutsOn ? ' checked' : ''}${cut ? '' : ' disabled'}>
     <span class="name">${t('Cuts')}</span><span class="more">${cut ? (cut === 1 ? t('1 cause') : t('{count} causes', { count: cut })) : t('none')}</span></label>` : '';
   $('log-channels').innerHTML = cuts + (measured.length ? `<h3>${t('Measured')} <span class="quiet">${measured.length}</span></h3>${measured.map(row).join('')}` : '') +
     (flags.length ? `<h3>${t('Switches and states')} <span class="quiet">${flags.length}</span></h3>${flags.map(row).join('')}` : '') ||
@@ -317,6 +329,23 @@ const label = (id) => {
   return channel ? channel.label : String(id);
 };
 
+/** Give each channel shown a colour of its own, kept for as long as it is shown: the first one free when it is ticked,
+ *  and once all are taken, the one the fewest have. What is no longer shown gives its colour back. */
+function colour() {
+  for (const id of [...logs.hues.keys()]) if (!logs.picked.includes(id)) logs.hues.delete(id);
+  for (const id of logs.picked) {
+    if (logs.hues.has(id)) continue;
+    const taken = app.colours.lines.map(() => 0);
+    for (const place of logs.hues.values()) taken[place] += 1;
+    logs.hues.set(id, taken.indexOf(Math.min(...taken)));
+  }
+}
+
+const lineColour = (id) => app.colours.lines[logs.hues.get(id)] || app.colours.mark;
+
+/** The same colour as the page's styles name it: what a tick in the list wears, so that it follows the theme. */
+const lineToken = (id) => (logs.hues.has(id) ? `var(--line-${logs.hues.get(id) + 1})` : '');
+
 /** The hue of a cause of a cut: by the order in which the causes first cut in this log. */
 function hue(cause) {
   const at = logs.summary.cuts.findIndex((cut) => cut.cause === cause);
@@ -332,7 +361,7 @@ function layout() {
     const series = logs.whole.series.get(id);
     if (id === CUTS) {
       const causes = logs.summary.cuts.map((cut) => `<span class="cause"><i style="background:${hue(cut.cause)}"></i>${esc(cut.name)} ` +
-        `<span class="unit">${fmt(cut.seconds, cut.seconds < 1 ? 2 : 1)} s</span></span>`).join('');
+        `<span class="unit">${fmt(cut.seconds, cut.seconds < 1 ? 2 : 1)} s</span>${(cut.why || []).length ? ` · ${esc(cut.why.join(', '))}` : ''}</span>`).join('');
       return `<div class="strip cuts"><div class="head"><span class="label">${t('Cuts')}</span><span class="causes">${causes}</span>` +
         '<span class="now"></span></div><canvas></canvas></div>';
     }
@@ -342,7 +371,8 @@ function layout() {
     <span class="now"></span></div><canvas></canvas></div>`;
   }).join('') + `<div class="time-axis"><canvas class="ticks"></canvas><canvas class="overview" aria-label="${esc(t('The whole log, with the part shown above marked'))}"></canvas></div>`;
   const nodes = [...$('strips').querySelectorAll('.strip')];
-  logs.strips = shown.map((id, i) => ({ id, decimals: decimals.get(id) || 0, canvas: nodes[i].querySelector('canvas'), now: nodes[i].querySelector('.now') }));
+  logs.strips = shown.map((id, i) => ({ id, decimals: decimals.get(id) || 0, node: nodes[i], canvas: nodes[i].querySelector('canvas'),
+    now: nodes[i].querySelector('.now'), low: id === CUTS || logs.whole.series.get(id).kind !== 'analog' }));
   logs.axis = $('strips').querySelector('.time-axis .ticks');
   logs.overview = $('strips').querySelector('.time-axis .overview');
   $('strips').hidden = false;
@@ -350,8 +380,34 @@ function layout() {
   $('log-empty').hidden = true;
   const [runFrom, runTo] = logs.summary.run;
   $('log-run').hidden = !(runTo > runFrom);
+  fit();
   drawStrips();
 }
+
+/** Share the height the view has among the strips (see TALLEST), so that every one of them is in sight and nothing
+ *  here scrolls up or down. Whether the strips are tight is kept for the drawing. */
+function fit() {
+  const box = $('strips'), stage = box.parentElement;
+  if (box.hidden || !logs.strips.length || !stage.clientHeight) return;       // another view is on show: when this one is again
+  const room = stage.getBoundingClientRect().bottom - parseFloat(getComputedStyle(stage).paddingBottom) - box.getBoundingClientRect().top -
+    box.querySelector('.time-axis').offsetHeight - 1;
+  const low = logs.strips.filter((strip) => strip.low), tall = logs.strips.length - low.length;
+  logs.tight = tall ? (room - low.length * LOW) / tall < ROOMY : room < low.length * LOW;
+  const lowHigh = (strip) => (!logs.tight ? LOW : strip.id === CUTS ? CUTS_TIGHT : LOW_TIGHT);
+  let taken = 0;
+  for (const strip of low) taken += lowHigh(strip);
+  const less = tall || taken <= room ? 1 : room / taken;            // only low strips, and more of them than fit
+  const high = tall ? Math.min(TALLEST, (room - taken) / tall) : 0;
+  box.classList.toggle('tight', logs.tight);
+  for (const strip of logs.strips) {
+    strip.high = Math.max(1, Math.floor(strip.low ? lowHigh(strip) * less : high));
+    strip.node.style.height = `${strip.high}px`;
+    strip.node.classList.toggle('over', logs.tight && strip.high < OVER);
+  }
+}
+
+/** Where what a strip draws begins: under the room its name has, or at its top where the name lies over the line. */
+const headOf = (strip) => (!logs.tight ? HEAD : strip.high < OVER ? 0 : HEAD_TIGHT);
 
 function paint() {
   if (logs.frame) return;
@@ -371,23 +427,18 @@ function within(seconds, from, to) {
 /** The cuts as bands over a strip's whole height, one for each stretch a cause cut without a break, at least 2 px
  *  wide so that a single reading shows: strong, with the per cent as the filled part from the bottom, in the strip of
  *  the cuts; faint, behind what another strip draws. */
-function bands(ctx, runs, x, wide, height, strong) {
-  const stretches = [];
-  for (const [from, to, cause] of runs) {
-    const last = stretches[stretches.length - 1];
-    if (last && last[2] === cause && from - last[1] < 1e-6) last[1] = to; else stretches.push([from, to, cause]);
-  }
+function bands(ctx, runs, x, wide, top, height, strong) {
   ctx.globalAlpha = strong ? 0.2 : 0.12;
-  for (const [from, to, cause] of stretches) {
+  for (const [from, to, cause] of stretches(runs)) {
     const a = x(from), b = Math.max(a + 2, x(to));
     if (b < 0 || a > wide) continue;
     ctx.fillStyle = hue(cause);
-    ctx.fillRect(a, 0, b - a, height);
+    ctx.fillRect(a, top, b - a, height - top);
   }
   if (strong) {
     ctx.globalAlpha = 0.9;
     for (const [from, to, cause, percent] of runs) {
-      const a = x(from), b = Math.max(a + 1, x(to)), filled = Math.max(2, height * Math.min(100, percent) / 100);
+      const a = x(from), b = Math.max(a + 1, x(to)), filled = Math.max(2, (height - top) * Math.min(100, percent) / 100);
       if (b < 0 || a > wide) continue;
       ctx.fillStyle = hue(cause);
       ctx.fillRect(a, height - filled, b - a, filled);
@@ -396,10 +447,52 @@ function bands(ctx, runs, x, wide, height, strong) {
   ctx.globalAlpha = 1;
 }
 
-/** The cut at a moment, from the runs drawn: [cause, per cent], or null. */
-function cutAt(runs, moment) {
-  const run = runs.find(([from, to]) => moment >= from && moment < to);
-  return run ? [run[2], run[3]] : null;
+/** The stretches a cause cut without a break, whatever its per cent: [[from, to, cause]]. */
+function stretches(runs) {
+  const found = [];
+  for (const [from, to, cause] of runs) {
+    const last = found[found.length - 1];
+    if (last && last[2] === cause && from - last[1] < 1e-6) last[1] = to; else found.push([from, to, cause]);
+  }
+  return found;
+}
+
+/** What set off the cut of a stretch, where the ECU noted it: the names of the events it noted as that cut began. */
+function whyOf(cuts, [from, to, cause]) {
+  const told = (cuts.why || []).find((why) => why.cause === cause && why.s >= from - 1e-6 && why.s < to);
+  return told ? told.names.join(', ') : '';
+}
+
+/** Beside each cut the ECU noted a reason for, that reason in words, where there is the room: after its band, or
+ *  before it; one that would lie on a band or on the words before it is left to the pointer and to the head. */
+function reasons(ctx, cuts, x, wide, top) {
+  ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = app.colours.ink;
+  const all = stretches(cuts.runs);
+  let taken = 0;                                        // how far to the right the bands and the words reach so far
+  all.forEach((stretch, at) => {
+    const a = x(stretch[0]), b = Math.max(a + 2, x(stretch[1]));
+    const words = b < 0 || a > wide ? '' : whyOf(cuts, stretch);
+    if (words) {
+      const long = ctx.measureText(words).width, next = all[at + 1] ? x(all[at + 1][0]) : Infinity;
+      const left = b + 5 + long <= Math.min(wide, next - 5) ? b + 5 : a - 5 - long >= taken + 5 ? a - 5 - long : null;
+      if (left != null) {
+        ctx.fillText(words, left, top + 3);
+        if (left > a) { taken = left + long; return; }
+      }
+    }
+    taken = Math.max(taken, b);
+  });
+}
+
+/** The cut at a moment, from the runs drawn: [cause, per cent, what set it off], or null. */
+function cutAt(cuts, moment) {
+  const run = cuts.runs.find(([from, to]) => moment >= from && moment < to);
+  if (!run) return null;
+  const stretch = stretches(cuts.runs).find(([from, to]) => moment >= from && moment < to);
+  return [run[2], run[3], stretch ? whyOf(cuts, stretch) : ''];
 }
 
 export function drawStrips() {
@@ -411,25 +504,28 @@ export function drawStrips() {
   for (const strip of logs.strips) {
     const { ctx, width: wide, height } = sized(strip.canvas);
     const x = (moment) => (moment - from) / (to - from) * wide;
+    const top = headOf(strip);                          // where a name has its own room, what is drawn begins under it
     ctx.lineWidth = 1;
     ctx.strokeStyle = colours.grid;
     ctx.beginPath();
-    for (const tick of inside) { ctx.moveTo(Math.round(x(tick)) + 0.5, 0); ctx.lineTo(Math.round(x(tick)) + 0.5, height); }
+    for (const tick of inside) { ctx.moveTo(Math.round(x(tick)) + 0.5, top); ctx.lineTo(Math.round(x(tick)) + 0.5, height); }
     ctx.stroke();
     strip.now.textContent = '';
     if (strip.id === CUTS) {
-      bands(ctx, cuts ? cuts.runs : [], x, wide, height, true);
+      if (cuts) {
+        bands(ctx, cuts.runs, x, wide, top, height, true);
+        if (top) reasons(ctx, cuts, x, wide, top);
+      }
       if (logs.hover != null && !logs.drag) {
-        const found = cutAt(cuts ? cuts.runs : [], logs.hover);
-        strip.now.textContent = found ? t('{name} {percent} % at {time} s', { name: label(found[0]), percent: fmt(found[1], 0), time: fmt(logs.hover, 2) })
-          : t('nothing cut at {time} s', { time: fmt(logs.hover, 2) });
+        const found = cuts && cutAt(cuts, logs.hover);
+        if (found) strip.now.textContent = `${t('{name} {percent} %', { name: label(found[0]), percent: fmt(found[1], 0) })}${found[2] ? ` · ${found[2]}` : ''}`;
       }
     } else {
-      if (cuts) bands(ctx, cuts.runs, x, wide, height, false);
-      const series = source(strip.id), scale = logs.whole.series.get(strip.id);
+      if (cuts) bands(ctx, cuts.runs, x, wide, top, height, false);
+      const series = source(strip.id), scale = logs.whole.series.get(strip.id), mine = lineColour(strip.id);
       if (series && series.samples && series.values.length) {
-        const flat = scale.max === scale.min;
-        const y = (value) => (flat ? height / 2 : height - 5 - (height - 10) * (value - scale.min) / (scale.max - scale.min));
+        const flat = scale.max === scale.min, low = height - 4, room = Math.max(1, low - top - 3);
+        const y = (value) => (flat ? low - room / 2 : low - room * (value - scale.min) / (scale.max - scale.min));
         const steps = series.kind !== 'analog';
         const [first, last] = within(series.seconds, from, to);
         ctx.beginPath();
@@ -438,32 +534,32 @@ export function drawStrips() {
           if (steps) ctx.lineTo(x(series.seconds[i]), y(series.values[i - 1]));       // a switch holds its state until it changes
           ctx.lineTo(x(series.seconds[i]), y(series.values[i]));
         }
-        ctx.strokeStyle = colours.mark;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = mine;
+        ctx.lineWidth = height < 40 ? 1.5 : 2;
         ctx.lineJoin = ctx.lineCap = 'round';
         ctx.stroke();
         if (logs.hover != null && !logs.drag) {
           const index = nearest(series.seconds, logs.hover);
           ctx.beginPath();
-          ctx.arc(x(series.seconds[index]), y(series.values[index]), 4, 0, Math.PI * 2);
-          ctx.fillStyle = colours.mark;
+          ctx.arc(x(series.seconds[index]), y(series.values[index]), height < 40 ? 3 : 4, 0, Math.PI * 2);
+          ctx.fillStyle = mine;
           ctx.fill();
           ctx.strokeStyle = colours.surface;
           ctx.lineWidth = 2;
           ctx.stroke();
-          strip.now.textContent = t('{value} at {time} s', { value: withUnit(fmt(series.values[index], strip.decimals), series.unit), time: fmt(series.seconds[index], 2) });
+          strip.now.textContent = withUnit(fmt(series.values[index], strip.decimals), series.unit);
         }
       }
     }
     if (logs.drag && logs.drag.how === 'pick') {
       const a = x(Math.min(logs.drag.from, logs.drag.to)), b = x(Math.max(logs.drag.from, logs.drag.to));
       ctx.fillStyle = colours.wash;
-      ctx.fillRect(a, 0, b - a, height);
+      ctx.fillRect(a, top, b - a, height - top);
     } else if (logs.hover != null && !logs.drag) {
       ctx.strokeStyle = colours.axis;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(Math.round(x(logs.hover)) + 0.5, 0);
+      ctx.moveTo(Math.round(x(logs.hover)) + 0.5, top);
       ctx.lineTo(Math.round(x(logs.hover)) + 0.5, height);
       ctx.stroke();
     }
@@ -472,10 +568,24 @@ export function drawStrips() {
   ctx.fillStyle = colours.muted;
   ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
   ctx.textBaseline = 'middle';
+  // the moment under the pointer is said here, once for all the strips; a mark of the axis it would lie on gives way
+  const pointed = logs.hover != null && !logs.drag ? `${fmt(logs.hover, 2)} s` : '';
+  const long = pointed ? ctx.measureText(pointed).width + 12 : 0;
+  const left = Math.max(0, Math.min(wide - long, (logs.hover - from) / (to - from) * wide - long / 2));
   for (const tick of inside) {
-    const px = (tick - from) / (to - from) * wide;
+    const px = (tick - from) / (to - from) * wide, words = `${fmt(tick, tickDecimals)} s`, half = ctx.measureText(words).width / 2 + 4;
+    if (pointed && px + half > left && px - half < left + long) continue;
     ctx.textAlign = px < 16 ? 'left' : px > wide - 16 ? 'right' : 'center';
-    ctx.fillText(`${fmt(tick, tickDecimals)} s`, px, 12);
+    ctx.fillText(words, px, 12);
+  }
+  if (pointed) {
+    ctx.fillStyle = colours.ink;
+    ctx.beginPath();
+    ctx.roundRect(left, 3, long, 18, 5);
+    ctx.fill();
+    ctx.fillStyle = colours.surface;
+    ctx.textAlign = 'center';
+    ctx.fillText(pointed, left + long / 2, 12.5);
   }
   drawOverview();
   const summary = logs.summary, all = from <= summary.start_s + 1e-9 && to >= summary.end_s - 1e-9;
@@ -596,10 +706,15 @@ export function wireLogs() {
     else {
       const id = Number(event.target.value);
       logs.picked = event.target.checked ? [...logs.picked, id] : logs.picked.filter((other) => other !== id);
+      colour();
+      event.target.style.accentColor = event.target.checked ? lineToken(id) : '';
     }
     fetchLogSeries();
   });
   const strips = $('strips');
+  const watched = new ResizeObserver(() => { if (app.view === 'logs' && logs.range && !strips.hidden) { fit(); paint(); } });
+  watched.observe(strips.parentElement);
+  watched.observe(strips.parentElement.querySelector('.stage-head'));
   strips.addEventListener('mousedown', (event) => {
     if (!logs.range || event.button !== 0) return;
     if (event.target === logs.overview) {

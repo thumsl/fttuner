@@ -99,11 +99,19 @@ than once; a change to the page keeps all of them.
   Scope's capture, moved about in the same way, with the same keys and buttons (`timeline.js` holds what both
   share).
 - A log opens showing all of it; "The run" is a button.
+- A log's strips share the height the window has: every channel ticked is in sight, and nothing there scrolls up
+  or down, so the wheel over a strip only ever means closer or wider. With many ticked the strips are low: a
+  name then says less, and in the lowest it lies over its line. Never a strip out of sight.
+- Each channel shown has a colour of its own, the same on its strip and on its tick in the list, kept for as
+  long as it is shown: a few cool hues, never the whole spectrum. The warm hues are the cuts'.
+- The moment under the pointer is said once, on the time axis; each strip says only its value there.
 - What takes long lies over the part it replaces, blurred, in a card that says what is being done and how far,
   with a way to stop it (Cancel, Escape). What was on show stays under it, and stays if it is stopped; as soon
   as there is something to look at, the layer goes, and what is still being done is said quietly in place.
 - Cuts are one strip: every cause in a hue of its own, a band for as long as it cut (never thinner than 2 px, so
-  one reading shows), its per cent filled in; the causes that cut are named in its head. The other strips carry
+  one reading shows), its per cent filled in; the causes that cut are named in its head. Where the ECU noted
+  what set a cut off (the safe mode), that is said in FT Manager's words: in the head, beside the band, and
+  under the pointer. The other strips carry
   the same bands faintly, so that what the engine did when it cut is seen at once. A log in which nothing cut
   says so and draws no empty strip.
 
