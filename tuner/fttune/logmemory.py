@@ -14,7 +14,8 @@ what FT Manager's log dialog does. A log holds no clock time; the file's time is
 
 Reading the tune of the slot takes long (some 400 requests, and FuelTech's code to start). Where the session holds that
 slot's tune already (the ECU's settings, read when it connected), the log file is made with it at once, so that it can
-be looked at, and made again with the tune read fresh, which takes its place.
+be looked at, and made again with the tune read fresh, which takes its place. That first file is only a convenience:
+where it cannot be made, the log is read out without it.
 
 Nothing here writes to the ECU: its log memory is never erased, and a recording is never started or stopped.
 
@@ -290,12 +291,18 @@ class Logbook:
                 if not 0 <= slot < 5:
                     raise LogError(later(lambda slot=slot: tr("the log names map slot %d, which no ECU has") % (slot + 1)))
                 mark, name = mark_of(raw[:PAGE], len(raw)), "Log %d" % number
-                held = self._held_tune(unit, slot) if slot not in tunes else None
-                if held is not None:                    # a file to look at now, with the tune read when the ECU connected
-                    self._tell(stop, stage="decoding", slot=slot + 1)
-                    early = self._made(raw, compat, held, name, start, end, slot)
-                    if stopper():                       # stopped before there was anything to look at: nothing is kept
-                        raise Stopped(stopper())
+                early = None
+                if slot not in tunes:                   # a file to look at now, with the tune read when the ECU connected
+                    try:
+                        held = self._held_tune(unit, slot)
+                        if held is not None:
+                            self._tell(stop, stage="decoding", slot=slot + 1)
+                            early = self._made(raw, compat, held, name, start, end, slot)
+                    except Exception:                   # it is only there to be looked at sooner: whatever went wrong
+                        early = None                    # with it, the log is read out as it is without one
+                if stopper():                           # stopped before there was anything to look at: nothing is kept
+                    raise Stopped(stopper())
+                if early is not None:
                     current["early"] = self._keep(number, mark, early)
                     self._tell(stop, stage="reading the tune", file=current["early"], early=True, tune="connected")
                 else:

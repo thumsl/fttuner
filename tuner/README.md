@@ -327,7 +327,8 @@ or stops a recording.
   opens it, saying quietly that the tune is still being read, with Stop. The tune is then read fresh and the
   file made again with it, in the first one's place; the page reads the log again where it is, keeping the
   part looked at. If reading the fresh tune fails or is stopped, the first file stays, and the page, the
-  journal and `fetch_ecu_log` say that it holds the tune as read when the ECU connected, and why.
+  journal and `fetch_ecu_log` say that it holds the tune as read when the ECU connected, and why. If the first
+  file cannot be made, the log is read out without it, as it was before there was one.
 - **Stopping.** Cancel on the layer (or Escape), and Stop once the early file is open, end the reading out
   after the piece of the log it is at; stopped before there is a file, nothing is kept and the log on show
   stays. FuelTech's code reads the tune in one go: stopped during that, it ends when the tune is read, and the
@@ -587,7 +588,7 @@ of the car designs, and a photographed surface grain from Poly Haven (`web/textu
 colour scale is ColorBrewer's "Spectral". The photographs the car designs were drawn from are not part
 of this project; nothing of them is in it.
 
-Tests (601; the thirteen for MCP need the second command, and one is skipped everywhere: see the end of the section above):
+Tests (602; the thirteen for MCP need the second command, and one is skipped everywhere: see the end of the section above):
 
 ```sh
 /usr/bin/python3 -I -B -m unittest discover -s tests -t .

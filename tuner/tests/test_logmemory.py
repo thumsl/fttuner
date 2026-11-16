@@ -589,6 +589,22 @@ class EarlyFileTest(unittest.TestCase):
         self.assertIn("was stopped", stopped["problem"])
         self.assertTrue(self.session.shelf.has(early["file"]))
 
+    def test_an_early_file_that_cannot_be_made_does_not_keep_the_log_from_being_read_out(self):
+        made, asked = self.session.logbook._made, []
+
+        def fails_the_first_time(*given):               # FuelTech's code does not take the tune the session holds
+            asked.append(given)
+            if len(asked) == 1:
+                raise logmemory.LogError("FuelTech's own code did not make a log file of it")
+            return made(*given)
+        self.session.logbook._made = fails_the_first_time
+        self.gate.set()
+        self.session.fetch_ecu_logs([3])
+        done = self.wait()
+        self.assertEqual((done["stage"], done["tune"], done["early"], done["problem"]), ("done", "fresh", False, None))
+        self.assertEqual((len(asked), done["files"]), (2, [done["file"]]))
+        _recorded_matches(self, self.session.shelf.open(done["file"]), self.session.demo.log_memory.logs[2]["recorded"], 172)
+
     def test_stopped_before_there_is_an_early_file_it_keeps_nothing_and_reads_no_tune(self):
         made = self.session.logbook._made
 
