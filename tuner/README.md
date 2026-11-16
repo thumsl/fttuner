@@ -30,6 +30,12 @@ It prints an address (`http://127.0.0.1:8765`) and opens it in the browser. Ctrl
 `--port N` another port, `--no-browser` keeps the browser shut. `--allow-writes` unlocks writing to a
 real ECU: changing the tune it runs, and sending it a tune file. Read those two sections before using it.
 
+Every start opens the page in one more tab. The tabs of earlier starts go on with the program now running
+and do no harm: a tab that is not on show holds no connection to fttune, and takes the live values up again
+when it is looked at. (A browser keeps six connections to fttune for all its tabs together. Each tab's live
+values used to hold one of them, and with six tabs open none of them was answered any more.) After fttune
+itself was brought up to date, load such a tab again: it still runs the page as it was.
+
 Only one program can hold the ECU's USB interface. A second `./bin/fttune` (or FT Manager in a virtual
 machine) started while one is connected is refused by the system and says so.
 
@@ -520,7 +526,9 @@ has been compared here with the ECU's own screen.
 
 The page itself has no automatic tests. It was driven in a headless browser with real mouse and key
 events (choosing cells, every tool and key, undo, the menu), and what the tools did was compared with
-the expected numbers; the maths behind them is in the test suite (`tests/test_edit.py`).
+the expected numbers; the maths behind them is in the test suite (`tests/test_edit.py`). With eight tabs
+of the page open in one browser, only the one on show took live values in and every one of them was
+answered; one brought to the front again took them up again and showed a cell changed meanwhile.
 
 **Not checked: what a real ECU's numbers mean, and anything that writes.** What the simulated ECU does
 where FuelTech's code leaves it open is a guess. Compare a few live values and one table with the ECU's

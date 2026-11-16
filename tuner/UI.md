@@ -94,6 +94,10 @@ than once; a change to the page keeps all of them.
 
 - Live data begins with the top row's values in the top row's order (the row itself is left out there), then
   the starred cards, marked with a slight yellow star, then the rest.
+- A page takes the live values in only while it is on show. A tab behind another, or a window put away, lets
+  go of its connection, and takes it up again when it is looked at: its traces begin again, and what was
+  changed meanwhile is drawn. A browser keeps six connections to fttune for all its tabs together, so nothing
+  on the page holds one for longer than an answer takes, but the live values of a page on show.
 - A recording is moved about in directly: drag to move, zoom in and out around the pointer, a strip of the
   whole underneath with the part shown marked. It is drawn while it comes in. A log is a recording like the
   Scope's capture, moved about in the same way, with the same keys and buttons (`timeline.js` holds what both

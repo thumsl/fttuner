@@ -36,20 +36,39 @@ export function paint() {
   if (app.frames % 10 === 0) renderConnection();
 }
 
+/** Take the live values in for as long as this page is on show. A page that is not (a tab behind another, a window
+ *  put away) lets go of its connection, and takes it up again when it is looked at. A browser keeps six connections
+ *  to fttune for all its tabs together, and the live values hold one for as long as they come: every start of fttune
+ *  opens one more tab, and with six left open none of them was answered any more. */
 export function listen() {
-  const stream = new EventSource('/api/live');
-  stream.onmessage = (event) => {
-    const frame = JSON.parse(event.data);
-    app.frame = frame;
-    app.frames += 1;
-    record(frame);
-    // the ECU's tune was changed, or what an agent may do, and not from this page: show it
-    if (app.info && frame.revision !== undefined && frame.revision !== app.revision) {
-      app.revision = frame.revision;
-      afterEdit();
+  let stream = null, left;                               // left: the tune's revision when this page was last on show
+  const follow = () => {
+    if (document.hidden) {
+      if (stream) { stream.close(); left = app.revision; }
+      stream = null;
+      return;
     }
+    if (stream) return;
+    app.history.clear();                                 // the traces begin again: what went by meanwhile was not seen
+    stream = new EventSource('/api/live');
+    stream.onmessage = (event) => {
+      const frame = JSON.parse(event.data);
+      app.frame = frame;
+      app.frames += 1;
+      record(frame);
+      // the ECU's tune was changed, or what an agent may do, and not from this page: show it. (refresh() goes on
+      // taking note of the revision while the page is not on show: what counts then is what it was when it left.)
+      const known = left === undefined ? app.revision : left;
+      left = undefined;
+      if (app.info && frame.revision !== undefined && frame.revision !== known) {
+        app.revision = frame.revision;
+        afterEdit();
+      }
+    };
+    // the browser reconnects on its own; refresh() notices if the program itself is gone
   };
-  // the browser reconnects on its own; refresh() notices if the program itself is gone
+  document.addEventListener('visibilitychange', follow);
+  follow();
 }
 
 // ---- views, theme, start -------------------------------------------------------------------------
