@@ -1,6 +1,7 @@
 """The local web server: the UI's pages, the data behind them, and the stream of live values.
 
-Listens on this machine only. Read-only: nothing here changes anything on an ECU.
+Listens on this machine only. Nothing here decides to change anything on an ECU: what does (the edit_, agent_ and
+autotune_ methods of the session) is only reached by JSON from this computer.
 """
 import json
 import mimetypes
@@ -140,6 +141,8 @@ def _handler(session, shelf):
             query = parse_qs(url.query)
             if url.path == "/api/state":
                 return self._json(session.state())
+            if url.path == "/api/autotune":
+                return self._json(session.autotune_state(brief=query.get("brief", [""])[0] in ("1", "true")))
             if url.path == "/api/table":
                 try:
                     parameter = int(query.get("parameter", [""])[0])
@@ -279,10 +282,34 @@ def _handler(session, shelf):
                 except ValueError as exc:
                     return self._json({"error": said(exc)}, 422)
                 return self._json(entry, 201)
+            if url.path.startswith("/api/autotune/"):
+                # only as JSON, as the changes below: a form on another web page cannot send that unasked
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    return self._json({"error": tr("send JSON")}, 415)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
                 return self._json({"error": tr("not JSON")}, 400)
+            if url.path.startswith("/api/autotune/"):
+                action = url.path[len("/api/autotune/"):]
+                try:
+                    if not isinstance(body, dict):
+                        raise ValueError(tr("Autotune's settings are given as names with their values."))
+                    if action == "start":
+                        return self._json(session.autotune_start(body.get("settings")))
+                    if action == "stop":
+                        return self._json(session.autotune_stop())
+                    if action == "reset":
+                        return self._json(session.autotune_reset())
+                    if action == "settings":
+                        return self._json(session.autotune_settings(body))
+                    if action == "apply":
+                        return self._json(session.autotune_apply())
+                    if action == "put_back":
+                        return self._json(session.autotune_put_back())
+                except (ValueError, IndexError) as exc:
+                    return self._json({"error": said(exc)}, 422)
+                return self._json({"error": tr("not found")}, 404)
             if url.path in ("/api/prefs", "/api/scope"):
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                     return self._json({"error": tr("send JSON")}, 415)
@@ -341,6 +368,8 @@ def _handler(session, shelf):
                         answer = {"undone": session.agent_undo()}
                     elif url.path == "/api/agent/revert":
                         answer = {"put_back": session.agent_revert()}
+                    elif url.path.startswith("/api/agent/autotune/"):
+                        answer = session.agent_autotune(url.path[len("/api/agent/autotune/"):], body)
                     else:
                         return self._json({"error": tr("not found")}, 404)
                 except (ValueError, IndexError) as exc:

@@ -50,10 +50,13 @@ def new_values(table, cells, operation, value=None, along=None):
     """What one operation on several cells of a table makes of them: {(row, column): new value}.
 
     ``cells`` are (row, column) pairs. ``operation``: "set", "add", "subtract", "multiply" (each with
-    ``value``); "interpolate" (see _interpolated for ``along``); "smooth", which moves each chosen cell
-    towards the cells above, below, left and right of it. IndexError for a cell the table does not have,
-    ValueError for an operation that cannot be done. The table itself is not changed.
+    ``value``); "put", with ``value`` a list of one number for each cell, in the order the cells are given;
+    "interpolate" (see _interpolated for ``along``); "smooth", which moves each chosen cell towards the cells
+    above, below, left and right of it. IndexError for a cell the table does not have, ValueError for an
+    operation that cannot be done. The table itself is not changed.
     """
+    if operation == "put":
+        return _put(table, cells, value)
     chosen = []
     for row, column in cells:
         cell = (int(row), int(column))
@@ -82,6 +85,22 @@ def new_values(table, cells, operation, value=None, along=None):
             new[(r, c)] = (2 * now[r][c] + sum(around)) / (2 + len(around))
         return new
     raise ValueError("There is no operation called %s" % operation)
+
+
+def _put(table, cells, values):
+    """Each cell its own value: {(row, column): value}. Every cell is named once and has a number of its own."""
+    wrong = ValueError(tr("To put values, one number for each cell is needed"))
+    cells = [(int(row), int(column)) for row, column in cells]
+    if not isinstance(values, (list, tuple)) or len(values) != len(cells) or len(set(cells)) != len(cells):
+        raise wrong
+    new = {}
+    for (row, column), value in zip(cells, values):
+        if not (0 <= row < len(table.rows) and 0 <= column < len(table.columns)):
+            raise IndexError(tr("%s has no cell %d, %d") % (table.kind.title, row, column))
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+            raise wrong
+        new[(row, column)] = float(value)
+    return new
 
 
 def _interpolated(table, chosen, along):

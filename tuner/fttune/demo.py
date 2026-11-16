@@ -16,11 +16,12 @@ gives the same bytes back when asked; a real ECU may tidy up, limit or refuse wh
 
 It has a log memory too, holding a few drives of an engine of its own (demolog.py says what is assumed there).
 """
+import collections
 import math
 import threading
 import time
 
-from . import catalog, scope, tables
+from . import autotune, catalog, scope, tables
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, END_WRITE, EP_IN, ERROR_PARAMETER_NOT_FOUND,
                    NACK, READ_MEMORY, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
 from .unit import ACTIVE_SLOT, SLOT_NAMES, encode_name
@@ -43,20 +44,55 @@ def _frame(command, payload):
 
 
 class Engine:
-    """A driving cycle on a loop: idle, a pull through the revs, lifting off, a cruise."""
+    """A driving cycle on a loop: idle, a pull through the revs, lifting off, a cruise.
+
+    Its mixture follows its fuel table: every cell of the tune's table is somewhat wrong for this made-up engine
+    (``need``, the fuel it would want above the dead time, between about 0.86 and 1.16 times what the tune has), so
+    that lambda is off its target where the table is and comes to it where the table is put right. The lambda read
+    lags behind the engine as a sensor's does, and the ECU's closed loop corrects it as FuelTech's is set to.
+    """
 
     #         seconds, throttle %, what the revs head for
     CYCLE = [(6.0, 0.0, 900), (1.5, 18.0, 2600), (2.0, 4.0, 1500), (7.0, 100.0, 7600), (2.5, 0.0, 2800),
              (9.0, 24.0, 3400), (5.0, 55.0, 5200), (3.0, 0.0, 1200)]
+    # each lap differs, and every third is the same: the part-load steps are driven with this much of their throttle
+    # and head for this many rpm more, so that the engine wanders over more cells of its tables
+    LAPS = ((0.6, -300.0), (1.0, 0.0), (1.5, 300.0))
 
-    def __init__(self, tune):
+    def __init__(self, tune, closed_loop=None):
         self.fuel = self._first(tune, (42, 44))
         self.spark = self._first(tune, (46, 47))
         self.boosted = bool(self.fuel and self.fuel.kind.column_channel == catalog.MAP and self.fuel.columns[-1] > 0.3)
         self.top_boost = self.fuel.columns[-1] if self.boosted else 0.0
         self.redline = (self.fuel.rows[-1] if self.fuel else 7500.0)
-        self.rpm, self.tps, self.map, self.temp = 900.0, 0.0, -0.62, 28.0
+        self.rpm, self.tps, self.map, self.temp = 900.0, 0.0, -0.62, 74.0
         self.stopped = False                # True: the ignition is on and the engine is not running
+        dead = tune.setting(autotune.DEAD_TIME)
+        try:
+            self.dead = float(dead)
+        except (TypeError, ValueError):
+            self.dead = 0.0
+        self.need = None
+        if self.fuel is not None:
+            rows, columns = len(self.fuel.rows), len(self.fuel.columns)
+            wrong = lambda r, c: self._wrong(r / max(1, rows - 1), c / max(1, columns - 1))
+            self.need = tables.Table(None, self.fuel.rows, self.fuel.columns,
+                                     [[(self.fuel.cells[r][c] - self.dead) * wrong(r, c) for c in range(columns)]
+                                      for r in range(rows)])
+        by_map = self.fuel is None or self.fuel.kind.column_channel == catalog.MAP
+        target = tune.table(autotune.TARGETS[42] if by_map else autotune.TARGETS[44])
+        self.targets = target if target is not None and not target.empty else None
+        self.closed_loop = (tune.setting(autotune.CLOSED_LOOP) == "true") if closed_loop is None else bool(closed_loop)
+        self.correction = 0.0               # the closed loop's, per cent
+        self.lambda_target = 1.0            # what the ECU aims for right now
+        self._exhaust = collections.deque()     # (when it reaches the sensor, lambda at the engine)
+        self._arrived = self._sensed = 1.0
+
+    @staticmethod
+    def _wrong(x, y):
+        """How wrong the tune is for this engine at a place on the table (0 to 1 along each axis): a smooth field
+        between 0.86 and 1.16, the same at every start."""
+        return 1.01 + 0.15 * math.sin(2.1 * x + 3.0 * y + 0.5) * math.cos(1.7 * x - 1.2 * y)
 
     @staticmethod
     def _first(tune, parameters):
@@ -66,13 +102,22 @@ class Engine:
                 return table
         return None
 
-    def at(self, t, dt):
-        """Advance to time ``t`` and return {channel number: value in its unit}."""
-        phase = t % sum(step[0] for step in self.CYCLE)
+    def _step_of(self, t):
+        """(throttle %, the revs it heads for) of the driving cycle at time ``t``."""
+        lap_length = sum(seconds for seconds, _, _ in self.CYCLE)
+        share, more = self.LAPS[int(t // lap_length) % len(self.LAPS)]
+        phase = t % lap_length
         for seconds, throttle, heading in self.CYCLE:
             if phase < seconds:
                 break
             phase -= seconds
+        if 0 < throttle < 100:
+            throttle, heading = throttle * share, heading + more
+        return throttle, heading
+
+    def at(self, t, dt):
+        """Advance to time ``t`` and return {channel number: value in its unit}."""
+        throttle, heading = self._step_of(t)
         heading = min(heading, self.redline * 0.97)
         self.tps += (throttle - self.tps) * min(1.0, dt * 9.0)
         gain = 0.55 + 1.6 * self.tps / 100.0 if heading > self.rpm else 1.3
@@ -84,23 +129,48 @@ class Engine:
         self.map += (target - self.map) * min(1.0, dt * 7.0)
         self.temp += (88.0 - self.temp) * min(1.0, dt * 0.02)
         column = self.map if self.fuel is None or self.fuel.kind.column_channel == catalog.MAP else self.tps
-        injection = self.fuel.at(self.rpm, column) if self.fuel else 2.0 + 6.0 * load
+        table = self.fuel.at(self.rpm, column) if self.fuel else 2.0 + 6.0 * load
         column = self.map if self.spark is None or self.spark.kind.column_channel == catalog.MAP else self.tps
         advance = self.spark.at(self.rpm, column) if self.spark else 28.0 - 14.0 * load
-        lambda_target = 0.80 if self.map > 0.2 else 0.88 if load > 0.8 else 1.0
-        lam = lambda_target + 0.012 * math.sin(t * 5.3) + 0.006 * math.sin(t * 17.1)
-        if self.tps < 1.0 and self.rpm > 1800:
-            lam = 1.45                                  # fuel cut on the overrun
+        column = self.map if self.fuel is None or self.fuel.kind.column_channel == catalog.MAP else self.tps
+        if self.targets is not None:
+            self.lambda_target = self.targets.at(self.rpm, column)
+        else:
+            self.lambda_target = 0.80 if self.map > 0.2 else 0.88 if load > 0.8 else 1.0
+        overrun = self.tps < 1.0 and self.rpm > 1800
+        looping = self.closed_loop and not overrun and self.rpm > 1500 and not self.stopped
+        if not looping:
+            self.correction = 0.0
+        injection = 0.0 if overrun else self.dead + (table - self.dead) * (1.0 + self.correction / 100.0)
+        if overrun:
+            burnt = 1.45                                    # fuel cut on the overrun
+        elif self.need is None or table - self.dead <= 0:
+            burnt = 2.0
+        else:
+            burnt = self.lambda_target * self.need.at(self.rpm, column) / \
+                ((table - self.dead) * (1.0 + self.correction / 100.0))
+        burnt = max(0.5, min(2.0, burnt))
+        # the exhaust reaches the sensor the quicker the more gas flows; the sensor follows with a lag of its own
+        travel = max(0.08, min(1.2, 0.08 + 0.11 / max(0.01, self.rpm / 1000.0 * (self.map + 1.0))))
+        self._exhaust.append((t + travel, burnt))
+        while self._exhaust and self._exhaust[0][0] <= t:
+            self._arrived = self._exhaust.popleft()[1]
+        self._sensed += (self._arrived - self._sensed) * min(1.0, dt / 0.08)
+        lam = self._sensed + 0.012 * math.sin(t * 5.3) + 0.006 * math.sin(t * 17.1)
+        if looping:
+            self.correction += (lam / self.lambda_target - 1.0) * 100.0 * dt * 1.2
+            self.correction = max(-15.0, min(15.0, self.correction))
         if self.stopped:
             return {catalog.RPM: 0.0, catalog.MAP: 0.0, catalog.TPS: 0.0, 226: 0.0, 8: 12.4, 2: 24.0, 3: self.temp,
-                    5: 3.0, 231: 1.0, 151: 1.0, 9: 1.0, 10: 1.0, 100: 0.0, 125: 3.0}
+                    5: 3.0, 231: 1.0, 151: 0.0, 152: 0.0, 9: 1.0, 10: 1.0, 100: 0.0, 125: 3.0}
         return {
             catalog.RPM: self.rpm, catalog.MAP: self.map, catalog.TPS: self.tps, 226: self.rpm,
             230: (throttle - self.tps) * 0.6, 8: 13.9 + 0.08 * math.sin(t * 0.7), 2: 31.0 + 4.0 * load,
             3: self.temp, 4: 1.2 + 3.2 * min(1.0, self.rpm / 4000.0), 5: 3.0 + max(0.0, self.map),
             25: injection, 26: injection if self.boosted else 0.0,
             98: min(100.0, injection * self.rpm / 1200.0), 99: 0.0, 55: advance, 54: 3.0,
-            231: lam, 151: lambda_target, 152: (lambda_target - lam) * 100.0, 9: lam, 10: lam + 0.01,
+            231: lam, 151: self.lambda_target if looping else 0.0, 152: self.correction if looping else 0.0,
+            9: lam, 10: lam + 0.01,
             100: 32.0 if self.rpm < 1100 else 12.0, 125: 3.0, 128: self.rpm * 0.021, 129: self.rpm * 0.0212,
         }
 
@@ -155,6 +225,24 @@ class DemoUnit(Transport):
     def note(self, text):
         """What FuelTech's code, when it is the one talking to this ECU in a test, wants remembered: nothing."""
 
+    def _engine_runs_on(self):
+        """Give the engine the fuel table as this ECU holds it for the map in use: what was written to its working
+        memory, else what it keeps, else the tune's own. (Called with the lock held.)"""
+        fuel = self.engine.fuel
+        if fuel is None:
+            return
+        key = (self.active_slot, fuel.kind.parameter)
+        data = self.working.get(key, self.memory.get(key))
+        if data is None:
+            table = self.tune.table(fuel.kind.parameter) if self.active_slot == self.tune_slot else None
+        else:
+            try:
+                table = tables.decode(fuel.kind, data)
+            except ValueError:
+                table = None
+        if table is not None and not table.empty:
+            self.engine.fuel = table
+
     def restart(self):
         """As after the ignition was switched off and on: it no longer knows which live values were asked for."""
         with self._lock:
@@ -162,6 +250,7 @@ class DemoUnit(Transport):
             self._outgoing = bytearray()
             self._due = []
             self.working = {}       # ASSUMPTION: what was only in working memory is lost; the unit starts from its flash
+            self._engine_runs_on()
 
     # ---- requests --------------------------------------------------------------------------------
 
@@ -186,6 +275,7 @@ class DemoUnit(Transport):
             for parameter, data in held.items():
                 self.memory[(self.tune_slot, parameter)] = bytes(data)
             self.whole = True
+            self._engine_runs_on()
 
     def _made(self, parameter, data):
         data = self.keeps.get(parameter, bytes(data))
@@ -295,11 +385,13 @@ class DemoUnit(Transport):
                 data = bytes(whole)
             if command == SEND_RAM:
                 self.working[(slot, parameter)] = data
-                return bytes([ACK])
-            self.working.pop((slot, parameter), None)
-            self.memory[(slot, parameter)] = data
-            if parameter == ACTIVE_SLOT and len(payload) >= 6:
-                self.active_slot = int.from_bytes(payload[4:6], "big")
+            else:
+                self.working.pop((slot, parameter), None)
+                self.memory[(slot, parameter)] = data
+                if parameter == ACTIVE_SLOT and len(payload) >= 6:
+                    self.active_slot = int.from_bytes(payload[4:6], "big")
+            if slot == self.active_slot or parameter == ACTIVE_SLOT:
+                self._engine_runs_on()          # the engine runs on what the map in use holds now
             return bytes([ACK])
         if command == BROADCAST_CONFIG and len(payload) > 2:
             wanted = [number for number in range((len(payload) - 2) * 8) if payload[2 + number // 8] >> (number % 8) & 1]

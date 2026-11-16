@@ -18,6 +18,7 @@ import { openEcuLogs, wireEcuLogs } from './ecu-logs.js';
 import { wireSpot } from './search.js';
 import { wireSend } from './sending.js';
 import { closeDash, openDash, wireDash } from './dash.js';
+import { closeAutotune, openAutotune, paintAutotune, wireAutotune } from './autotune.js';
 
 export function paint() {
   requestAnimationFrame(paint);
@@ -33,6 +34,7 @@ export function paint() {
     }
   }
   if (app.view === 'live') paintTiles(app.frames % 3 === 0);
+  if (app.view === 'autotune') paintAutotune();
   if (app.frames % 10 === 0) renderConnection();
 }
 
@@ -80,10 +82,12 @@ export function redraw() {
 
 export function route() {
   const [name, argument, focus] = window.location.hash.slice(1).split('/');
-  app.view = name === 'page' || name === 'feature' ? 'tables' : ['tables', 'live', 'logs', 'scope', 'dash'].includes(name) ? name : 'tables';
-  for (const view of ['tables', 'live', 'logs', 'scope', 'dash']) $(`view-${view}`).hidden = view !== app.view;
+  const views = ['tables', 'autotune', 'live', 'logs', 'scope', 'dash'];
+  app.view = name === 'page' || name === 'feature' ? 'tables' : views.includes(name) ? name : 'tables';
+  for (const view of views) $(`view-${view}`).hidden = view !== app.view;
   document.body.dataset.view = app.view;                 // (the row of main values is left out where the page shows them itself)
   if (app.view === 'dash') openDash(argument); else closeDash();
+  if (app.view === 'autotune') openAutotune(); else closeAutotune();
   for (const link of document.querySelectorAll('.views a')) {
     if (link.dataset.view === app.view) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   }
@@ -121,6 +125,7 @@ export function themeChanged() {
   readColours();
   if (app.entry != null || app.table) redraw();
   if (app.view === 'live') paintTiles(true);
+  if (app.view === 'autotune') paintAutotune(true);
   drawStrips();
 }
 
@@ -309,6 +314,7 @@ export async function start() {
   wireMenu();
   wireSend();
   wireDash();
+  wireAutotune();
   $('picker-close').addEventListener('click', () => { $('picker').hidden = true; });
   $('picker-search').addEventListener('input', renderPicker);
   $('picker-list').addEventListener('change', pickerChanged);

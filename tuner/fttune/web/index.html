@@ -46,9 +46,11 @@
     </div>
     <button class="unsaved" id="unsaved" type="button" title="Show what was changed" hidden></button>
     <button class="unsaved live" id="agent-on" type="button" title="An agent may change the ECU’s tune. Click for its limits, or to switch that off" aria-haspopup="dialog" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v2M4.5 3.5h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2ZM1 7.5v2M15 7.5v2M5.5 12.5v2M10.5 12.5v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="6" cy="7.5" r="1" fill="currentColor"/><circle cx="10" cy="7.5" r="1" fill="currentColor"/></svg><span class="roomy"> Agent on</span></button>
+    <button class="unsaved live" id="autotune-on" type="button" title="Autotune is running. Click to see it" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v11H2zM2 6.2h12M2 9.8h12M6 2.5v11M10 2.5v11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="10" cy="9.8" r="2.6" style="fill: var(--surface); stroke: var(--series-2)" stroke-width="1.8"/></svg><span class="roomy"> Autotune</span> <b id="autotune-count"></b></button>
     <button class="save-unit" id="save-unit" type="button" hidden disabled>Save<span class="roomy"> to ECU</span></button>
     <nav class="views" aria-label="Views">
       <a href="#tables" data-view="tables">Tables</a>
+      <a href="#autotune" data-view="autotune" title="The main fuel table corrected from lambda as the engine runs">Autotune</a>
       <a href="#live" data-view="live">Live data</a>
       <a href="#logs" data-view="logs">Logs</a>
       <a href="#scope" data-view="scope" title="The ECU’s own oscilloscope: the crank and cam trigger signals as it sees them">Scope</a>
@@ -136,6 +138,61 @@
     </div>
   </section>
 
+  <section class="view" id="view-autotune" hidden>
+    <div class="at-head">
+      <div class="at-title">
+        <h1>Autotune</h1>
+        <p class="sub" id="at-sub"></p>
+      </div>
+      <div class="at-tools">
+        <span class="seg at-even" id="at-level" role="group" aria-label="How hard it corrects"><button type="button" data-level-at="gentle">Gentle</button><button type="button" data-level-at="normal">Normal</button><button type="button" data-level-at="fast">Fast</button></span>
+        <span class="seg at-even" id="at-mode" role="group" aria-label="Write as it learns, or only propose"><button type="button" data-mode-at="apply">Apply live</button><button type="button" data-mode-at="propose">Propose only</button></span>
+        <button class="ghost at-key-button" id="at-settings" type="button">Settings<kbd>S</kbd></button>
+        <button class="primary at-go" id="at-go" type="button"><span class="at-go-start">Start</span><span class="at-go-stop">Stop</span><kbd>␣</kbd></button>
+      </div>
+    </div>
+    <div class="at-gates" id="at-gates" aria-live="polite"></div>
+    <div class="at-body">
+      <div class="at-main">
+        <div class="at-map">
+          <div class="at-map-head">
+            <div class="switch at-layers" id="at-layers" role="group" aria-label="What the map shows"><button type="button" data-layer="changed">Changed<kbd>1</kbd></button><button type="button" data-layer="error">Error<kbd>2</kbd></button><button type="button" data-layer="coverage">Coverage<kbd>3</kbd></button><button type="button" data-layer="table">Table<kbd>4</kbd></button></div>
+            <div class="at-legend" id="at-legend"><span id="at-low"></span><span class="scale-ramp" id="at-ramp"></span><span id="at-high"></span><span class="at-legend-key" id="at-key"></span></div>
+          </div>
+          <div class="at-canvas"><canvas id="at-map" aria-label="The fuel table as a heat map"></canvas><p class="empty at-empty" id="at-empty" hidden></p></div>
+        </div>
+        <div class="at-trace">
+          <p class="at-trace-head"><b>Lambda against target</b><span class="quiet">the last 30 s</span><span class="at-keys"><span><i class="k-lam"></i>Lambda</span><span><i class="k-target"></i>Target</span><span><i class="k-corr"></i>ECU correction</span><span><i class="k-used"></i>Learnt from</span><span><i class="k-write"></i>Write</span></span></p>
+          <canvas id="at-trace" aria-label="Lambda against its target and the ECU’s correction, the last 30 seconds"></canvas>
+        </div>
+        <p class="readout at-readout" id="at-readout"></p>
+      </div>
+      <div class="at-side">
+        <div class="at-card at-now">
+          <h2>Now</h2>
+          <div class="at-big"><span><i>λ</i><b id="at-lam">–</b></span><span><i>Target</i><b id="at-target">–</b><small id="at-target-from"></small></span></div>
+          <div class="at-rows">
+            <div><span>ECU correction</span><b id="at-corr">–</b></div>
+            <div><span>Error</span><span class="at-meter" id="at-meter"><i></i></span><b id="at-error">–</b><small id="at-error-way"></small></div>
+            <div><span>Sensor delay</span><b id="at-delay">–</b></div>
+          </div>
+        </div>
+        <div class="at-card at-run">
+          <h2 id="at-run-title">This run</h2>
+          <div class="at-run-body" id="at-run-body"></div>
+          <div class="at-actions">
+            <button class="ghost at-key-button at-wide" id="at-apply" type="button">Apply proposals<kbd>⏎</kbd></button>
+            <button class="ghost" id="at-back" type="button">Put back</button>
+            <button class="ghost" id="at-reset" type="button">Forget this run</button>
+          </div>
+        </div>
+        <div class="at-card at-latest">
+          <h2>Latest changes</h2>
+          <ol class="at-log" id="at-log"></ol>
+        </div>
+      </div>
+    </div>
+  </section>
   <section class="view" id="view-live" hidden>
     <div class="live-head">
       <div>

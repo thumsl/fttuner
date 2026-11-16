@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-from . import catalog, demo, edit, features, finding, i18n, mapfile, onunit, screens, sending
+from . import autotune, catalog, demo, edit, features, finding, i18n, mapfile, onunit, screens, sending
 from . import prefs as prefs_module
 from . import scope as scope_module
 from . import tables as tables_module
@@ -40,6 +40,10 @@ ECU_LOGS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 ENGINE_AT_A_CHANGE = (("rpm", "RPMIndex"), ("map", "MAPIndex"), ("tps", "TPSIndex"), ("lambda", "LambdaMF_Index"),
                       ("engine_temp", "EngineTempIndex"))
 OVER = ("done", "failed")               # the stages of a sending in which it no longer runs
+# what autotune is fed of each live packet: its name there, the ECU's name for the channel
+AUTOTUNE_READS = (("rpm", "RPMIndex"), ("map", "MAPIndex"), ("tps", "TPSIndex"), ("tps_rate", "DeltaTPS_Index"),
+                  ("lam", "LambdaMF_Index"), ("target", "LambdaTargetIndex"), ("correction", "LambdaCorrectionIndex"),
+                  ("temp", "EngineTempIndex"), ("pulse", "InjBankAIndex"))
 
 
 def _slot_count(status):
@@ -123,6 +127,22 @@ class _TuneMoved(Exception):
     """The ECU's tune was read again while a change to it was being worked out."""
 
 
+class _Run:
+    """One run of autotune: its controller, whose run it is, and the ECU, map slot and table it works on."""
+
+    def __init__(self, number, who, unit, slot, kind, tuner, dead, target, channels):
+        self.number, self.who, self.unit, self.slot, self.kind = number, who, unit, slot, kind
+        self.parameter = kind.parameter
+        self.tuner = tuner
+        self.dead = dead                        # {"ms", "from"}: the injectors' dead time it works with
+        self.target = target                    # the parameter of the ECU's lambda target table it uses, or None
+        self.channels = channels                # {name in a reading: the channel}, those the ECU has
+        self.state, self.said = "running", None     # said: why it stopped by itself, kept for later
+        self.packets = 0                        # the live packets it has been fed, counted as unit.Live counts them
+        self.stop = self.thread = None
+        self.checked = self.targeted = 0.0      # when it was last handed the table, and the target table
+
+
 class Session:
     def __init__(self, check_every_s=1.0, stalled_after_s=2.0, allow_writes=False, backups=BACKUPS, journal=JOURNAL,
                  settings_from_unit=False, notes=NOTES, prefs=None, ecu_logs=ECU_LOGS):
@@ -177,10 +197,17 @@ class Session:
         self.compat = None
         self._tables = {}               # (slot, parameter) -> description, or None if the unit has no such table
         self._extra = []                # channels watched on top of FT Manager's standard set
+        self._autotune = None           # the latest run of autotune (_Run), running or stopped; None: there is none
+        self._autotune_runs = 0         # how many were begun: each run is a step of undo of its own
 
     # ---- sources ---------------------------------------------------------------------------------
 
     def close(self):
+        run = self._autotune
+        if run is not None and run.stop is not None:
+            run.stop.set()
+            if run.thread is not None and run.thread is not threading.current_thread():
+                run.thread.join(timeout=5.0)
         if self._stop is not None:
             self._stop.set()
             if self._keeper is not threading.current_thread():
@@ -196,6 +223,7 @@ class Session:
             self.sending = self._checked_slot = self.live = self._picked_up = self._scope = None
             self.unit_tune = self._unit_tune_base = self._unit_tune_of = self._unit_tune_why = None
             self._agent_on = False
+            self._autotune = None
 
     def open_file(self, path):
         """A map file on its own: tables, no live values."""
@@ -740,6 +768,10 @@ class Session:
             self._revision += 1
             if not on:
                 self._agent_on = False
+                run = self._autotune
+                if run is not None and run.state == "running" and run.who == "agent":
+                    self._autotune_halt(run, later(lambda: tr("Agents were switched off, and this run was an "
+                                                              "agent's.")))
                 return self.agent_state()
             can, why = self._live_state()
             if not can:
@@ -921,6 +953,374 @@ class Session:
         with self._lock:
             answer["engine"] = self._vitals_now()
         return answer
+
+    # ---- autotune: the main fuel table corrected from lambda while the engine runs (autotune.py) ---------------
+    # A run is fed every live packet by a thread of the session's. In apply mode what it plans goes to the ECU's
+    # working memory the way every change to its tune goes (read back, journal), and the whole run is one step of
+    # undo; propose only reads, and so asks for no permission to write. It stops by itself when what it works on is
+    # gone or no longer allowed, says why, and never starts again by itself.
+
+    def _autotune_kind(self):
+        """The fuel table autotune works on: the first of autotune.FUEL_TABLES the ECU has that is in use."""
+        kinds = catalog.tables(self.compat) if self.compat is not None else {}
+        for parameter in autotune.FUEL_TABLES:
+            kind = kinds.get(parameter)
+            if kind is not None and self._table_state(kind)["in_use"] is not False:
+                return kind
+        return None
+
+    def _autotune_target(self, kind):
+        """The parameter of the ECU's lambda target table that goes with the fuel table, if it has one in use."""
+        kinds = catalog.tables(self.compat) if self.compat is not None and kind is not None else {}
+        target = kinds.get(autotune.TARGETS.get(kind.parameter)) if kind is not None else None
+        return target.parameter if target is not None and self._table_state(target)["in_use"] is not False else None
+
+    def _autotune_dead(self, settings):
+        """{"ms", "from"}: the injectors' dead time, a number set for autotune, else the ECU's own setting."""
+        if settings["dead_time"] != "ecu":
+            return {"ms": float(settings["dead_time"]), "from": "fixed"}
+        tune = self.unit_tune or self.tune
+        try:
+            return {"ms": float(tune.setting(autotune.DEAD_TIME)), "from": "ecu"}
+        except (AttributeError, TypeError, ValueError):
+            return {"ms": 0.0, "from": "unknown"}
+
+    def _autotune_settings_for(self, who):
+        """The settings a run of ``who`` works with: those kept in the preferences; an agent's held to its level."""
+        values = autotune.clean(self.prefs.get("autotune"))
+        limits = self._agent_limits
+        if who == "agent" and not limits.free:
+            values = autotune.clean({"step_max": min(values["step_max"], limits.step),
+                                     "total_max": min(values["total_max"], limits.total)}, values)
+        return values
+
+    def _autotune_can(self, mode):
+        """(whether a run could be started now in this mode, why not)."""
+        if self.unit is None or self.status is None:
+            return False, tr("No ECU is connected: autotune works on the tune an ECU runs.")
+        if self._file_shown() is not None:
+            return False, tr("A tune file is on show: autotune works on the tune the ECU runs. Go back to the ECU's "
+                             "tune first.")
+        if self.sending is not None and self.sending["stage"] not in OVER:
+            return False, tr("A tune is being sent, or a sending rehearsed: autotune waits until that is over.")
+        age = self.unit.live.snapshot()[1]
+        if age is None or age > self._stalled_after_s:
+            return False, tr("No live values are coming from the ECU, and autotune works from them.")
+        if self._slot_in_use() is None:
+            return False, tr("The ECU has not said which of its map slots is in use.")
+        if self._autotune_kind() is None:
+            return False, tr("The ECU's tune has no main fuel table in use for autotune to work on.")
+        if self._reading_tune and self.unit_tune is None and self.tune is None \
+                and autotune.clean(self.prefs.get("autotune"))["dead_time"] == "ecu":
+            # a real ECU's settings come some seconds after it connects, and the injectors' dead time is one of them:
+            # a run begun without it would scale the whole pulse, which at idle is nearly three times too much
+            return False, "%s %s" % (said(self._unit_tune_why) or "",
+                                     tr("Autotune takes the injectors' dead time from them: start it again in a moment, "
+                                        "or give the dead time in autotune's settings."))
+        if mode == "apply":
+            can, why = self._live_state()
+            if not can:
+                return False, "%s %s" % (why, tr("\"Propose only\" changes nothing on the ECU and can run."))
+        return True, None
+
+    def _autotune_halt(self, run, why=None):
+        """Stop a run; ``why``, kept for later, says why it stopped by itself."""
+        run.state, run.said = "stopped", why
+        if run.stop is not None:
+            run.stop.set()
+        self._revision += 1
+
+    def autotune_start(self, settings=None, who="page"):
+        """Take the settings given (as autotune_settings does), then start: the stopped run goes on if it is of the
+        same ECU, map slot and table and was started by the same ``who``, else a new run begins. Returns
+        autotune_state(). ValueError, with the reason, where it cannot start."""
+        with self._lock:
+            run = self._autotune
+            if run is not None and run.state == "running":
+                if run.who == who:
+                    return self.autotune_state()
+                raise ValueError(tr("Autotune is running already: stop it first."))
+            if settings:
+                self.autotune_settings(settings, who)
+            chosen = self._autotune_settings_for(who)
+            can, why = self._autotune_can(chosen["mode"])
+            if not can:
+                raise ValueError(why)
+            kind, slot = self._autotune_kind(), self._slot_in_use()
+            try:
+                described = self.table(kind.parameter, fresh=True)      # as the ECU holds it now
+            except IOError as exc:
+                raise ValueError(tr("%s could not be read from the ECU: %s") % (kind.title, said(exc)))
+            if described is None or not described["rows"]:
+                raise ValueError(tr("The ECU's tune has no main fuel table in use for autotune to work on."))
+            now = time.monotonic()
+            if run is not None and run.unit is self.unit and run.slot == slot and run.parameter == kind.parameter \
+                    and run.who == who:
+                run.tuner.settings = chosen
+                run.tuner.table_is(now, described["cells"])             # what was changed meanwhile is the new start
+            else:
+                self._autotune_runs += 1
+                dead, target = self._autotune_dead(chosen), self._autotune_target(kind)
+                try:
+                    shown = self.table(target) if target is not None else None
+                except IOError:
+                    shown = None                # then the live target is all it has to go by
+                channels = catalog.channels(self.compat)
+                numbers = {channel.key: number for number, channel in channels.items()}
+                tuner = autotune.Tuner(described["rows"], described["columns"], described["cells"], chosen,
+                                       dead=dead["ms"], step=1.0 / kind.value_scale,
+                                       target_table=self._autotune_shape(shown),
+                                       load="map" if kind.column_channel == catalog.MAP else "tps")
+                reads = {name: channels[numbers[key]] for name, key in AUTOTUNE_READS if key in numbers}
+                run = self._autotune = _Run(self._autotune_runs, who, self.unit, slot, kind, tuner, dead, target, reads)
+            run.state, run.said, run.checked, run.targeted = "running", None, now, now
+            run.packets = self.unit.live.since(self.unit.live.packets)[0]       # from now on
+            run.stop = threading.Event()
+            run.thread = threading.Thread(target=self._autotune_loop, args=(run, run.stop), name="fttune-autotune",
+                                          daemon=True)
+            run.thread.start()
+            self._revision += 1
+            return self.autotune_state()
+
+    @staticmethod
+    def _autotune_shape(described):
+        return None if described is None or not described["rows"] else \
+            tables_module.Table(None, described["rows"], described["columns"], described["cells"])
+
+    def autotune_stop(self, who="page"):
+        """Stop the run; its record stays (autotune_reset forgets it). Returns autotune_state()."""
+        with self._lock:
+            run = self._autotune
+            if run is not None and run.state == "running":
+                self._autotune_halt(run)
+            return self.autotune_state()
+
+    def autotune_reset(self):
+        """Forget a stopped run. ValueError while it runs."""
+        with self._lock:
+            if self._autotune is not None and self._autotune.state == "running":
+                raise ValueError(tr("Autotune is running: stop it before its run is forgotten."))
+            self._autotune = None
+            self._revision += 1
+            return self.autotune_state()
+
+    def autotune_settings(self, changes, who="page"):
+        """Change some of autotune's settings, checked strictly (ValueError naming the setting): kept in the
+        preferences, and taken by a run at once. Returns autotune_state()."""
+        with self._lock:
+            values = autotune.clean(changes, self.prefs.get("autotune"), strict=True)
+            run = self._autotune
+            if run is not None and run.state == "running" and values["mode"] == "apply" \
+                    and run.tuner.settings["mode"] != "apply":
+                can, why = self._live_state()
+                if not can:
+                    raise ValueError(why)
+            self.prefs.update({"autotune": values})
+            if run is not None:
+                run.tuner.settings = self._autotune_settings_for(run.who)
+            self._revision += 1
+            return self.autotune_state()
+
+    def _autotune_write(self, run, due):
+        """Write cells the run worked out to the ECU's working memory and tell the run what the ECU holds then.
+        A write that fails stops a running run, with the reason; the error is raised all the same."""
+        cells = sorted(due)
+        try:
+            done = self._changing("autotune (agent)" if run.who == "agent" else "autotune",
+                                  lambda live: live.apply(run.parameter, cells, "put", [due[cell] for cell in cells],
+                                                          tag="autotune-%d" % run.number))
+        except (ValueError, IndexError) as exc:
+            if run.state == "running":
+                self._autotune_halt(run, reason(exc))
+            raise ValueError(reason(exc))
+        run.tuner.wrote(time.monotonic(), done["kept_at"])
+
+    def _autotune_same(self, run):
+        if run.unit is not self.unit or run.slot != self._slot_in_use():
+            raise ValueError(tr("The ECU, or the map in use on it, is not the one this run of autotune worked on."))
+
+    def autotune_apply(self, who="page"):
+        """Write the run's proposals now. ValueError where the ECU's tune may not be changed. Returns
+        autotune_state()."""
+        with self._lock:
+            run = self._autotune
+            if run is None:
+                raise ValueError(tr("There is no run of autotune whose proposals could be written."))
+            self._live()
+            self._autotune_same(run)
+            due = run.tuner.plan(time.monotonic(), force=True)
+            if due:
+                self._autotune_write(run, due)
+            return self.autotune_state()
+
+    def autotune_put_back(self, who="page"):
+        """Stop the run, and give every cell it changed what it held when the run began. Returns autotune_state()."""
+        with self._lock:
+            run = self._autotune
+            if run is None:
+                raise ValueError(tr("There is no run of autotune to put back."))
+            self._live()
+            self._autotune_same(run)
+            if run.state == "running":
+                self._autotune_halt(run)
+            back = run.tuner.restore()
+            if back:
+                cells = sorted(back)
+                values = [back[cell] for cell in cells]
+                done = self._changing("autotune (agent)" if who == "agent" else "autotune",
+                                      lambda live: live.apply(run.parameter, cells, "put", values))
+                run.tuner.wrote(time.monotonic(), done["kept_at"], back=True)
+            return self.autotune_state()
+
+    def agent_autotune(self, action, body):
+        """What an agent asks of autotune: "start", "stop", "settings", "apply" or "put_back", with the body the page
+        would send. Everything but stopping needs agents switched on; an agent's run is held to its level; a run a
+        person started and that is running an agent may only stop. Returns autotune_state()."""
+        with self._lock:
+            if action == "stop":
+                return self.autotune_stop(who="agent")
+            if action not in ("start", "settings", "apply", "put_back"):
+                raise ValueError("Autotune has no action called %s." % action)
+            kind = self._autotune_kind()
+            self._agent_may(kind.parameter if kind is not None else None)
+            run = self._autotune
+            if run is not None and run.state == "running" and run.who != "agent":
+                raise ValueError("A person started this run of autotune and it is running: an agent may stop it "
+                                 "(autotune_stop), and nothing else.")
+            body = body if isinstance(body, dict) else {}
+            if action == "start":
+                return self.autotune_start(body.get("settings"), who="agent")
+            if action == "settings":
+                return self.autotune_settings(body, who="agent")
+            if action == "apply":
+                return self.autotune_apply(who="agent")
+            return self.autotune_put_back(who="agent")
+
+    def _autotune_loop(self, run, stop):
+        """The run's thread: twenty times a second, feed it what came, hand it the table, write what it plans."""
+        while not stop.wait(0.05):
+            with self._lock:
+                if self._autotune is not run or run.state != "running":
+                    return
+                if self._scoping or (self.sending is not None and self.sending["stage"] not in OVER):
+                    continue                    # a capture or a sending: nothing else is asked of the ECU meanwhile
+                why = self._autotune_halts(run)
+                if why is None:
+                    try:
+                        why = self._autotune_pass(run)
+                    except ValueError:
+                        pass                    # a write that failed has stopped the run, and said why
+                    except (IOError, TransportError) as exc:
+                        why = reason(exc)       # the table could not be read
+                if why is not None:
+                    self._autotune_halt(run, why)
+                if run.state != "running":
+                    return
+
+    def _autotune_halts(self, run):
+        """Why the run may not go on (kept for later), or None."""
+        if self.unit is not run.unit or self.status is None:
+            return later(lambda: tr("The ECU went away (ignition off, or the cable?)."))
+        age = self.unit.live.snapshot()[1]
+        if age is None or age > self._stalled_after_s:
+            return later(lambda: tr("The ECU stopped sending live values."))
+        if self._slot_in_use() != run.slot:
+            return later(lambda: tr("Another map slot is in use on the ECU now."))
+        if self._file_shown() is not None:
+            return later(lambda: tr("A tune file was opened: autotune works on the tune the ECU runs."))
+        if run.who == "agent" and not self._agent_on:
+            return later(lambda: tr("Agents were switched off, and this run was an agent's."))
+        if run.tuner.settings["mode"] == "apply":
+            can, why = self._live_state()
+            if not can:
+                return why
+        return None
+
+    def _autotune_pass(self, run):
+        """One turn of the run's thread; why it may not go on, or None."""
+        tuner, now = run.tuner, time.monotonic()
+        count, packets = self.unit.live.since(run.packets)
+        run.packets = count
+        for when, raw in packets:
+            tuner.feed(when, {name: channel.value(raw[channel.id]) if channel.id in raw else None
+                              for name, channel in run.channels.items()})
+        if now - run.checked >= 0.5:
+            run.checked = now
+            tuner.settings = self._autotune_settings_for(run.who)
+            if self._table_state(run.kind)["in_use"] is False:
+                return later(lambda: tr("The fuel table autotune worked on is no longer in use in the ECU's tune."))
+            described = self.table(run.parameter)       # as fttune remembers it: changes made here meanwhile
+            if described is not None:
+                tuner.table_is(now, described["cells"])
+        if run.target is not None and now - run.targeted >= 2.0:
+            run.targeted = now
+            kept = self._tables.get((run.slot, run.target))     # what is remembered of it: it is not read for this
+            if kept is not None:
+                tuner.target_table = self._autotune_shape(kept)
+        due = tuner.plan(now)                   # in propose mode: nothing, and the proposals are worked out
+        if due:
+            self._autotune_write(run, due)
+        return None
+
+    def _autotune_now(self, kind, rows, columns):
+        """What the live values are, for when no run is fed them: the engine's place on the table, and no gate."""
+        frame = self.frame()
+        channels = catalog.channels(self.compat) if self.compat is not None else {}
+        numbers = {channel.key: number for number, channel in channels.items()}
+        value = lambda key: frame["values"].get(numbers.get(key))
+        rpm, map_bar, tps = value("RPMIndex"), value("MAPIndex"), value("TPSIndex")
+        load = map_bar if kind is None or kind.column_channel == catalog.MAP else tps
+        at = None
+        if rows and columns and rpm is not None and load is not None:
+            at = [round(v, 3) for v in tables_module.Table(None, rows, columns, None).locate(rpm, load)]
+        return {"rpm": rpm, "load": load, "map": map_bar, "tps": tps, "lam": value("LambdaMF_Index"),
+                "target": value("LambdaTargetIndex"), "target_from": None, "correction": value("LambdaCorrectionIndex"),
+                "error": None, "delay": None, "at": at, "sensed": None, "gate": "idle",
+                "gates": dict.fromkeys(("engine", "rpm", "load", "temp", "lambda", "target", "steady", "follows"))}
+
+    def autotune_state(self, brief=False):
+        """What autotune is doing and has done (the contract between program and page, in the plan): its state,
+        whether it can start, the table and target it works with, its settings, the engine now, and with a run its
+        record. ``brief`` leaves out the cells, the trace and the log."""
+        with self._lock:
+            run = self._autotune
+            settings = run.tuner.settings if run is not None else autotune.clean(self.prefs.get("autotune"))
+            kind = run.kind if run is not None else self._autotune_kind()
+            rows = columns = None
+            if run is not None:
+                rows, columns = run.tuner.rows, run.tuner.columns
+            elif kind is not None:
+                try:
+                    described = self.table(kind.parameter)
+                except IOError:
+                    described = None
+                if described is not None and described["rows"]:
+                    rows, columns = described["rows"], described["columns"]
+            table = None
+            if kind is not None and rows:
+                table = {"parameter": kind.parameter, "title": kind.title, "rows": rows, "columns": columns,
+                         "row_unit": kind.row_unit, "column_unit": kind.column_unit, "value_unit": kind.value_unit,
+                         "decimals": kind.decimals, "load": "map" if kind.column_channel == catalog.MAP else "tps"}
+            target = run.target if run is not None else self._autotune_target(kind)
+            kinds = catalog.tables(self.compat) if self.compat is not None else {}
+            can, why = self._autotune_can(settings["mode"])
+            can_write, why_write = self._live_state()
+            found = {"state": run.state if run is not None else "idle", "can": can, "why": why,
+                     "can_write": can_write, "why_write": why_write, "who": run.who if run is not None else None,
+                     "said": said(run.said) if run is not None else None, "table": table,
+                     "target": {"setting": settings["target"],
+                                "table": {"parameter": target, "title": kinds[target].title} if target in kinds
+                                else None},
+                     "dead_time": run.dead if run is not None else self._autotune_dead(settings),
+                     "settings": dict(settings), "levels": autotune.LEVELS}
+            if run is None:
+                found["now"] = self._autotune_now(kind, rows, columns)
+            elif run.state == "running":
+                found.update(run.tuner.snapshot(time.monotonic(), brief))
+            else:
+                found.update(run.tuner.snapshot(run.tuner.last_event or time.monotonic(), brief, now=time.monotonic()))
+                found["now"] = self._autotune_now(kind, rows, columns)
+            return found
 
     # ---- the unit's own oscilloscope (scope.py) ----------------------------------------------------------------
     # It switches the unit into another mode for the time of a capture: no live values come meanwhile, and
@@ -1560,6 +1960,7 @@ class Session:
                 "watching": [channels[i].describe() for i in self._watched() if i in channels],
                 "standard": sorted(i for i in catalog.STANDARD_BROADCAST if i in channels),
                 "vitals": [by_key[key] for key in catalog.VITALS if key in by_key],
+                "autotune": self._autotune_brief(),
             }
             if self.status is not None:
                 s = self.status
@@ -1573,6 +1974,12 @@ class Session:
                                 "product": _product(tune.product_id), "map_format": tune.compat,
                                 "firmware": model.version_text(tune.firmware_version)}
             return state
+
+    def _autotune_brief(self):
+        run = self._autotune
+        if run is None:
+            return {"state": "idle", "parameter": None, "changed": 0, "who": None}
+        return {"state": run.state, "parameter": run.parameter, "changed": len(run.tuner.restore()), "who": run.who}
 
     def _listed(self, kind, tune):
         use = self._table_state(kind) if tune is not None else None

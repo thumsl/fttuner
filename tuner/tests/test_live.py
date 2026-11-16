@@ -55,6 +55,24 @@ class LiveValuesTest(unittest.TestCase):
         live.broadcast(self.broadcast(0, [1, 2]))
         self.assertEqual(live.snapshot()[0], {})
 
+    def test_packets_since_a_count_come_once_and_in_order(self):
+        import collections
+        live = Live()
+        live.expect(5, [24])
+        self.assertEqual(live.since(0), (0, []))
+        for rpm in (1000, 1100, 1200):
+            live.broadcast(self.broadcast(5, [rpm]))
+        count, packets = live.since(0)
+        self.assertEqual((count, [raw[24] for _, raw in packets]), (3, [1000, 1100, 1200]))
+        self.assertTrue(packets[0][0] <= packets[1][0] <= packets[2][0])
+        self.assertEqual(live.since(count), (3, []))
+        live.broadcast(self.broadcast(5, [1300]))
+        count, packets = live.since(count)
+        self.assertEqual((count, [raw[24] for _, raw in packets]), (4, [1300]))
+        live.recent = collections.deque(live.recent, maxlen=2)          # only so many are kept
+        live.broadcast(self.broadcast(5, [1400]))
+        self.assertEqual([raw[24] for _, raw in live.since(0)[1]], [1300, 1400])
+
     def test_broadcast_shorter_than_the_selection_fills_what_it_has(self):
         live = Live()
         live.expect(5, [0, 1, 24])
@@ -124,10 +142,11 @@ class SimulatedEngineTest(unittest.TestCase):
     @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
     def test_simulated_injection_time_is_what_the_fuel_table_says_at_that_point(self):
         tune = mapfile.MapFile(SAMPLE)
-        engine = demo.Engine(tune)
-        for step in range(400):
+        engine = demo.Engine(tune, closed_loop=False)
+        for step in range(400):                                         # 16 s: the pull through the revs
             values = engine.at(step * 0.04, 0.04)
         fuel = tune.table(42)
+        self.assertGreater(values[catalog.TPS], 1.0)                    # not on the overrun, where the fuel is cut
         self.assertAlmostEqual(values[25], fuel.at(values[catalog.RPM], values[catalog.MAP]), places=6)
         self.assertTrue(fuel.rows[0] <= values[catalog.RPM] <= fuel.rows[-1] * 1.05)
 

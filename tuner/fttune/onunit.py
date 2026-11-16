@@ -177,6 +177,7 @@ class Changes:
         self.settings_doubtful = False      # something went wrong with a block of settings: what the unit holds is to be read again
         self._undo = []         # (parameter, the bytes before that change, how many cells it changed, and for a
         #                         setting (its path, what was listed of the block before)), the latest last
+        self._tag = None        # (tag, index in _undo) of the latest tagged change: one with the same tag joins it
 
     # ---- reading and writing one table -------------------------------------------------------------------
 
@@ -242,6 +243,7 @@ class Changes:
         return {path: entry[1] for listed in self._settings.values() for path, entry in listed.items()}
 
     def _forget(self, parameter):
+        self._tag = None
         self._first.pop(parameter, None)
         self._now.pop(parameter, None)
         self._settings.pop(parameter, None)
@@ -334,7 +336,7 @@ class Changes:
         """The table as it was before the changes made here (or when they were last kept); None if it is unchanged."""
         return tables.decode(self._kind(parameter), self._first[parameter]) if parameter in self._first else None
 
-    def apply(self, parameter, cells, operation, value=None, along=None, check=None):
+    def apply(self, parameter, cells, operation, value=None, along=None, check=None, tag=None):
         """Do one thing to several cells of a table of the ECU (see edit.new_values) and read the result back.
 
         Returns {"cells": how many cells now hold something else, "kept_at": {(row, column): the value each
@@ -343,6 +345,8 @@ class Changes:
         values before anything is sent, and may refuse by raising LiveError. KeyError for a table this
         firmware does not have, IndexError for a cell the table does not have, ValueError for a value the
         unit cannot hold, LiveError when the ECU does not go along. Either every cell is changed or none.
+        With a ``tag``, a change that follows directly on one with the same tag to the same table is one step of
+        undo with it (autotune's many writes of a run are taken back as one).
         """
         kind = self._kind(parameter)
         before = self._current(kind)
@@ -369,7 +373,13 @@ class Changes:
             self._first[parameter] = before
             self._order.append(parameter)
         self._now[parameter] = after
-        self._undo.append((parameter, before, len(changed), None))
+        last = self._undo[-1] if self._undo else None
+        if tag is not None and self._tag == (tag, len(self._undo) - 1) and last[0] == parameter and last[3] is None:
+            # the step keeps the bytes from before the first of them, and counts every cell they changed together
+            self._undo[-1] = (parameter, last[1], len(self._cells(kind, last[1], after)), None)
+        else:
+            self._undo.append((parameter, before, len(changed), None))
+            self._tag = (tag, len(self._undo) - 1) if tag is not None else None
         self._note({"what": "change", "parameter": parameter, "table": english(lambda: kind.title), "operation": operation,
                     "cells": changed})                  # the journal is kept in English, whatever the page is shown in
         return {"cells": len(changed), "kept_at": kept_at, "changed": changed}
@@ -407,6 +417,7 @@ class Changes:
             after[at] = byte
         after = bytes(after)
         self._blocks[parameter] = kind
+        self._tag = None
         try:
             self._send(kind, after)
         except _ReadsBackDifferently as exc:
@@ -451,6 +462,7 @@ class Changes:
         """Take the latest change back on the ECU. Says what it was, or None if there was nothing to take back."""
         if not self._undo:
             return None
+        self._tag = None
         parameter, before, count, setting = self._undo[-1]
         kind = self._kind(parameter)
         now = self._current(kind)                       # LiveError, and forgotten, if it is not what was written last

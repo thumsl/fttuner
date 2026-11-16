@@ -225,6 +225,28 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.changes.apply(FUEL, [(1, 1)], "set", 4.0)                  # from what the unit holds now, it goes on
         self.assertEqual((self.held().cells[1][1], self.held().cells[4][4]), (4.0, 8.0))
 
+    def test_changes_with_one_tag_are_one_step_of_undo(self):
+        original = self.held().cells
+        self.changes.apply(FUEL, [(0, 0)], "set", 3.0, tag="autotune")
+        self.changes.apply(FUEL, [(0, 0), (1, 1)], "put", [3.1, 4.0], tag="autotune")
+        self.changes.apply(FUEL, [(2, 2)], "add", 0.5, tag="autotune")
+        self.assertEqual(self.changes.undo_count, 1)
+        taken = self.changes.undo()
+        self.assertEqual((taken["parameter"], taken["cells"]), (FUEL, 3))           # the cells of all three
+        self.assertEqual(self.held().cells, original)
+        self.assertEqual((self.changes.undo_count, self.changes.changes()), (0, []))
+
+    def test_a_change_between_them_keeps_its_own_step(self):
+        self.changes.apply(FUEL, [(0, 0)], "set", 3.0, tag="autotune")
+        self.changes.apply(FUEL, [(1, 1)], "set", 4.0)
+        self.changes.apply(FUEL, [(2, 2)], "set", 5.0, tag="autotune")
+        self.assertEqual(self.changes.undo_count, 3)
+        self.changes.undo()
+        self.assertEqual((self.held().cells[0][0], self.held().cells[1][1]), (3.0, 4.0))
+        self.changes.apply(SPARK, [(1, 1)], "add", 1.0, tag="autotune")             # another table: a step of its own
+        self.changes.apply(FUEL, [(2, 2)], "set", 5.0, tag="autotune")
+        self.assertEqual(self.changes.undo_count, 4)
+
     def test_ignition_cycled_meanwhile_is_noticed_the_same_way(self):
         self.changes.apply(FUEL, [(0, 0)], "set", 3.0)
         self.device.restart()

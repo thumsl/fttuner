@@ -74,6 +74,13 @@ among them.
 - **Tune files**: *Open tune file…* (⌘O, or drop a `.ftm`). With an ECU connected, the file is shown in place of
   the ECU's tune until you go back. *Save tune file…* (⌘S) downloads the result as a new `.ftm`; the opened
   file is never changed.
+- **Autotune**: the main fuel table as a heat map that fills in as [Autotune](#autotune) corrects it. One layer at a
+  time, keys `1`–`4`: *Changed* (how far this run moved each cell), *Error* (each cell's mean error now),
+  *Coverage* (seconds of readings) and *Table* (the values). Warm is fuel added or lean, cool is fuel removed or
+  rich. A ring marks where the engine is, a dashed ring where the reading on the sensor belongs, a hollow cell a
+  proposal. A row of eight marks says which conditions for learning hold; under the map, lambda against target
+  over the last 30 s. Space starts and stops, `S` opens the settings, Enter writes the proposals. While it runs,
+  the top bar says "Autotune N" on every view.
 - **Live data**: everything the ECU sends, each with its range and the last twelve seconds as a line. The top
   bar's values come first, then starred ones, then the rest. "Add channels" asks the ECU for more than the
   default 47.
@@ -138,6 +145,53 @@ changed it, when, before and after, and engine speed, MAP, throttle, lambda and 
 These limits bound how far a mistake goes. They don't make an agent a tuner: fttune does not check whether a
 mixture or timing is safe for an engine.
 
+### Autotune
+
+Autotune moves the cells of the main fuel table (bank A, by MAP or by TPS, whichever the tune uses) until lambda
+meets its target. It runs inside fttune on every live packet, page open or not, and writes to working memory like
+any change to a table: a whole run is one step of undo, and nothing goes to flash. A person starts it on the
+Autotune view, an agent once agents are switched on. How a reading becomes a correction (`fttune/autotune.py`):
+
+1. The lambda read now was burnt a moment ago (the exhaust's travel and the sensor's delay, at most 2 s), so
+   engine speed, load, target and the ECU's own correction are taken from then.
+2. Nothing is learnt with the engine cold or stopped, in a fuel cut, outside the window set, with the throttle
+   moving or just moved, with lambda outside its limits or no target, or while the engine crosses the table
+   faster than the sensor follows.
+3. The target is the ECU's live one, else its O2 closed loop target table (430 by MAP, 439 by TPS); a fixed
+   lambda in the settings replaces both. The error, `ln((1 + correction/100) × lambda / target)`, counts the
+   ECU's closed-loop correction too.
+4. The four cells around that place share each reading. A cell with enough readings that agree moves by `gain` ×
+   its mean error, at most `step_max` at a time and `total_max` in all, then waits until its new mixture reaches
+   the sensor. Only the pulse above the injector dead time is scaled. With damping, a cell whose corrections
+   reverse has its gain halved.
+5. A cell whose lambda does not answer to two corrections (a misfire, a stuck sensor, a fuel supply at its end)
+   is left alone and marked.
+6. Under boost (above `boost_above`) fuel is only added, and a clearly lean reading adds it at once.
+7. Unvisited cells within two of a measured one follow it by a share (`spread`), so the table keeps its shape.
+
+The table itself is the integral: `gain` is the I of a PID. There is no P or D, because each correction waits
+for the last to reach the sensor.
+
+The settings are on the view, each with its tip; they are kept in `prefs.json` and take effect at once. A level
+(*gentle*, *normal*, *fast*) sets gain, evidence, deadband and step together. Defaults: above 1,200 rpm and
+70 °C, lambda believed from 0.60 to 1.30, 6 % a step and 25 % in all, at most one write a second, boost from
+0.10 bar.
+
+- **Propose only** writes nothing and needs no `--allow-writes`: proposals are hollow cells, and *Apply
+  proposals* (Enter) writes them. **Put back** stops the run and gives every cell it changed what it held before.
+- An agent's run is held to the agent's limits. An agent can stop a person's run but change nothing of it, and
+  switching agents off stops an agent's run.
+- A run stops, and says why, when the ECU goes away, another map slot is selected, a tune file is opened, the
+  table is changed on the ECU's screen, or a write fails. On a real ECU, Start waits until the ECU's settings
+  are read, since the dead time is one of them.
+- On `--demo` the simulated engine's lambda follows its fuel table, with a delay and FuelTech's closed loop, and
+  the sample tune is made somewhat wrong for it, so a run can be watched converging. It measures nothing.
+- Not covered: bank B's table (the closed loop corrects both banks alike, so a run converges through bank A's),
+  the simple-mode fuel tables, ignition, learning the delay, keeping evidence over a restart, cell locks.
+
+For the first run on a real ECU: *Propose only*, the engine warm, a window that leaves idle out (`rpm_min` above
+idle), and a look at the proposals before applying any.
+
 ### Sending a tune file
 
 *Send this tune to the ECU…* sends the open tune file, with its changes, into a map slot that is **not** in
@@ -193,9 +247,11 @@ nor starts or stops a recording.
   screens group it, with what is in use and what is off), `list_features`, `read_feature`, `find_settings`
   (`fresh` re-reads the ECU), `live_values`, `sample_live`, `list_channels`, `watch_channels`, `list_logs`,
   `read_log` (with `cuts`), `log_readings`, `list_ecu_logs`, `fetch_ecu_log`, `edit_status`.
-- **Auto-tune**: `live_on_table` (where on a main table the engine ran in the last seconds, and what lambda,
-  its target and its correction read in each cell) and `log_on_table` (the same from a log), followed by
-  `change_table`.
+- **Auto-tune**: an [Autotune](#autotune) run through `autotune_status` (where it stands, its proposals, why it
+  stopped), `autotune_start`, `autotune_configure`, `autotune_apply`, `autotune_put_back` (these need the agent
+  switched on, like the change tools) and `autotune_stop` (stops any run, and never waits for a host's question).
+  By hand: `live_on_table` (where on a main table the engine ran in the last seconds, and what lambda, its target
+  and its correction read in each cell) and `log_on_table` (the same from a log), followed by `change_table`.
 - **Change** (marked destructive, so a host that asks before such tools will ask): `change_table` (set, add,
   subtract, multiply, interpolate or smooth, by cell or by an rpm and load range), `change_setting`,
   `undo_change`, `put_back_changes`. They do nothing until a person has switched the agent on, and then only
@@ -221,14 +277,16 @@ One FT550 (firmware 5.31, map format 182, three map slots):
 - **15 November 2026**: four logs were read out of its memory from the page, engine stopped (27 KB to 3 MB, 14 to
   57 s each).
 
-Not yet on a real ECU: sending a tune file; the scope; what an ignition cycle does to unsaved changes; stopping
-a log read midway; saving a log file; the agent's log tools; the settings pages and what is "off". Nothing
-fttune showed has been compared with the ECU's own screen. Compare a few live values and one table with it
-before trusting anything.
+Not yet on a real ECU: Autotune; sending a tune file; the scope; what an ignition cycle does to unsaved changes;
+stopping a log read midway; saving a log file; the agent's log tools; the settings pages and what is "off".
+Nothing fttune showed has been compared with the ECU's own screen. Compare a few live values and one table with
+it before trusting anything.
 
 Where nothing more is known, fttune assumes, and these are the assumptions:
 
 - the simulated ECU's behaviour, where nothing says what a real one does;
+- how a FuelTech applies its closed-loop correction to a pulse (to all of it, or to the part above the dead time):
+  Autotune's error rests on it. It is taken from FT Manager's help text on the dead time, not measured;
 - which scope channel is the crank input and which the cam;
 - for about forty tables FT Manager only shows as fields, the units are kept by hand, each noting where on FT
   Manager's screen it came from (`_TABLE_UNITS`, `_TABLE_NAMES` in `fttune/catalog.py`). The pump shot rows
@@ -256,6 +314,7 @@ fttune/tables.py, mapfile.py    tables on the wire and in .ftm files
 fttune/edit.py                  changes to a tune file, the multi-cell tools, undo
 fttune/link.py, unit.py         the USB conversation (framing and USB from ../flasher)
 fttune/onunit.py                changing the tune an ECU runs; the agent's limits
+fttune/autotune.py              Autotune: readings to corrections, no I/O of its own; the session runs it
 fttune/sending.py               sending a tune to an ECU, and rehearsing it
 fttune/logmemory.py             the logs in an ECU's memory
 fttune/demo.py, demolog.py      the simulated ECU and its log memory
@@ -271,9 +330,9 @@ journal/, backups/, logs/, notes/   written while running, per ECU (not in git)
 
 The page's modules: `app.js` (start, routing, the live loop), `core.js`, `i18n.js`, `connection.js`,
 `tables.js`, `pages.js`, `editing.js`, `charts.js`, `dialogs.js`, `menu.js`, `sending.js`, `live.js`,
-`logs.js`, `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`, `tips.js`, and
-for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on two layers,
-the static one behind the moving one, so a frame redraws only needles and digits.
+`autotune.js`, `logs.js`, `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`,
+`tips.js`, and for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on
+two layers, the static one behind the moving one, so a frame redraws only needles and digits.
 
 Bundled, not ours: the Michroma typeface (`web/fonts/`, SIL Open Font License 1.1) and a surface texture from
 Poly Haven (`web/textures/`, CC0). The grid's colour scale is ColorBrewer's "Spectral".

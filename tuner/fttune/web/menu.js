@@ -98,6 +98,17 @@ export function paintMenu() {
     ? t('Write the change into the ECU’s flash, so that it outlasts the ignition ({keys})', { keys })
     : t('Write the {count} changes into the ECU’s flash, so that they outlast the ignition ({keys})', { count, keys });
   $('agent-on').hidden = !(agent && agent.on);
+  // autotune while it runs, on every view: how many cells it changed; a click goes to its screen
+  const tuning = info && info.autotune, pill = $('autotune-on');
+  pill.hidden = !(tuning && tuning.state === 'running');
+  if (!pill.hidden) {
+    const changed = tuning.changed || 0;
+    $('autotune-count').textContent = String(changed);
+    pill.title = tuning.who === 'agent'
+      ? (changed === 1 ? t('An agent’s autotune is running: {count} cell changed. Click to see it', { count: changed }) : t('An agent’s autotune is running: {count} cells changed. Click to see it', { count: changed }))
+      : (changed === 1 ? t('Autotune is running: {count} cell changed. Click to see it', { count: changed }) : t('Autotune is running: {count} cells changed. Click to see it', { count: changed }));
+    pill.setAttribute('aria-label', pill.title);
+  }
   repaintOpen();
 }
 
@@ -204,6 +215,7 @@ export function wireMenu() {
   $('unsaved').addEventListener('click', openChanges);            // what was changed, laid out: not the menu
   $('agent-on').addEventListener('click', () => openAgent());     // its switch and its limits: a click alone stops nothing
   $('save-unit').addEventListener('click', saveToUnit);
+  $('autotune-on').addEventListener('click', () => { window.location.hash = '#autotune'; });
   $('notice-close').addEventListener('click', () => hideNotice());
   $('menu-list').addEventListener('click', (event) => {
     const entry = event.target.closest('[data-act]');

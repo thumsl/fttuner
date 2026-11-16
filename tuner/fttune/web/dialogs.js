@@ -14,13 +14,18 @@ const says = (step, degrees, total, degreesTotal) => t('{step} % (ignition {degr
   { step, degrees, total, degrees_total: degreesTotal });
 const LEVEL_SAYS = { get careful() { return says(5, 1, 25, 5); }, get normal() { return says(15, 3, 60, 10); }, get free() { return t('no limit'); } };
 
-function show(kind, title, body, actions) {
+/** Open the sheet with this content; ``kind`` names what it holds (see ``sheetKind``). */
+export function showSheet(kind, title, body, actions) {
   sheet.kind = kind;
+  $('sheet').dataset.kind = kind;                          // (a sheet may be laid out its own way: see the style sheet)
   $('sheet-title').textContent = title;
   $('sheet-body').innerHTML = body;
   $('sheet-actions').innerHTML = actions;
   $('sheet').hidden = false;
 }
+
+/** What the sheet holds while it is open ("changes", "prefs", "autotune"), else null. */
+export const sheetKind = () => sheet.kind;
 
 export function closeSheet() {
   sheet.kind = null;
@@ -101,7 +106,7 @@ function paintChanges() {
   const back = live
     ? (sheet.sure ? (count === 1 ? t('Put back {count} change on the ECU? Press again', { count }) : t('Put back {count} changes on the ECU? Press again', { count })) : t('Put the ECU back as it was'))
     : (sheet.sure ? (count === 1 ? t('Discard {count} change? Press again', { count }) : t('Discard {count} changes? Press again', { count })) : t('Discard all'));
-  show('changes', !count ? t('No changes') : count === 1 ? t('{count} change not saved', { count }) : t('{count} changes not saved', { count }), body,
+  showSheet('changes', !count ? t('No changes') : count === 1 ? t('{count} change not saved', { count }) : t('{count} changes not saved', { count }), body,
     `<button class="ghost" data-do="close" type="button">${t('Close')}</button>
      <button class="ghost" data-do="undo" type="button"${edit.undo ? '' : ' disabled'}>${t('Undo last')}</button>
      <button class="ghost${sheet.sure ? ' sure' : ''}" data-do="back" type="button"${count ? '' : ' disabled'}>${back}</button>
@@ -126,7 +131,7 @@ export function openPrefs() {
 
 function paintPrefs() {
   const chosen = prefs(), favourites = (chosen.favourites || []).length;
-  show('prefs', t('Preferences'),
+  showSheet('prefs', t('Preferences'),
     `<p class="sheet-lead">${t('Kept by fttune on this computer, also over a restart.')}</p>
      <h3>${t('Language')}</h3>
      <div class="pref"><span><b>${t('Language of the page')}</b><small>${esc(t('System is the language this computer is set to: {language}. FT Manager’s own names and help text come in the same language.', { language: (LANGUAGES.find(([code]) => code === systemLanguage()) || LANGUAGES[0])[1] }))}</small></span>${languages(chosen.language || 'auto')}</div>

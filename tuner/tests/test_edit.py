@@ -239,6 +239,22 @@ class SelectionTest(unittest.TestCase):
             self.draft.apply(42, [(0, 0), (99, 0)], "set", 3.0)
         self.assertEqual(self.draft.changes(), [])
 
+    def test_put_gives_each_cell_its_own_value(self):
+        table = self.tune.table(42)
+        self.assertEqual(edit.new_values(table, [(0, 0), (5, 5), (0, 1)], "put", [3.0, 4.5, 2.25]),
+                         {(0, 0): 3.0, (5, 5): 4.5, (0, 1): 2.25})
+        self.assertEqual(self.draft.apply(42, [(0, 0), (5, 5)], "put", [3.0, 4.5]), 2)
+        self.assertEqual((self.cells()[0][0], self.cells()[5][5], self.cells()[0][1]), (3.0, 4.5, self.before[0][1]))
+
+    def test_put_needs_a_number_for_each_cell(self):
+        table = self.tune.table(42)
+        for cells, values in (([(0, 0), (0, 1)], [3.0]), ([(0, 0)], [3.0, 4.0]), ([(0, 0), (0, 0)], [3.0, 4.0]),
+                              ([(0, 0)], ["much"]), ([(0, 0)], 3.0), ([(0, 0)], None), ([(0, 0)], [True])):
+            with self.assertRaises(ValueError) as caught:
+                edit.new_values(table, cells, "put", values)
+            self.assertIn("one number for each cell", str(caught.exception))
+        self.assertEqual(self.draft.changes(), [])
+
     def test_every_changed_cell_is_listed_as_a_change(self):
         self.draft.apply(42, [(0, 0), (0, 1)], "add", 1)
         self.assertEqual([(c["row"], c["column"]) for c in self.draft.changes()], [(0, 0), (0, 1)])

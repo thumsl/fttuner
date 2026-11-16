@@ -4,7 +4,9 @@ These go through the app's local HTTP interface, because the app is what holds t
 to the ECU. Almost everything here reads. Four tools change the tune the ECU runs (change_table,
 change_setting, undo_change, put_back_changes): only after a person has switched that on in the app,
 only within limits, and only in the ECU's working memory; any table and any setting, unless that person
-kept them to some tables. Nothing here writes the ECU's flash, sends a tune file or selects a map.
+kept them to some tables. Autotune's tools (autotune_start, autotune_apply, autotune_put_back) change the
+main fuel table the same way and under the same switch. Nothing here writes the ECU's flash, sends a tune
+file or selects a map.
 
 The docstrings of the tool methods are what an agent is told about each tool.
 """
@@ -705,6 +707,137 @@ class App:
         saved it), on the ECU, at once. Use it when the engine runs worse than before and it is not clear which change did it."""
         answer = self._ask("/api/agent/revert", {})
         return {"put_back": answer["put_back"], "cells_still_changed": answer["not_kept"]}
+
+    # ---- autotune ----------------------------------------------------------------------------------
+
+    _AUTOTUNE = ("Autotune changes only the main fuel table of bank A (by MAP or by TPS, whichever the tune uses), in "
+                 "the ECU's working memory: the engine runs on it at once. Nothing is saved to the ECU's flash (a "
+                 "person does that on the page), and a whole run is one step of undo (undo_change takes it back). "
+                 "Bank B's fuel table is not changed. On a simulated ECU the engine is made up: what it shows measures "
+                 "nothing.")
+
+    def _autotune(self, answer):
+        """A run of autotune the way the tools hand it over."""
+        table = answer.get("table") or {}
+        row_unit, column_unit = table.get("row_unit"), table.get("column_unit")
+        row_name = row_unit if row_unit and row_unit != column_unit else "row_value"
+        column_name = column_unit if column_unit and column_unit != row_unit else "column_value"
+        found = {"state": answer["state"], "started_by": answer["who"], "stopped_because": answer["said"],
+                 "can_start": answer["can"], "why_it_cannot_start": answer["why"],
+                 "can_write": answer["can_write"], "why_it_cannot_write": answer["why_write"],
+                 "table": {name: table[name] for name in ("parameter", "title", "value_unit", "load")}
+                 if table else None,
+                 "target": answer["target"], "dead_time": answer["dead_time"], "settings": answer["settings"],
+                 "now": answer["now"]}
+        for name in ("seconds", "stats"):
+            if name in answer:
+                found[name] = answer[name]
+        cells = answer.get("cells")
+        if cells and table:
+            rows, columns, kinds = table["rows"], table["columns"], {0: "untouched", 1: "measured", 2: "carried"}
+            place = lambda r, c: {row_name: rows[r], column_name: columns[c], "row": r, "column": c}
+            changed = sorted(((abs(now - base) / base if base else 0.0, r, c)
+                              for r, line in enumerate(cells["now"]) for c, now in enumerate(line)
+                              for base in (cells["base"][r][c],) if now != base), reverse=True)
+            found["changed_most"] = [dict(place(r, c), before=cells["base"][r][c], after=cells["now"][r][c],
+                                          percent=round(100.0 * (cells["now"][r][c] / cells["base"][r][c] - 1), 2)
+                                          if cells["base"][r][c] else None, kind=kinds[cells["kind"][r][c]])
+                                     for _, r, c in changed[:12]]
+            found["proposals"] = [dict(place(r, c), now=cells["now"][r][c], proposed=proposed)
+                                  for r, line in enumerate(cells["proposed"]) for c, proposed in enumerate(line)
+                                  if proposed is not None]
+        if "not_kept" in answer:
+            found["cells_still_changed"] = answer["not_kept"]
+        found["note"] = self._AUTOTUNE
+        return found
+
+    def autotune_status(self):
+        """What autotune is doing: whether it runs (``state``: idle, running or stopped), who started it, why it
+        stopped by itself if it did, the fuel table it works on, its settings, and ``now``: the engine's values,
+        the lambda target used, the error (per cent, positive is lean), the sensor's delay and ``gate``, why
+        readings are or are not learnt from at this moment ("ok" is learning). With a run: ``stats`` (writes,
+        cells changed, mean error of the measured cells when first measured and now), the twelve cells changed
+        most (axis values, before, after, per cent, and whether from their own readings or carried from their
+        neighbours), and the proposals not yet written. ``can_start`` and ``why_it_cannot_start`` say whether
+        autotune_start would work now. ``stats.stuck`` counts cells left alone because two corrections of their own
+        did not move their lambda: look for a misfire, the lambda sensor, or the fuel supply there. Watch this while
+        a run goes on.
+        """
+        return self._autotune(self._ask("/api/autotune"))
+
+    def autotune_start(self, mode=None, level=None, rpm_min=None, rpm_max=None, load_min=None, load_max=None,
+                       temp_min=None, total_max=None, settings=None):
+        """Start autotune: it corrects the main fuel table, cell by cell, from measured lambda against the ECU's
+        lambda target, while the engine runs. Read edit_status and autotune_status first.
+
+        ``mode`` "apply" writes its corrections to the ECU as it learns them (the engine runs on them at once);
+        "propose" writes nothing and only works out what it would write (autotune_apply writes those). ``level``
+        "gentle", "normal" or "fast" sets how hard it corrects. ``rpm_min``, ``rpm_max`` (rpm) and ``load_min``,
+        ``load_max`` (the table's load: bar of MAP or per cent of TPS) are the window outside which no cell is
+        touched; ``temp_min`` (degrees C) the engine temperature below which nothing is learnt; ``total_max`` the
+        most per cent a cell moves in all. ``settings`` takes any other setting (autotune_configure lists them),
+        and None there for rpm_max and the like means no limit. What is given is set, the rest stays as it was.
+
+        It needs a person to have switched agents on in fttune. An agent's run is held to the agent's limits
+        (edit_status): no cell moves more than they allow. A stopped run of yours goes on where it stopped; one a
+        person started is not yours to go on with, and while a person's run is running you may only stop it.
+        Watch autotune_status while it runs, and look at the engine's values; autotune_stop stops it at once.
+        """
+        given = dict(settings or {})
+        for name, value in (("mode", mode), ("level", level), ("rpm_min", rpm_min), ("rpm_max", rpm_max),
+                            ("load_min", load_min), ("load_max", load_max), ("temp_min", temp_min),
+                            ("total_max", total_max)):
+            if value is not None:
+                given[name] = value
+        return self._autotune(self._ask("/api/agent/autotune/start", {"settings": given}))
+
+    def autotune_stop(self):
+        """Stop autotune at once, whoever started it. Nothing it wrote is taken back (autotune_put_back does that,
+        undo_change takes a whole run back); its record stays, for autotune_status. It needs no switch: stopping is
+        always allowed."""
+        return self._autotune(self._ask("/api/agent/autotune/stop", {}))
+
+    def autotune_configure(self, settings):
+        """Change some of autotune's settings, by name: {"setting": value}. A running autotune takes them at once;
+        they are kept for the next run. A setting out of its range is refused, and the refusal names it.
+
+        Where it acts: rpm_min (rpm, 0 to 20000; default 1200), rpm_max (rpm, above rpm_min, or null for no limit),
+        load_min and load_max (the table's load: bar of MAP or per cent of TPS; null for no limit), temp_min (engine
+        temperature, -40 to 150 degrees C; 70), total_max (the most a cell moves in all, 1 to 100 per cent; 25).
+        What counts as a reading: lambda_min (0.4 to 1.0; 0.60) and lambda_max (1.0 to 2.0; 1.30), outside which a
+        reading is not believed; tps_rate_max (1 to 1000 per cent a second; 30), faster than which the throttle is
+        moving; settle_s (0 to 10 s; 1.0), the wait after the throttle moved, a fuel cut or a start; target ("ecu",
+        the ECU's own target, or a fixed lambda from 0.5 to 1.5); dead_time ("ecu", the ECU's injector dead time, or
+        0 to 5 ms). Under boost: boost_above (bar of MAP, or null; 0.10), above which the next two hold;
+        boost_rich_only (true or false; true), fuel is only added there; lean_guard (true or false; true), a clearly
+        lean reading there adds fuel at once; lean_trip (2 to 30 per cent; 8), how lean clearly is. The controller:
+        level ("gentle", "normal", "fast" or "custom"; a level sets the next four), gain (0.05 to 1; 0.5), the share
+        of a cell's error put into it at a time; evidence_s (0.2 to 30 s; 1.0), the readings a cell needs;
+        deadband (0 to 20 per cent; 1.5), a smaller error changes nothing; step_max (0.5 to 25 per cent; 6), the most
+        a cell moves at once; damping (true or false; true), halving a cell's gain when its corrections reverse;
+        spread (0 to 1; 0.5), the share unvisited neighbouring cells follow; write_every_s (0.25 to 30 s; 1.0), at
+        most one write to the ECU in that time; mode ("apply" or "propose"). The sensor's delay: delay_fixed_s (0 to
+        2 s; 0.10) and delay_flow_s (0 to 5 s; 0.12, the exhaust's travel at 1000 rpm and 1 bar absolute); blur_max
+        (0.1 to 2 cells; 0.5), how far the engine may move while the exhaust travels.
+
+        It needs agents switched on, and is refused while a run a person started is running. step_max and
+        total_max of an agent's run are held to the agent's limits whatever is set here.
+        """
+        if not isinstance(settings, dict):
+            raise ToolError("Give the settings by name, as {\"setting\": value}.")
+        return self._autotune(self._ask("/api/agent/autotune/settings", settings))
+
+    def autotune_apply(self):
+        """Write the corrections autotune proposes now (in "propose" mode it works them out and writes nothing until
+        this is called) to the ECU's working memory: the engine runs on them at once. Same switch and limits as
+        autotune_start; refused while a run a person started is running. Look at the engine's values afterwards."""
+        return self._autotune(self._ask("/api/agent/autotune/apply", {}))
+
+    def autotune_put_back(self):
+        """Stop autotune and give every cell its run changed what it held when the run began, on the ECU, at once.
+        Use it when the engine runs worse than before the run. Same switch as autotune_start; refused while a run a
+        person started is running (stop it, or ask the person)."""
+        return self._autotune(self._ask("/api/agent/autotune/put_back", {}))
 
     # ---- logs --------------------------------------------------------------------------------------
 

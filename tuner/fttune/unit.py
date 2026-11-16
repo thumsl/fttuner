@@ -12,6 +12,7 @@ Nothing in this module decides to write: it only knows how a write is asked for 
 What is written, where to and whether at all is decided in sending.py and session.py.
 """
 import collections
+import itertools
 import random
 import threading
 import time
@@ -151,6 +152,17 @@ class Live:
         slot = model.active_map_slot(p.payload)
         with self._lock:
             self.active_slot = slot if slot is not None and slot < 5 else None
+
+    def since(self, packets):
+        """(how many packets have come in all, [(when, raw values by channel number)] of those that came after the
+        first ``packets`` of them, oldest first): at most what is kept. For a reader that takes each packet once."""
+        with self._lock:
+            new = min(self.packets - int(packets), len(self.recent))
+            if new <= 0:
+                return self.packets, []
+            found = list(itertools.islice(reversed(self.recent), new))
+            found.reverse()
+            return self.packets, found
 
     def history(self, seconds):
         """The packets of the last ``seconds``, oldest first: [(seconds ago, raw values by channel number)]."""

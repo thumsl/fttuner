@@ -1,9 +1,12 @@
 """What a person chose once and wants kept: in a small file, so that it outlasts a restart of fttune.
 
-Nothing here is about a tune. The file is the user's own and stays out of the git repository.
+Nothing here is about a tune (autotune's settings say how it works, not what the tune holds). The file is the
+user's own and stays out of the git repository.
 """
 import json
 import os
+
+from . import autotune
 
 DEFAULTS = {
     "show_off": False,          # list and find what is not in use in the tune on show, marked as off
@@ -12,6 +15,7 @@ DEFAULTS = {
     "agent_level": "normal",    # how far an agent may move a cell at a time: careful, normal or free
     "favourites": [],           # the live values kept at the front of the live data page (channel numbers)
     "language": "auto",         # the page's language: en, es or pt; auto is the system's (the browser says which)
+    "autotune": autotune.clean({}),     # autotune's settings (autotune.DEFAULTS), as last set
 }
 _LEVELS = ("careful", "normal", "free")
 _LANGUAGES = ("auto", "en", "es", "pt")
@@ -45,6 +49,9 @@ class Prefs:
             elif name == "language":
                 if value in _LANGUAGES:
                     self.values[name] = value
+            elif name == "autotune":
+                if isinstance(value, dict):
+                    self.values[name] = autotune.clean(value, self.values[name])
             elif name == "favourites":
                 try:
                     self.values[name] = list(dict.fromkeys(int(number) for number in value))[:200]

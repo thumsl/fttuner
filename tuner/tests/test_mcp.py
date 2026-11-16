@@ -28,7 +28,10 @@ ECU_LOGS = ["list_ecu_logs", "fetch_ecu_log"]       # the ECU's own logs: listin
 READING = ["status", "list_tables", "search", "list_features", "read_feature", "list_pages", "read_page", "find_settings", "read_table", "live_values", "sample_live",
            "live_on_table", "list_channels",
            "list_logs", "read_log", "log_readings", "log_on_table"]
-CHANGING = ["change_table", "change_setting", "undo_change", "put_back_changes"]
+CHANGING = ["change_table", "change_setting", "undo_change", "put_back_changes", "autotune_start", "autotune_apply",
+            "autotune_put_back"]
+AUTOTUNE = ["autotune_status", "autotune_start", "autotune_stop", "autotune_configure", "autotune_apply",
+            "autotune_put_back"]
 LOGS = os.path.join(os.path.dirname(TUNER), "installer-payload", "C:", "Fueltech", "Samples")
 
 
@@ -67,7 +70,7 @@ class McpTest(unittest.TestCase):
         tools = self.ask(lambda client: client.list_tools()).tools
         self.assertEqual([tool.name for tool in tools], READING + ECU_LOGS + ["watch_channels", "scope", "scope_window", "edit_status",
                                                                    "change_table", "read_notes", "add_note", "change_setting",
-                                                                   "undo_change", "put_back_changes"])
+                                                                   "undo_change", "put_back_changes"] + AUTOTUNE)
         for tool in tools:
             self.assertGreater(len(tool.description), 80, tool.name)
         marks = {tool.name: tool.annotations for tool in tools}
@@ -79,8 +82,10 @@ class McpTest(unittest.TestCase):
         for name in READING:
             self.assertTrue(tools[name].annotations.read_only_hint, name)
         self.assertTrue(tools["edit_status"].annotations.read_only_hint)
-        asking = tools["watch_channels"].annotations
-        self.assertEqual((asking.read_only_hint, asking.destructive_hint), (False, False))
+        self.assertTrue(tools["autotune_status"].annotations.read_only_hint)
+        for name in ("watch_channels", "autotune_stop", "autotune_configure"):
+            asking = tools[name].annotations
+            self.assertEqual((asking.read_only_hint, asking.destructive_hint), (False, False), name)
 
     def test_tools_that_change_the_engines_tune_are_marked_as_such(self):
         tools = {tool.name: tool for tool in self.ask(lambda client: client.list_tools()).tools}
@@ -95,6 +100,7 @@ class McpTest(unittest.TestCase):
         self.assertIn("switched that on", instructions)
         self.assertIn("cannot save", instructions)
         self.assertIn("read_notes", instructions)
+        self.assertIn("autotune_stop", instructions)
 
     def test_change_is_refused_in_plain_words_until_it_is_switched_on_and_then_made(self):
         deadline = time.monotonic() + 3

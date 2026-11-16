@@ -30,7 +30,10 @@ INSTRUCTIONS = (
     "work only after a person has switched that on in the app, and only within limits (any table and setting, "
     "unless that person kept them to some tables); call edit_status before using them. Their changes are in the "
     "unit's working memory and the engine runs on them at once, so change little at a time and look at the "
-    "live values after every change. Settings that say how the engine is built or wired (trigger, firing "
+    "live values after every change. Autotune (autotune_start, under the same switch) corrects the main fuel "
+    "table from measured lambda while the engine runs, in the same working memory, or only proposes corrections; "
+    "autotune_status shows what it does, and autotune_stop stops it at once, whoever started it. "
+    "Settings that say how the engine is built or wired (trigger, firing "
     "order, outputs, injector and coil types) are changed only when the owner asks for exactly that. fttune "
     "does not see what is changed on the ECU's own screen until it reads the settings again: "
     "find_settings with fresh=true does that. These "
@@ -184,6 +187,36 @@ def build(url=agent.DEFAULT_URL):
     @server.tool(description=_about(agent.App.put_back_changes), annotations=CHANGES)
     async def put_back_changes() -> dict[str, Any]:
         return await answer(app.put_back_changes)
+
+    @server.tool(description=_about(agent.App.autotune_status), annotations=READS)
+    async def autotune_status() -> dict[str, Any]:
+        return await answer(app.autotune_status)
+
+    @server.tool(description=_about(agent.App.autotune_start), annotations=CHANGES)
+    async def autotune_start(mode: Optional[str] = None, level: Optional[str] = None, rpm_min: Optional[float] = None,
+                             rpm_max: Optional[float] = None, load_min: Optional[float] = None,
+                             load_max: Optional[float] = None, temp_min: Optional[float] = None,
+                             total_max: Optional[float] = None,
+                             settings: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        return await answer(app.autotune_start, mode, level, rpm_min, rpm_max, load_min, load_max, temp_min, total_max,
+                            settings)
+
+    # stopping and setting change no cell, and stopping must never wait for a host's question about it
+    @server.tool(description=_about(agent.App.autotune_stop), annotations=ASKS)
+    async def autotune_stop() -> dict[str, Any]:
+        return await answer(app.autotune_stop)
+
+    @server.tool(description=_about(agent.App.autotune_configure), annotations=ASKS)
+    async def autotune_configure(settings: dict[str, Any]) -> dict[str, Any]:
+        return await answer(app.autotune_configure, settings)
+
+    @server.tool(description=_about(agent.App.autotune_apply), annotations=CHANGES)
+    async def autotune_apply() -> dict[str, Any]:
+        return await answer(app.autotune_apply)
+
+    @server.tool(description=_about(agent.App.autotune_put_back), annotations=CHANGES)
+    async def autotune_put_back() -> dict[str, Any]:
+        return await answer(app.autotune_put_back)
 
     return server
 

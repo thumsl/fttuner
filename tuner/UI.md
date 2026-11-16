@@ -113,6 +113,28 @@ A change to the page keeps all of them.
   off (the safe mode), that is said in FT Manager's words: in the head, beside the band, under the pointer. The
   other strips carry the same bands faintly. A log where nothing cut says so and draws no empty strip.
 
+## Autotune
+
+- The fuel table is the centre, drawn as the Tables view draws a table (headings, the engine's row and column,
+  its ring). It fits its window at 32 by 32 cells: the figures go before a cell would need scrolling, the colour
+  stays.
+- One layer at a time (Changed, Error, Coverage, Table; keys 1 to 4). Changed and Error share one diverging ramp,
+  symmetric round nought: warm is fuel added or lean, cool is fuel removed or rich. A cell with nothing to show
+  is the plain surface, never the ramp's middle.
+- A mark means the same on every layer: a ring where the engine is, a dashed ring where the sensor's reading
+  belongs, a fading bright edge on a cell just written, a veil outside the window, a top-right corner mark at a
+  cell's limit, an orange low-left mark where lambda did not answer to two corrections, lighter with a dashed
+  edge when carried from neighbours, hollow for a proposal.
+- The gate row's eight marks keep their places, lit while their condition holds, the one holding learning back
+  ringed. Its sentence, the legend, the line under the map and the cards' rows keep their size; numbers that
+  change several times a second use tabular figures.
+- Start and Stop are one button as wide as the wider word; "Put back" asks once more in place.
+- The settings fit a wide window without scrolling: blocks as cards in two columns, a setting per line (name, ⓘ
+  with its tip, box, unit). Advanced is folded at first and keeps its room folded; in a narrow window the blocks
+  stack.
+- A dead time the ECU does not give is marked in the line of facts (the whole pulse is then scaled), its tip
+  saying to give it in the settings.
+
 ## Looking at a change
 
 One scenario for `tools/shoot.mjs` (`CHROME=/usr/bin/chromium` on Linux), run once: a wide window (about 1512
