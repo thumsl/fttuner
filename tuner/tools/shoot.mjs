@@ -10,6 +10,7 @@
 //   400                                 wait so many ms
 //   {"mouse": "#selector", "clicks": 1, "modifiers": 0}       a real press and release in its middle
 //   {"hover": "#selector"}              the pointer moved to its middle, and nothing pressed
+//   {"wheel": "#selector", "dy": 120, "dx": 0, "at": 0.5}   a turn of the wheel over it (at that share of its width)
 //   {"drag": ["#from", "#to" or [dx, dy]], "hold": ms, "keep": true (do not let go), "release": true (let go only)}
 //   {"key": "v" or "Enter", "modifiers": 0}    one key (Enter, Escape, Tab, Backspace and what can be typed;
 //                                              for arrows dispatch a KeyboardEvent on document.body in an expression)
@@ -77,6 +78,15 @@ try {
         for (let count = 1; count <= (step.clicks || 1); count += 1) {
           for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: point[0], y: point[1], button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: count, modifiers });
         }
+        continue;
+      }
+      if (typeof step === 'object' && step.wheel) {      // {wheel: selector, dy, dx, at: 0.25 (across it, from its left)}: a turn of the wheel there
+        const box = await send('Runtime.evaluate', { expression: `(() => { const e = document.querySelector(${JSON.stringify(step.wheel)}); if (!e) return null; const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })()`, returnByValue: true });
+        const found = box.result.result.value;
+        if (!found) { problems.push('nothing to turn the wheel over: ' + step.wheel); continue; }
+        const x = found[0] + found[2] * (step.at ?? 0.5), y = found[1] + found[3] / 2;
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+        await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: step.dx || 0, deltaY: step.dy || 0 });
         continue;
       }
       if (typeof step === 'object' && step.hover) {      // {hover: selector}: the pointer comes to rest on it

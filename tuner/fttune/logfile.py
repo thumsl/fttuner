@@ -7,6 +7,10 @@ channel's unit, how often each channel was sampled, and the tune that was in the
 Time follows FT Manager: reading number i of a channel sampled every n milliseconds is at
 (i + 1) * n / 1000 seconds, minus the log's "zero" (for a drag run, the launch).
 Tests compare all of this against FuelTech's own loader.
+
+FT Manager keeps what cut the engine as one channel for each cause (the rev limiter, the safe mode, ...), each
+holding the per cent cut while its cause cuts and 0 otherwise. Here they are also seen as one: the cuts, each
+reading with what caused it (CUTS, LogFile.cuts).
 """
 import datetime
 import json
@@ -25,6 +29,7 @@ _LOG_CLASS = "FTManager_Bll.FTDatalogger.DataloggerFile"
 _NOTES = ("Driver", "CarInfo", "Weight", "Track", "TrackTemp", "Comments", "MapInfo", "Temp", "Humidity", "BarPress",
           "AltPress", "DensityAlt", "CorrFactor")
 _fixups = None
+CUTS = "cuts"                           # what the cut channels together are called where a channel's number goes
 
 
 def current_channel_number(number, file_version):
@@ -132,7 +137,9 @@ class LogFile:
         if not isinstance(root, nrbf.Obj) or root.class_name != _LOG_CLASS:
             raise ValueError(tr("%s is not an FT Manager log file (.ftml)") % path)
         self.path = path
-        self.from_ecu = False           # read out of an ECU's log memory here (logmemory.py): set by the Shelf
+        # read out of an ECU's log memory (logmemory.py): a file fttune made says so where FT Manager writes its version,
+        # and the Shelf knows it of the logs it keeps for that
+        self.from_ecu = root.get("SW_Version") == "fttune"
         self.name = os.path.splitext(os.path.basename(path))[0]
         self.file_version = root.get("FileVersion") or 0
         self.software_version = root.get("SW_Version")
@@ -159,6 +166,7 @@ class LogFile:
         self.start_s = min((c.time(0, self.zero_s) for c in sampled), default=0.0)
         self.end_s = max((c.time(len(c.values) - 1, self.zero_s) for c in sampled), default=0.0)
         self.duration_s = self.end_s - self.start_s
+        self._combined = None
 
     @property
     def tune(self):
@@ -176,10 +184,92 @@ class LogFile:
     def channel(self, number):
         return self._by_number.get(number)
 
+    def _cut_readings(self):
+        """The cut channels as one: (the channel they are timed by, or None when the log has none; for each of its
+        readings (per cent, cause), the cause being the number of the cut channel that cut the most then, 0 for none)."""
+        if self._combined is None:
+            cut = [channel for channel in self.channels if channel.kind == "cut" and len(channel.values)]
+            if not cut:
+                self._combined = (None, [])
+            else:
+                clock = min(cut, key=lambda channel: (channel.every_ms, -len(channel.values)))
+                readings = [(0.0, 0)] * len(clock.values)
+                for channel in cut:
+                    same = channel.every_ms == clock.every_ms
+                    for index in range(len(clock.values)):
+                        at = index if same else int(round((index + 1) * clock.every_ms / channel.every_ms)) - 1
+                        value = channel.values[at] if 0 <= at < len(channel.values) else 0.0
+                        if value > readings[index][0]:
+                            readings[index] = (value, channel.id)
+                self._combined = (clock, readings)
+        return self._combined
+
+    def cuts(self, start=None, end=None, points=600):
+        """What cut the engine between two moments, as one series: {"id": "cuts", "label", "unit": "%", "kind": "cuts",
+        "every_ms", "samples", "min", "max", "runs": [[from s, to s, cause, per cent]]}. A run is readings in a row
+        of one cause and one per cent, from the moment of its first to one period after its last. When there are
+        more runs than ``points`` they are thinned by stretches of time, each giving its highest per cent and the
+        cause of it, from its first cut to its last: no cut is lost, however short."""
+        clock, readings = self._cut_readings()
+        answer = {"id": CUTS, "label": tr("Cuts"), "unit": "%", "kind": CUTS, "every_ms": clock.every_ms if clock else 0,
+                  "samples": 0, "min": 0.0, "max": 0.0, "runs": []}
+        if clock is None:
+            return answer
+        first, stop = clock._between(self.zero_s, start, end)
+        step = clock.every_ms / 1000.0
+        runs = []
+        for index in range(first, stop):
+            percent, cause = readings[index]
+            if not percent:
+                continue
+            begins = clock.time(index, self.zero_s)
+            if runs and runs[-1][2] == cause and runs[-1][3] == percent and abs(runs[-1][1] - begins) < step / 2:
+                runs[-1][1] = begins + step
+            else:
+                runs.append([begins, begins + step, cause, percent])
+        slices = max(1, int(points) // 2)
+        if len(runs) > slices:
+            low, high = runs[0][0], runs[-1][1]
+            width = (high - low) / slices or step
+            merged = {}
+            for run in runs:
+                place = min(slices - 1, int((run[0] - low) / width))
+                kept = merged.get(place)
+                if kept is None:
+                    merged[place] = list(run)
+                else:
+                    kept[1] = max(kept[1], run[1])
+                    if run[3] > kept[3]:
+                        kept[2], kept[3] = run[2], run[3]
+            runs = [merged[place] for place in sorted(merged)]
+        answer.update(samples=stop - first, max=max((run[3] for run in runs), default=0.0),
+                      runs=[[round(run[0], 4), round(run[1], 4), run[2], run[3]] for run in runs])
+        return answer
+
+    def cut_summary(self):
+        """For each cause that cut the engine: {"cause" (its cut channel's number), "name" (FT Manager's), "seconds" it
+        cut in all, "first_s" and "last_s" (when it first and last cut), "max" per cent}. Empty when nothing cut."""
+        found = []
+        for channel in self.channels:
+            if channel.kind != "cut":
+                continue
+            cutting = [index for index, value in enumerate(channel.values) if value > 0]
+            if cutting:
+                found.append({"cause": channel.id, "name": channel.label,
+                              "seconds": round(len(cutting) * channel.every_ms / 1000.0, 3),
+                              "first_s": round(channel.time(cutting[0], self.zero_s), 4),
+                              "last_s": round(channel.time(cutting[-1], self.zero_s), 4),
+                              "max": max(channel.values[index] for index in cutting)})
+        return sorted(found, key=lambda cut: (cut["first_s"], cut["cause"]))
+
     def series(self, numbers, start=None, end=None, points=600):
-        """For each channel number: its readings between two moments (seconds on the log's clock), thinned and summed up."""
+        """For each channel number: its readings between two moments (seconds on the log's clock), thinned and summed up.
+        "cuts" in place of a number: the cut channels as one (see cuts)."""
         answer = []
         for number in numbers:
+            if number == CUTS:
+                answer.append(self.cuts(start, end, points))
+                continue
             channel = self.channel(number)
             if channel is None:
                 raise KeyError(number)
@@ -249,7 +339,7 @@ class LogFile:
             "start_s": round(self.start_s, 4), "end_s": round(self.end_s, 4), "duration_s": round(self.duration_s, 4),
             "run": [round(self.run[0], 4), round(self.run[1], 4)],
             "tune": tune.name if tune is not None else None,
-            "notes": self.notes, "from_ecu": self.from_ecu,
+            "notes": self.notes, "from_ecu": self.from_ecu, "cuts": self.cut_summary(),
             "channels_count": len(self.channels),
             "channels": [channel.describe() for channel in self.channels],
         }
@@ -263,7 +353,8 @@ class Shelf:
         self.folder = os.path.abspath(folder) if folder else None
         self.ecu_folder = os.path.abspath(ecu_folder) if ecu_folder else None
         self._keep, self._open, self._lock = keep, [], threading.Lock()      # [(path, when changed, LogFile)]
-        self._keep_added, self._added = keep_added, []                       # [(file name, when, size, LogFile, from an ECU)]
+        # [(file name, when, size, LogFile, from an ECU, the bytes it came as)]
+        self._keep_added, self._added = keep_added, []
 
     def add(self, name, data, ecu=False):
         """Take in a log handed over as bytes (a file picked on the page, or a log read out of a simulated ECU, ``ecu``).
@@ -275,8 +366,8 @@ class Shelf:
         if not name.lower().endswith(".ftml"):
             name += ".ftml"
         log = LogFile(name, data=data)
-        log.from_ecu = bool(ecu)
-        entry = (name, time.time(), len(data), log, bool(ecu))
+        log.from_ecu = log.from_ecu or bool(ecu)
+        entry = (name, time.time(), len(data), log, bool(ecu), bytes(data))
         with self._lock:
             self._added = ([e for e in self._added if e[0] != name] + [entry])[-self._keep_added:]
         return {"file": name, "bytes": len(data), "modified": entry[1], "added": True, "ecu": bool(ecu)}
@@ -306,19 +397,32 @@ class Shelf:
         Logs handed over come first; after them those read out of an ECU and the folder's own, newest first.
         """
         with self._lock:
-            added = [{"file": name, "bytes": size, "modified": when, "added": True, "ecu": ecu}
-                     for name, when, size, _, ecu in reversed(self._added)]
+            added = [{"file": entry[0], "bytes": entry[2], "modified": entry[1], "added": True, "ecu": entry[4]}
+                     for entry in reversed(self._added)]
         taken = {entry["file"] for entry in added}
         found = self._found_in(self.ecu_folder, True, taken)
         found += self._found_in(self.folder, False, taken | {entry["file"] for entry in found})
         return added + sorted(found, key=lambda entry: (-entry["modified"], entry["file"]))
 
-    def _where(self, name):
-        """(the log handed over with this name, or None; else the path of its file). KeyError if there is none."""
+    def data(self, name):
+        """The bytes of the log with this file name, as they are: the file's, or those it was handed over as. KeyError
+        if there is no such log."""
+        entry, path = self._where(name, whole=True)
+        if entry is not None:
+            return entry[5]
+        try:
+            with open(path, "rb") as fh:
+                return fh.read()
+        except OSError:
+            raise KeyError(name)
+
+    def _where(self, name, whole=False):
+        """(the log handed over with this name, or None; else the path of its file). KeyError if there is none.
+        ``whole``: the shelf's whole entry for a log handed over, in place of the log."""
         with self._lock:
             for entry in self._added:
                 if entry[0] == name:
-                    return entry[3], None
+                    return (entry if whole else entry[3]), None
         if not name or os.path.basename(name) != name or not name.lower().endswith(".ftml"):
             raise KeyError(name)
         for folder in (self.ecu_folder, self.folder):
@@ -339,6 +443,6 @@ class Shelf:
                     self._open.append(entry)
                     return entry[2]
             log = LogFile(path)
-            log.from_ecu = os.path.dirname(path) == self.ecu_folder
+            log.from_ecu = log.from_ecu or os.path.dirname(path) == self.ecu_folder
             self._open = [entry for entry in self._open if entry[0] != path][-(self._keep - 1):] + [(path, changed, log)]
             return log

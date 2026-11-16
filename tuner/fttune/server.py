@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from . import catalog, finding, i18n
 from .i18n import said, tr
-from .logfile import Shelf
+from .logfile import CUTS, Shelf
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 LIVE_HZ = 20.0
@@ -66,7 +66,8 @@ def _handler(session, shelf):
             if path == "/api/log":
                 return self._json(log.describe())
             try:
-                numbers = [int(number) for number in one("channels").split(",") if number.strip()]
+                numbers = [CUTS if number.strip() == CUTS else int(number) for number in one("channels").split(",")
+                           if number.strip()]
                 start = float(one("start")) if one("start") else None
                 end = float(one("end")) if one("end") else None
                 points = min(5000, max(2, int(one("points") or 600)))
@@ -86,6 +87,16 @@ def _handler(session, shelf):
                 return self._json({"error": tr("the log has no channel %s") % exc.args[0]}, 404)
             return self._json({"file": one("file"), "start_s": round(log.start_s, 4), "end_s": round(log.end_s, 4),
                                "series": series})
+
+        def _download(self, name, data):
+            """Bytes to be saved as a file of this name."""
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''%s" % quote(name))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _live(self):
             self.send_response(200)
@@ -217,6 +228,15 @@ def _handler(session, shelf):
                 return self._json(dict(session.prefs.values))
             if url.path == "/api/logs":
                 return self._json({"folder": shelf.folder, "ecu_folder": shelf.ecu_folder, "logs": shelf.list()})
+            if url.path == "/api/log/file":                 # a log file as it is, to be saved where a person chooses
+                name = query.get("file", [""])[0]
+                try:
+                    data = shelf.data(name)
+                except KeyError:
+                    return self._json({"error": tr("no such log")}, 404)
+                safe = "".join(ch for ch in os.path.basename(name.replace("\\", "/"))
+                               if ch.isprintable() and ch not in '"/\\:*?<>|')
+                return self._download(safe or "log.ftml", data)
             if url.path in ("/api/log", "/api/log/series", "/api/log/table"):
                 return self._log(url.path, query)
             if url.path == "/api/live":

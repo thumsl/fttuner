@@ -148,12 +148,24 @@ browser cannot reach the ECU through fttune. Programs on this computer can: the 
   change what is off; let an agent change the tune whenever an ECU is connected (otherwise that is off
   at every start); how far an agent moves a cell at a time; the starred live values.
 - **Logs**: FT Manager log files (`.ftml`). Pick one from the folder, use "Open log file…" in the menu,
-  or drop files on the page. Tick channels to stack them over one time axis; drag across to zoom, double-click
-  for the whole log, "The run" for the stretch FT Manager shows first. With an ECU connected the list starts
+  or drop files on the page; "Save log file…" in the menu saves the log on show as the very bytes it is, an
+  `.ftml`. A log opens showing all of it, its channels stacked over one time axis. It is moved about in as a
+  capture of the Scope is: drag a strip to move, scroll to look closer or wider about the pointer (sideways
+  to move), double-click to look closer (with Shift wider), Shift-drag to pick a stretch; `←` `→` (with Shift
+  a whole screen), `+` `−`, `0` for the whole log, Home and End; the same as buttons beside "The run" (the
+  stretch FT Manager shows first). Under the time axis a strip of the whole log (engine speed) frames the part
+  shown: drag the frame, pull its edges, press beside it, scroll on it. What is drawn comes from the whole
+  log's readings at once and finer for the part looked at a moment after it was moved. **Cuts**, at the top
+  of the channels, is everything that cut the engine as one strip: each cause in a hue of its own, a band for
+  as long as it cut with its per cent filled in, the causes that cut named in the strip's head with how long
+  each cut in all; while it is ticked the other strips carry the same bands faintly, and the strip of the whole
+  marks them. A log that is being opened lies under a layer that says how far it is and has Cancel (Escape):
+  the log on show stays until the new one can be shown, and stays if it is cancelled. With an ECU connected the list starts
   with **On the ECU**: the logs the ECU keeps in its own memory, newest first (five, and "Show all"), each with
   its size, its share of the memory and the map it was recorded on. A press reads that log out of the ECU and
-  opens it (see "Reading the logs an ECU keeps"); the line under the title says how far it is and has Stop. A
-  log read out before is marked "already read" and opens at once. "Read newest" (key `R`) reads the newest;
+  opens it (see "Reading the logs an ECU keeps"), under the layer, whose Cancel stops the reading out. A log
+  read out before is marked "already read" and opens at once; one pressed while the tune of the last is still
+  being read is read out next. "Read newest" (key `R`) reads the newest;
   ↻ reads the ECU's list again. "Logs on the ECU…" in the menu leads there.
 - **Dash**: the live values as gauges over the whole window, to leave running on a laptop or a screen in
   the car. Six designs: three plain ones (Sweep, Race, Minimal) and three drawn after instrument clusters
@@ -308,6 +320,18 @@ or stops a recording.
   read and a log is not, and an older harness is told to be built again. A log whose tune is under a tuner's
   password is not read: the tune cannot be. The file says it was made by "fttune" where FT Manager writes its
   own version, and its time is when it was read out.
+- **Looked at early.** Reading the tune of the slot takes long (some 400 requests, and FuelTech's code to
+  start: reckoned from the two logs read out of the real ECU, some 12 s that do not depend on the log's size).
+  Where fttune holds that slot's tune already (the
+  ECU's settings, read when it connected), FuelTech's code makes the log file with it at once and the page
+  opens it, saying quietly that the tune is still being read, with Stop. The tune is then read fresh and the
+  file made again with it, in the first one's place; the page reads the log again where it is, keeping the
+  part looked at. If reading the fresh tune fails or is stopped, the first file stays, and the page, the
+  journal and `fetch_ecu_log` say that it holds the tune as read when the ECU connected, and why.
+- **Stopping.** Cancel on the layer (or Escape), and Stop once the early file is open, end the reading out
+  after the piece of the log it is at; stopped before there is a file, nothing is kept and the log on show
+  stays. FuelTech's code reads the tune in one go: stopped during that, it ends when the tune is read, and the
+  page says "stopping…" until then.
 - **Where it goes.** From a real ECU, into `logs/`, named after the ECU's serial number with the log's number
   and its mark (`550XXXX-log3-1a2b3c4d5e.ftml`), and listed with the log files; every reading out is a line in
   the ECU's journal (which log, how many bytes, how long, how it ended). When FuelTech's code cannot make a
@@ -316,8 +340,15 @@ or stops a recording.
 
 FT Manager checks the ECU's own password, where its owner set one that locks FT Manager, before it offers the
 logs. fttune does not look at that password, here or for the tune. The simulated ECU's log memory is made up
-here, laid out as FuelTech's reading code expects (`fttune/demolog.py` says what is assumed). **None of this
-has run on a real ECU yet.**
+here, laid out as FuelTech's reading code expects and as the one real log seen was (`fttune/demolog.py` says
+what is seen and what is assumed); its engine cuts on the rev limiter now and then.
+
+On a real ECU this has run twice, from the page, one log each time (an FT550, firmware 5.31, map format 182,
+15 November 2026, engine stopped): 365,056 bytes read out in 17.8 s all told, 25.8 s of 78 channels; and
+3,018,496 bytes in 56.5 s, 205 s of 81 channels. FuelTech's code made a file of each. Both were whole pages
+with the marks FuelTech's reading code expects. That was as it was first built: not yet on a real ECU are the
+early file, the layer with Cancel and stopping midway, more than one log in one go, saving a log file, and the
+agent tools. Nothing it showed has been compared with the ECU's own screen.
 
 ## For agents
 
@@ -338,8 +369,11 @@ what lambda or another channel read in each cell: one call, for reacting while d
 the ECU's own memory) and `edit_status`. `watch_channels` only changes which live values the ECU reports.
 `fetch_ecu_log` reads one of the ECU's logs out (the newest unless told which; engine stopped on a real ECU),
 waits for it, and answers with the file and what `read_log` says of it, so that `log_readings` and
-`log_on_table` can follow at once; a log read out before is answered from its file. It is marked as a tool that
-asks and changes nothing.
+`log_on_table` can follow at once; a log read out before is answered from its file. It waits for the file made
+with the tune read fresh, and says which tune the file holds. It is marked as a tool that asks and changes
+nothing. `read_log` gives `cuts`: for each cause that cut the engine, FT Manager's name, how long it cut in all,
+when first and last, and the highest per cent; `log_readings` with the channel `"cuts"` gives every cut of a
+stretch with its cause.
 
 `find_settings` searches every setting of the tune by the words in its name, also the many that no feature
 lists; with `fresh` it has the ECU's settings read again first, which is how a setting changed on the ECU's
@@ -389,9 +423,17 @@ Checked against FuelTech's own code (the DLLs FT Manager ships, run through `../
   erased first page, a page that starts no log), and its `Device.ReadMemory` gives the same bytes. Every log of the simulated ECU, read out and made into a file by FuelTech's converter, reads back here
   as what the simulated ECU recorded (channels, periods, counts, values to the scaling's rounding, the fuel cut
   switch), and so does a log in each of the ten header layouts of map formats 134 to 189. The file FuelTech's
-  `DataloggerFile.Save` writes on dotnet is read by `fttune/logfile.py` unchanged. What is not checked: what
-  a real ECU's log memory holds (the simulated one is ours, made from FuelTech's reading code alone; none has
-  been seen), and whether FT Manager itself opens a log file fttune saved.
+  `DataloggerFile.Save` writes on dotnet is read by `fttune/logfile.py` unchanged, and FuelTech's own loader
+  reads a log file fttune made of the simulated ECU's memory exactly as `fttune/logfile.py` does (channels,
+  periods, counts, lowest, highest, first, last). The cut channel's word (the cause in its high byte, the per
+  cent in its low byte) comes out of FuelTech's converter as that cause's channel holding the per cent. A log
+  saved from the page is byte for byte what fttune was given or holds in its folder, and opens again as the
+  same log. What is not checked: what a real ECU's log memory holds beyond the two logs seen, and whether FT
+  Manager itself opens a log file fttune saved.
+- **Cuts**: the combined strip is fttune's: the cut channels FT Manager keeps one for each cause, read as one.
+  In the first log from the real ECU, safe mode cut 32 readings (up to 90 %) and the burnout rev limiter one
+  (2 %); in the second nothing cut. FT Manager's turbo sample log has its 2-step cut 0.62 s (up to 78 %),
+  which is what fttune counts.
 
 Taken from FuelTech's own files, so right by construction: the names of 1,278 of the 1,350 channels
 and of the menu's features (FT Manager's English texts), which feature each table belongs to (the
@@ -441,8 +483,9 @@ stopped. Later that evening, by the ECU's journal and the tuning agent's reports
 to its flash with the engine running at about 920 rpm and read back the same; one setting (`IdlePID_KD`)
 was changed, read back the same and outlasted a save; and the pump shot table (48) turned out to be kept
 by the ECU in a form of its own, so a write to it is accepted when the changed cells hold what was sent
-to within rounding. That is all that is known from a real ECU. Not yet on one: sending a tune file, the
-oscilloscope, reading its log memory, what an ignition cycle does to changes that were not saved, and
+to within rounding. On 15 November two logs were read out of its
+log memory, one at a time (see "Reading the logs an ECU keeps"). That is all that is known from a real ECU. Not yet on one: sending a tune file, the
+oscilloscope, what an ignition cycle does to changes that were not saved, and
 everything built on 15 November (the pages of settings and their fields, what is "off", the Scope view). Nothing it showed
 has been compared here with the ECU's own screen.
 
@@ -501,7 +544,7 @@ fttune/demo.py                the simulated ECU
 fttune/demolog.py             the simulated ECU's log memory, laid out as FuelTech's reading code expects
 fttune/logmemory.py           the logs in an ECU's own memory: its list, reading one out, FuelTech's code making the file
 fttune/session.py, server.py  what is open; the local web server and its JSON interface
-fttune/nrbf.py, logfile.py    .NET binary format and FT Manager's log files
+fttune/nrbf.py, logfile.py    .NET binary format and FT Manager's log files, the cuts in them as one
 fttune/agent.py, mcp_server.py  the agent tools
 fttune/web/                   the page: plain HTML, CSS and JavaScript modules, no framework, no build step
 fttune/web/lang/              the translations of everything of ours, the page's and the program's: English text -> Spanish, Portuguese
@@ -533,7 +576,8 @@ other setting is yours to change.
 The page's modules: `core.js` (helpers, colours), `i18n.js` (the language, `t()`, the texts of
 `index.html`), `app.js` (start, routing, the loop that paints live values), `connection.js`, `tables.js` (the list and a table), `pages.js` (a page of settings),
 `dialogs.js` (the changes, the preferences, the agent's panel), `charts.js`, `editing.js`, `menu.js`,
-`sending.js`, `live.js`, `scope.js`, `logs.js`, `ecu-logs.js` (the ECU's own logs in the Logs view), `search.js`, and for the dash `dash.js` (the view), `dash-kit.js` (what designs are drawn
+`sending.js`, `live.js`, `scope.js`, `logs.js`, `ecu-logs.js` (the ECU's own logs in the Logs view),
+`timeline.js` (what the Scope and Logs views share for moving about a recording), `search.js`, and for the dash `dash.js` (the view), `dash-kit.js` (what designs are drawn
 with), `dash-designs.js` (the plain designs) and `dash-cars.js` (the three after real clusters). A dash
 design is drawn on two sheets, what never moves behind what moves, so that a frame redraws only hands
 and digits.
@@ -543,7 +587,7 @@ of the car designs, and a photographed surface grain from Poly Haven (`web/textu
 colour scale is ColorBrewer's "Spectral". The photographs the car designs were drawn from are not part
 of this project; nothing of them is in it.
 
-Tests (590; the thirteen for MCP need the second command, and one is skipped everywhere: see the end of the section above):
+Tests (601; the thirteen for MCP need the second command, and one is skipped everywhere: see the end of the section above):
 
 ```sh
 /usr/bin/python3 -I -B -m unittest discover -s tests -t .

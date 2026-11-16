@@ -12,6 +12,10 @@ the tune of the map slot the log names (read from the ECU by FuelTech's own Devi
 settings), and FuelTech's own DataloggerFile.Save writes the log file: a harness operation (log_from_memory) does
 what FT Manager's log dialog does. A log holds no clock time; the file's time is when it was read out.
 
+Reading the tune of the slot takes long (some 400 requests, and FuelTech's code to start). Where the session holds that
+slot's tune already (the ECU's settings, read when it connected), the log file is made with it at once, so that it can
+be looked at, and made again with the tune read fresh, which takes its place.
+
 Nothing here writes to the ECU: its log memory is never erased, and a recording is never started or stopped.
 
 What is said here is kept for later (i18n.later): a fetch runs in a thread of its own and is told on the page later.
@@ -218,16 +222,24 @@ class Logbook:
             except (TypeError, ValueError):
                 raise LogError(tr("Logs are named by their numbers."))
             self._stop = threading.Event()
+            # "file": the newest log file made; "early": it holds the tune read when the ECU connected and is being made
+            # again with the tune read fresh; "tune": which of the two the file holds ("connected" or "fresh");
+            # "stopping": it was told to stop, and does after what it is at (a piece of the log, or the whole tune)
             self.fetching = {"logs": wanted or [], "log": None, "name": None, "stage": "listing", "done": 0, "total": 0,
-                             "problem": None, "files": [], "file": None, "who": who, "simulated": session.source != "usb"}
+                             "problem": None, "files": [], "file": None, "early": False, "tune": None, "stopping": False,
+                             "who": who, "simulated": session.source != "usb"}
             first = self.state()
         threading.Thread(target=self._run, args=(unit, status, unit.status_payload, wanted, who, self._stop),
                          name="fttune-logs", daemon=True).start()
         return first
 
     def stop(self):
-        """Stop the reading out after the piece it is at; what was read of the log it is at is thrown away."""
+        """Stop the reading out after the piece it is at; what was read of the log it is at is thrown away. The tune is
+        read by FuelTech's code in one go: stopped during that, it ends when the tune is read."""
         self._stop.set()
+        with self.session._lock:
+            if self.busy():
+                self.fetching["stopping"] = True
         return self.state()
 
     def close(self):
@@ -277,23 +289,32 @@ class Logbook:
                 slot = slot_of(raw)
                 if not 0 <= slot < 5:
                     raise LogError(later(lambda slot=slot: tr("the log names map slot %d, which no ECU has") % (slot + 1)))
-                self._tell(stop, stage="reading the tune", slot=slot + 1)
+                mark, name = mark_of(raw[:PAGE], len(raw)), "Log %d" % number
+                held = self._held_tune(unit, slot) if slot not in tunes else None
+                if held is not None:                    # a file to look at now, with the tune read when the ECU connected
+                    self._tell(stop, stage="decoding", slot=slot + 1)
+                    early = self._made(raw, compat, held, name, start, end, slot)
+                    if stopper():                       # stopped before there was anything to look at: nothing is kept
+                        raise Stopped(stopper())
+                    current["early"] = self._keep(number, mark, early)
+                    self._tell(stop, stage="reading the tune", file=current["early"], early=True, tune="connected")
+                else:
+                    self._tell(stop, stage="reading the tune", slot=slot + 1)
                 if slot not in tunes:
                     tunes[slot] = self._tune(unit, status_payload, slot)
+                    if stopper():
+                        raise Stopped(stopper())
                 self._tell(stop, stage="decoding")
-                data, told = decode(raw, compat, tunes[slot], "Log %d" % number, start, end)
-                if told.get("slot") != slot:            # FuelTech's converter is the one that knows
-                    raise LogError(later(lambda slots=(told.get("slot", -1) + 1, slot + 1):
-                                         tr("FuelTech's code says the log was recorded on map slot %d, not %d") % slots))
+                data = self._made(raw, compat, tunes[slot], name, start, end, slot)
                 if stopper():
                     raise Stopped(stopper())
-                file = self._keep(number, mark_of(raw[:PAGE], len(raw)), data)
+                file = self._keep(number, mark, data)   # in the early one's place, if there was one
                 self._journal(who, number, current, "read out to %s" % file)
                 done += end - start
                 with session._lock:
                     if self.fetching is not None and self._stop is stop:
                         self.fetching["files"] = self.fetching["files"] + [file]
-                        self.fetching.update(file=file, done=done)
+                        self.fetching.update(file=file, done=done, early=False, tune="fresh")
                 current = None
             outcome, problem = "done", None
         except Stopped as exc:
@@ -302,19 +323,50 @@ class Logbook:
                                                        % said(detail).rstrip("."))
         except (LogError, sending.SendError, IOError, Refused) as exc:
             outcome, problem = "failed", later(lambda detail=reason(exc): said(detail).rstrip(".") + ".")
-            if current is not None and current.get("raw") is not None and isinstance(exc, LogError):
+            if current is not None and current.get("raw") is not None and isinstance(exc, LogError) \
+                    and not current.get("early"):
                 kept = self._keep_raw(current["log"], current["raw"])      # never seen from a real ECU before: worth keeping
                 if kept:
                     problem = later(lambda detail=reason(exc), kept=kept: tr("%s. What the ECU gave is kept in %s.")
                                     % (said(detail).rstrip("."), kept))
         except Exception as exc:                # anything else: it ends all the same, or it would stay "busy" for good
             outcome, problem = "failed", "%s: %s" % (type(exc).__name__, exc)
+        if current is not None and current.get("early"):
+            # the file made early stays, and says which tune it holds
+            early, why = current["early"], problem
+            problem = later(lambda why=why, early=early: tr("%s holds the tune as the ECU's settings were read when it "
+                                                            "connected; reading it again %s") % (
+                early, (tr("failed: %s") % said(why).rstrip(".") + ".") if why else tr("was stopped.")))
+            with session._lock:
+                if self.fetching is not None and self._stop is stop:
+                    self.fetching["files"] = self.fetching["files"] + [early]
+                    self.fetching.update(file=early, early=False, tune="connected")
         if current is not None:
             self._journal(who, current["log"], current, english(lambda: said(problem)) if problem else outcome)
         with session._lock:
             if self.fetching is not None and self._stop is stop:
                 self.fetching.update(stage=outcome, problem=problem)
             session._revision += 1
+
+    def _held_tune(self, unit, slot):
+        """The bytes of the tune file of this map slot as the session holds it already (the ECU's settings, read by
+        FuelTech's code after it connected), or None."""
+        session = self.session
+        with session._lock:
+            if session.unit is unit and session.unit_tune is not None and session._unit_tune_of == (unit, slot):
+                tune = session.unit_tune
+            else:
+                return None
+        return edit.saved(tune)
+
+    @staticmethod
+    def _made(raw, compat, tune, name, start, end, slot):
+        """The log file FuelTech's code makes of a log with this tune; LogError where its converter names another slot."""
+        data, told = decode(raw, compat, tune, name, start, end)
+        if told.get("slot") != slot:                    # FuelTech's converter is the one that knows
+            raise LogError(later(lambda slots=(told.get("slot", -1) + 1, slot + 1):
+                                 tr("FuelTech's code says the log was recorded on map slot %d, not %d") % slots))
+        return data
 
     def _tune(self, unit, status_payload, slot):
         """The bytes of the tune file of one map slot of the ECU, read by FuelTech's own code (see sending.read_tune)."""

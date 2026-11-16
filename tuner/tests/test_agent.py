@@ -379,6 +379,10 @@ class EcuLogsTest(Served):
         fetched = self.app.fetch_ecu_log()
         self.assertEqual((fetched["file"], fetched["read_before"]), ("Simulated ECU, log 3.ftml", False))
         self.assertEqual(fetched["read_log"]["tune"], "VQ35DE 60-2")
+        self.assertIn("read from the ECU just now", fetched["tune"])
+        self.assertEqual([cut["cause"] for cut in fetched["read_log"]["cuts"]], [7002])      # the rev limiter
+        runs = self.app.log_readings(fetched["file"], ["cuts"])["channels"][0]["runs"]
+        self.assertTrue(runs and all(run[2] == 7002 for run in runs))
         self.assertIn(24, [channel["channel"] for channel in fetched["read_log"]["channels"]])
         found = self.app.log_on_table(fetched["file"], 42, 231)
         self.assertGreater(found["readings"], 100)

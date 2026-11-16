@@ -736,7 +736,9 @@ class App:
         Times are seconds on the log's own clock. Zero is where FT Manager puts it (for a drag run, the
         launch), so a log usually starts at a negative time. ``run`` is the stretch FT Manager shows first.
         Channel kinds: analog is a measured value; digital, cut and gear are switches and states (0 or 1,
-        or a gear number).
+        or a gear number). ``cuts`` says what cut the engine, if anything did: for each cause (FT Manager's name and
+        its cut channel's number) how long it cut in all, when it first and last cut, and its highest per cent.
+        log_readings with the channel "cuts" gives every cut of a stretch as [from s, to s, cause, per cent].
         """
         summary = self._log("/api/log?file=%s" % urllib.parse.quote(file), file)
         return {
@@ -744,6 +746,7 @@ class App:
             "firmware": summary["firmware"], "tune": summary["tune"], "notes": summary["notes"],
             "starts_at_s": summary["start_s"], "ends_at_s": summary["end_s"], "duration_s": summary["duration_s"],
             "run": {"from_s": summary["run"][0], "to_s": summary["run"][1]},
+            "cuts": summary.get("cuts", []),
             "channels": [{"channel": c["id"], "name": c["label"], "unit": c["unit"], "kind": c["kind"],
                           "every_ms": c["every_ms"], "samples": c["samples"], "min": c["min"], "max": c["max"]}
                          for c in summary["channels"] if c["samples"]],
@@ -756,9 +759,10 @@ class App:
         Per channel: how many readings the stretch holds, their lowest, highest and mean (worked out from
         all of them), and the readings themselves thinned to at most ``points`` (2,000 at most). Every
         reading returned is a real one with its time; the thinning keeps the lowest and the highest of each
-        slice of time, so peaks survive. Ask for a short stretch to get every reading.
+        slice of time, so peaks survive. Ask for a short stretch to get every reading. "cuts" in place of a
+        channel number gives what cut the engine as ``runs``: [from s, to s, cause (its cut channel), per cent].
         """
-        wanted = ",".join(str(int(number)) for number in channels)
+        wanted = ",".join("cuts" if str(number).strip().lower() == "cuts" else str(int(number)) for number in channels)
         if not wanted:
             raise ToolError("Name at least one channel number; read_log lists them.")
         query = "/api/log/series?file=%s&channels=%s&points=%d" % (urllib.parse.quote(file), wanted,
@@ -769,7 +773,7 @@ class App:
         answer = self._log(query, file)
         return {"file": answer["file"], "log_starts_at_s": answer["start_s"], "log_ends_at_s": answer["end_s"],
                 "channels": [dict({"channel": s["id"], "name": s["label"], "unit": s["unit"], "samples": s["samples"]},
-                                  **{key: s[key] for key in ("min", "max", "mean", "seconds", "values") if key in s})
+                                  **{key: s[key] for key in ("min", "max", "mean", "seconds", "values", "runs") if key in s})
                              for s in answer["series"]]}
 
     def log_on_table(self, file, parameter, channel, start=None, end=None):
@@ -812,9 +816,10 @@ class App:
         fttune asks the ECU for the log's bytes (thousands of requests: seconds to minutes) and FuelTech's own code
         makes the log file of them, with the tune of the map slot the log was recorded on, read from the ECU too.
         On a real ECU the engine has to be stopped for it. The log carries no clock time: its "recorded" is when it
-        was read out. A log read out before is not read again: its file is answered. If it takes longer than this
-        tool waits, it says how far it is: call it again with the same log to wait on. Nothing is written to the
-        ECU; its log memory is not erased.
+        was read out. ``tune`` says which tune the file holds: normally the slot's, read just now; if reading that
+        failed, the one read when the ECU connected, and why. A log read out before is not read again: its file is
+        answered. If it takes longer than this tool waits, it says how far it is: call it again with the same log to
+        wait on. Nothing is written to the ECU; its log memory is not erased.
         """
         listed = self._ask("/api/unit/logs", timeout_s=60.0)["logs"]
         if not listed:
@@ -832,6 +837,10 @@ class App:
         while fetching["stage"] not in _OVER and time.monotonic() < until:
             time.sleep(0.5)
             fetching = self._ask("/api/unit/logs/fetching")["fetching"] or {"stage": "failed", "problem": "it is gone"}
+        if fetching["stage"] in ("failed", "stopped") and fetching.get("file") and fetching.get("tune") == "connected":
+            # the log is there, made with the tune as read when the ECU connected; reading that tune again did not end well
+            return {"file": fetching["file"], "log": number, "read_before": False, "tune": fetching.get("problem"),
+                    "read_log": self.read_log(fetching["file"])}
         if fetching["stage"] == "failed":
             raise ToolError("Log %d could not be read out: %s" % (number, fetching.get("problem") or "no reason given"))
         if fetching["stage"] == "stopped":
@@ -841,4 +850,6 @@ class App:
                     "kilobytes_read": round(fetching["done"] / 1024.0, 1),
                     "kilobytes_in_all": round(fetching["total"] / 1024.0, 1),
                     "note": "Still being read out. Call fetch_ecu_log again with log=%d to wait for it." % number}
-        return {"file": fetching["file"], "log": number, "read_before": False, "read_log": self.read_log(fetching["file"])}
+        return {"file": fetching["file"], "log": number, "read_before": False,
+                "tune": "the tune of the map slot the log was recorded on, read from the ECU just now",
+                "read_log": self.read_log(fetching["file"])}

@@ -5,7 +5,7 @@ import { $, api, app, MAC, withLanguage } from './core.js';
 import { t } from './i18n.js';
 import { refresh } from './connection.js';
 import { afterEdit, sendEdit, undoEdit } from './editing.js';
-import { addLogFiles } from './logs.js';
+import { addLogFiles, logs, saveLog } from './logs.js';
 import { openSend, resumeSend } from './sending.js';
 import { openAgent, openChanges, openPrefs, repaintOpen } from './dialogs.js';
 
@@ -47,7 +47,7 @@ export function paintMenu() {
   // live: what is on show is the ECU's own tune, and a change goes to the ECU as it is made. Then there is no
   // file to save or check; the changes are saved to the ECU (its flash), or the ECU is put back.
   const live = Boolean(edit.live), agent = info ? info.agent : null, there = Boolean(info && info.connected);
-  const usable = { 'open-tune': true, 'open-log': true, save: some && !live, check: some && !live, keep: some && live, changes: changes > 0,
+  const usable = { 'open-tune': true, 'open-log': true, 'save-log': app.view === 'logs' && Boolean(logs.file), save: some && !live, check: some && !live, keep: some && live, changes: changes > 0,
     undo: edit.can && edit.undo > 0, discard: some, 'close-tune': Boolean(info && info.viewing), send: Boolean(info && info.send),
     agent: Boolean(agent && there), 'ecu-logs': there, prefs: true };
   for (const entry of $('menu-list').querySelectorAll('[data-act]')) {
@@ -179,6 +179,7 @@ export async function menuAct(what) {
   openMenu(false);
   if (what === 'open-tune') $('tune-file').click();
   else if (what === 'open-log') $('log-file').click();
+  else if (what === 'save-log') saveLog();
   else if (what === 'save') saveTune();
   else if (what === 'keep') await saveToUnit();
   else if (what === 'changes') openChanges();

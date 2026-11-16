@@ -5,12 +5,17 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
 from unittest import mock
 
 from fttune import catalog, demo, demolog, edit, logfile, logmemory, mapfile, sending
 from fttune.link import Link, READ_MEMORY
+from fttune.server import serve
 from fttune.session import Session
 from fttune.unit import Refused, Stopped, Unit
 from ftflash import model
@@ -183,6 +188,11 @@ def _recorded_matches(test, log, recorded, compat):
     test.assertEqual(cut.kind, "digital")
     test.assertEqual(list(cut.values), [1.0 if word & demolog.CUT_OFF else 0.0 for word in recorded["switches"]])
     test.assertGreater(sum(cut.values), 0)
+    # the rev limiter: the cut channel's word is the cause in its high byte and the per cent in its low byte
+    limiter = log.channel(7000 + demolog.REV_LIMITER)
+    expected = [float(word & 0xFF) if word >> 8 == demolog.REV_LIMITER else 0.0 for word in recorded["cuts"]]
+    test.assertEqual((limiter.kind, list(limiter.values)), ("cut", expected))
+    test.assertEqual([cut["cause"] for cut in log.cut_summary()], [limiter.id] if any(expected) else [])
 
 
 @unittest.skipUnless(HARNESS, "FuelTech's code cannot be run here (dotnet and the built harness)")
@@ -407,6 +417,190 @@ class AgainstFueltechsCodeTest(unittest.TestCase):
             self.assertNotIn("exception", answer, compat)
             self.assertEqual((answer["result"]["saved"], answer["result"]["slot"]), (True, 1), compat)
             _recorded_matches(self, logfile.LogFile(os.path.join(folder, "%d.ftml" % compat)), made[compat], compat)
+
+
+@unittest.skipUnless(HARNESS, "FuelTech's code cannot be run here (dotnet and the built harness)")
+class CutsAndSavingTest(unittest.TestCase):
+    """A log read out of the simulated ECU: what cut its engine, as one; saved as it is, and opened again."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.mkdtemp(prefix="fttune-test-")
+        cls.session = Session(ecu_logs=cls.folder)
+        cls.session.open_demo(SAMPLE)
+        cls.session.demo.memory_delay_s = 0
+        cls.server = serve(cls.session, port=0)
+        cls.base = "http://127.0.0.1:%d" % cls.server.server_address[1]
+        wait_for(lambda: cls.session.frame()["slot"] is not None)
+        cls.session.fetch_ecu_logs([1])
+        deadline = time.monotonic() + 120
+        while cls.session.logbook.busy() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        cls.file = cls.session.state()["ecu_logs"]["file"]
+        cls.recorded = cls.session.demo.log_memory.logs[0]["recorded"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.session.close()
+        shutil.rmtree(cls.folder, True)
+
+    def get(self, path):
+        with urllib.request.urlopen(self.base + path, timeout=30) as reply:
+            return reply.read(), reply.headers
+
+    def test_what_cut_is_summed_up_by_cause(self):
+        log = self.session.shelf.open(self.file)
+        cutting = [word & 0xFF for word in self.recorded["cuts"] if word]
+        self.assertTrue(cutting)
+        summary, = log.describe()["cuts"]
+        self.assertEqual((summary["cause"], summary["name"]), (7002, "Ign Cut - Rev limiter"))
+        self.assertAlmostEqual(summary["seconds"], len(cutting) * demolog.CUT_EVERY_MS / 1000.0)
+        self.assertEqual(summary["max"], max(cutting))
+
+    def test_the_cuts_come_as_one_series_and_thinning_loses_none(self):
+        log = self.session.shelf.open(self.file)
+        whole = log.cuts(points=100000)
+        step = demolog.CUT_EVERY_MS / 1000.0
+        cut_for = sum(run[1] - run[0] for run in whole["runs"])
+        self.assertAlmostEqual(cut_for, sum(1 for word in self.recorded["cuts"] if word) * step, places=3)
+        self.assertEqual({run[2] for run in whole["runs"]}, {7002})
+        few = log.cuts(points=4)                        # two stretches: each keeps its highest and when it cut
+        self.assertLessEqual(len(few["runs"]), 2)
+        self.assertEqual(max(run[3] for run in few["runs"]), whole["max"])
+        self.assertEqual((few["runs"][0][0], few["runs"][-1][1]), (whole["runs"][0][0], whole["runs"][-1][1]))
+        body, _ = self.get("/api/log/series?file=%s&channels=cuts,24&points=50" % urllib.parse.quote(self.file))
+        cuts, speed = json.loads(body)["series"]
+        self.assertEqual((cuts["id"], cuts["kind"], speed["id"]), ("cuts", "cuts", 24))
+        self.assertTrue(cuts["runs"])
+
+    def test_a_log_is_saved_as_the_very_bytes_and_opens_again_as_the_same_log(self):
+        body, headers = self.get("/api/log/file?file=%s" % urllib.parse.quote(self.file))
+        self.assertEqual(body, self.session.shelf.data(self.file))
+        self.assertIn("attachment", headers["Content-Disposition"])
+        self.assertIn(urllib.parse.quote(self.file), headers["Content-Disposition"])
+        again = logfile.Shelf(None)
+        again.add("saved.ftml", body)
+        first, second = self.session.shelf.open(self.file), again.open("saved.ftml")
+        self.assertEqual([(c.id, c.every_ms, list(c.values)) for c in first.channels],
+                         [(c.id, c.every_ms, list(c.values)) for c in second.channels])
+        self.assertEqual(again.data("saved.ftml"), body)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.get("/api/log/file?file=nothing.ftml")
+
+    def test_a_file_of_the_folder_is_saved_as_it_is_there(self):
+        folder = tempfile.mkdtemp(prefix="fttune-test-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        data = self.session.shelf.data(self.file)
+        with open(os.path.join(folder, "kept.ftml"), "wb") as fh:
+            fh.write(data)
+        self.assertEqual(logfile.Shelf(folder).data("kept.ftml"), data)
+
+    def test_fueltechs_own_loader_reads_the_file_as_fttune_does(self):
+        folder = tempfile.mkdtemp(prefix="fttune-test-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "ours.ftml")
+        with open(path, "wb") as fh:
+            fh.write(self.session.shelf.data(self.file))
+        theirs = sending.harness().run([{"op": "log_summary", "path": path}])[0]
+        self.assertNotIn("exception", theirs)
+        theirs, mine = theirs["result"], logfile.LogFile(path)
+        self.assertEqual((mine.software_version, mine.ecu, mine.tune.name), (theirs["sw_version"], theirs["ecu_info"],
+                                                                             theirs["map_name"]))
+        self.assertEqual(mine.recorded.strftime("%Y-%m-%d %H:%M:%S"), theirs["date_session"])
+        self.assertEqual(len(mine.channels), len(theirs["channels"]))
+        for ours, their in zip(mine.channels, theirs["channels"]):
+            self.assertEqual((ours.id, ours.every_ms, len(ours.values), ours.kind),
+                             (their["type"], their["sample_rate"], their["count"],
+                              ["analog", "digital", "cut", "gear"][their["kind"]]))
+            if their["count"]:
+                self.assertEqual((min(ours.values), max(ours.values), ours.values[0], ours.values[-1]),
+                                 (their["min"], their["max"], their["first"], their["last"]))
+
+
+@unittest.skipUnless(HARNESS, "FuelTech's code cannot be run here (dotnet and the built harness)")
+class EarlyFileTest(unittest.TestCase):
+    """Where the session holds the slot's tune already, the log file is there before the tune is read again."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix="fttune-test-")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.session = Session(ecu_logs=self.folder, settings_from_unit=True)
+        self.addCleanup(self.session.close)
+        self.session.open_demo(SAMPLE)
+        self.session.demo.memory_delay_s = 0
+        self.assertTrue(wait_for(lambda: self.session.unit_tune is not None, 60))
+        self.gate, self.asked = threading.Event(), threading.Event()
+        reading = self.session.logbook._tune
+
+        def held_back(unit, payload, slot):              # the fresh reading of the tune waits for the test
+            self.asked.set()
+            self.gate.wait(60)
+            return self.fresh(reading, unit, payload, slot)
+        self.fresh = lambda reading, unit, payload, slot: reading(unit, payload, slot)
+        self.session.logbook._tune = held_back
+
+    def state(self):
+        return self.session.state()["ecu_logs"]
+
+    def wait(self):
+        deadline = time.monotonic() + 120
+        while self.session.logbook.busy() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return self.state()
+
+    def early(self):
+        self.session.fetch_ecu_logs([3])
+        self.assertTrue(self.asked.wait(60))
+        early = self.state()
+        self.assertEqual((early["stage"], early["early"], early["tune"]), ("reading the tune", True, "connected"), early)
+        self.assertTrue(self.session.shelf.has(early["file"]))
+        return early
+
+    def test_the_early_file_is_there_first_and_the_fresh_one_takes_its_place(self):
+        early = self.early()
+        before = self.session.shelf.data(early["file"])
+        self.gate.set()
+        done = self.wait()
+        self.assertEqual((done["stage"], done["file"], done["early"], done["tune"]), ("done", early["file"], False, "fresh"))
+        self.assertEqual(done["files"], [early["file"]])
+        log = self.session.shelf.open(done["file"])
+        _recorded_matches(self, log, self.session.demo.log_memory.logs[2]["recorded"], 172)
+        self.assertNotEqual(self.session.shelf.data(done["file"]), before)          # made again, later, by itself
+
+    def test_a_fresh_tune_that_cannot_be_read_leaves_the_early_file_and_says_so(self):
+        def fails(reading, unit, payload, slot):
+            raise logmemory.LogError("the tune could not be read")
+        self.fresh = fails
+        early = self.early()
+        self.gate.set()
+        failed = self.wait()
+        self.assertEqual((failed["stage"], failed["file"], failed["tune"]), ("failed", early["file"], "connected"))
+        self.assertIn("read when it connected", failed["problem"])
+        self.assertIn("the tune could not be read", failed["problem"])
+        self.assertTrue(self.session.shelf.has(early["file"]))
+
+    def test_a_fresh_tune_stopped_leaves_the_early_file_and_says_so(self):
+        early = self.early()
+        self.assertTrue(self.session.stop_ecu_logs()["stopping"])       # it says so until the tune is read: that is one go
+        self.gate.set()
+        stopped = self.wait()
+        self.assertEqual((stopped["stage"], stopped["file"], stopped["tune"]), ("stopped", early["file"], "connected"))
+        self.assertIn("was stopped", stopped["problem"])
+        self.assertTrue(self.session.shelf.has(early["file"]))
+
+    def test_stopped_before_there_is_an_early_file_it_keeps_nothing_and_reads_no_tune(self):
+        made = self.session.logbook._made
+
+        def stopped_meanwhile(*given):                   # told to stop while FuelTech's code makes the early file
+            self.session.stop_ecu_logs()
+            return made(*given)
+        self.session.logbook._made = stopped_meanwhile
+        self.session.fetch_ecu_logs([3])
+        stopped = self.wait()
+        self.assertEqual((stopped["stage"], stopped["file"], stopped["files"], stopped["problem"]), ("stopped", None, [], None))
+        self.assertFalse(self.asked.is_set())
+        self.assertIsNone(self.session.ecu_logs()["logs"][2]["file"])
 
 
 if __name__ == "__main__":

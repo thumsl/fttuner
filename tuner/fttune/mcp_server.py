@@ -125,7 +125,7 @@ def build(url=agent.DEFAULT_URL):
         return await answer(app.read_log, file)
 
     @server.tool(description=_about(agent.App.log_readings), annotations=READS)
-    async def log_readings(file: str, channels: list[int], start: Optional[float] = None, end: Optional[float] = None,
+    async def log_readings(file: str, channels: list[Union[int, str]], start: Optional[float] = None, end: Optional[float] = None,
                            points: int = 120) -> dict[str, Any]:
         return await answer(app.log_readings, file, channels, start, end, points)
 

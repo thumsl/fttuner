@@ -95,7 +95,17 @@ than once; a change to the page keeps all of them.
 - Live data begins with the top row's values in the top row's order (the row itself is left out there), then
   the starred cards, marked with a slight yellow star, then the rest.
 - A recording is moved about in directly: drag to move, zoom in and out around the pointer, a strip of the
-  whole underneath with the part shown marked. It is drawn while it comes in.
+  whole underneath with the part shown marked. It is drawn while it comes in. A log is a recording like the
+  Scope's capture, moved about in the same way, with the same keys and buttons (`timeline.js` holds what both
+  share).
+- A log opens showing all of it; "The run" is a button.
+- What takes long lies over the part it replaces, blurred, in a card that says what is being done and how far,
+  with a way to stop it (Cancel, Escape). What was on show stays under it, and stays if it is stopped; as soon
+  as there is something to look at, the layer goes, and what is still being done is said quietly in place.
+- Cuts are one strip: every cause in a hue of its own, a band for as long as it cut (never thinner than 2 px, so
+  one reading shows), its per cent filled in; the causes that cut are named in its head. The other strips carry
+  the same bands faintly, so that what the engine did when it cut is seen at once. A log in which nothing cut
+  says so and draws no empty strip.
 
 ## Looking at a change
 

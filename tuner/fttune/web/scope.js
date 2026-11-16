@@ -3,6 +3,7 @@
 
 import { $, api, app, fmt, post, sized } from './core.js';
 import { t } from './i18n.js';
+import { grip, gripCursor, marks, wheelSays } from './timeline.js';
 
 const RATES = [1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000];
 const inputs = () => [t('Crank trigger'), t('Cam sync')];         // the two inputs, named in the page's language
@@ -113,15 +114,6 @@ function zoom(times, at = scope.view.start + scope.view.length / 2) {
 const move = (share) => look(scope.view.start + scope.view.length * share, scope.view.length);
 
 // ---- drawing --------------------------------------------------------------------------------------------------
-
-/** Round steps (1, 2 or 5 times a power of ten) for about ``about`` marks along ``length``. */
-function marks(from, length, about) {
-  const rough = length / about, power = 10 ** Math.floor(Math.log10(rough)), part = rough / power;
-  const step = power * (part < 1.5 ? 1 : part < 3.5 ? 2 : part < 7.5 ? 5 : 10);
-  const found = [];
-  for (let at = Math.ceil(from / step - 1e-9) * step; at <= from + length + step * 1e-6; at += step) found.push(at);
-  return { found, decimals: Math.max(0, Math.min(4, -Math.floor(Math.log10(step) + 1e-9))) };
-}
 
 /** One input's samples between two times: a line through them, or a band from the lowest to the highest of each
  *  stretch where they were thinned, so that no peak is lost. */
@@ -391,9 +383,8 @@ function wirePlot(index) {
   canvas.addEventListener('wheel', (event) => {
     if (!scope.view || scope.coming) return;
     event.preventDefault();
-    const pixels = event.deltaMode === 1 ? 16 : 1;         // a mouse wheel that counts lines
-    if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) move(event.deltaX * pixels / inner());
-    else zoom(Math.exp(event.deltaY * pixels * (event.ctrlKey ? 0.012 : 0.0025)), timeAt(event));
+    const says = wheelSays(event);
+    if (says.sideways != null) move(says.sideways / inner()); else zoom(says.times, timeAt(event));
   }, { passive: false });
   canvas.addEventListener('dblclick', (event) => { if (scope.view && !scope.coming) zoom(event.shiftKey ? 2.5 : 0.4, timeAt(event)); });
 }
@@ -403,7 +394,7 @@ function wireStrip() {
   const place = (event) => {
     const box = canvas.getBoundingClientRect(), wide = box.width - LEFT - RIGHT, px = event.clientX - box.left;
     const from = LEFT + scope.view.start / total() * wide, to = LEFT + (scope.view.start + scope.view.length) / total() * wide;
-    return { box, px, at: (px - LEFT) / wide * total(), how: Math.abs(px - from) <= 5 ? 'from' : Math.abs(px - to) <= 5 ? 'to' : px > from && px < to ? 'slide' : 'jump' };
+    return { box, px, at: (px - LEFT) / wide * total(), how: grip(px, from, to) };
   };
   canvas.addEventListener('mousedown', (event) => {
     if (!scope.view || scope.coming || event.button !== 0) return;
@@ -415,15 +406,13 @@ function wireStrip() {
   });
   canvas.addEventListener('mousemove', (event) => {
     if (!scope.view || scope.coming || scope.drag) return;
-    const how = place(event).how;
-    canvas.style.cursor = how === 'from' || how === 'to' ? 'ew-resize' : how === 'slide' ? 'grab' : 'pointer';
+    canvas.style.cursor = gripCursor(place(event).how);
   });
   canvas.addEventListener('wheel', (event) => {
     if (!scope.view || scope.coming) return;
     event.preventDefault();
-    const pixels = event.deltaMode === 1 ? 16 : 1;
-    if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) look(scope.view.start + event.deltaX * pixels / inner() * total(), scope.view.length);
-    else zoom(Math.exp(event.deltaY * pixels * (event.ctrlKey ? 0.012 : 0.0025)));
+    const says = wheelSays(event);
+    if (says.sideways != null) look(scope.view.start + says.sideways / inner() * total(), scope.view.length); else zoom(says.times);
   }, { passive: false });
 }
 

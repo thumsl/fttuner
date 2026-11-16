@@ -1,9 +1,10 @@
 """The simulated ECU's log memory: what its datalogger would have recorded of a few drives of its made-up engine.
 
 It is laid out the way FT Manager's code reads an ECU's log memory (Device.ReadDataloggerDir, FormDatalogger.ReadLog
-and the log converters of the map formats from 134 on), because that code is all that is known of it: no log memory
-of a real ECU has been seen here. So it can show that fttune reads and hands on what FuelTech's code expects; it
-cannot show what a real ECU writes.
+and the log converters of the map formats from 134 on), and the way two logs read out of a real ECU were (an FT550,
+firmware 5.31, map format 182, on 15 November 2026: 1,426 pages, 78 channels, 25.8 seconds; and 11,791 pages, 81
+channels, 205 seconds). So it can show that fttune reads and hands on what FuelTech's code expects; it cannot show
+all a real ECU writes.
 
 What FuelTech's reading code settles, in our words:
   - The memory is pages of 256 bytes. Its first ten pages are a list of page numbers (16 bits, high byte first),
@@ -18,16 +19,19 @@ What FuelTech's reading code settles, in our words:
     (those of one period keep their order); for each millisecond from 1 to 1000, again and again, each channel
     whose period divides it gives one word, its value in the channel's own scaling.
   - Of the first group of switches, the word's bit 8 is the fuel cut on the overrun and bits 2 to 5 the gear.
+  - A word of the cut channel holds what cuts in its high byte (FT Manager's numbers for the causes, from 1: 2 is
+    the rev limiter, and cause N is read into channel 7000 + N) and how much, in per cent, in its low byte.
+
+Seen in both real logs, and done so here: the version word is 6 (at map format 182); every group of switches is
+sampled like the others, also those with no bit in use, which then give words of 0; the cut channel's kind is 117;
+the log is whole pages, its last page full of readings, every page after the first beginning with 0x5555. They
+sampled most channels every 10 ms and some every 20; these logs take longer periods, to stay small.
 
 ASSUMPTION, all of the rest:
-  - the log's version word (the map format here), the odometer and hour meter (made-up numbers), the kind written
-    for the cut channel (117) and what it holds (nothing cut), that groups of switches that are not in use have
-    a period of 0 (never sampled), and the periods of the channels;
+  - the version word at other map formats (6 here too), the odometer and hour meter (made-up numbers; the real
+    logs had 0, and 1551 and 1588, units not known), and that the rev limiter cuts near the red line by so much;
   - that the directory lists where each log starts and, last, the page after the newest log, and that its unused
     rest and every page no log uses read 0xFF;
-  - that a log ends exactly where its last page ends. A real ECU may leave the rest of its last page unwritten
-    (0xFF), which FuelTech's code would read as samples; these logs are cut at a page's end so that nothing
-    made up is read as one;
   - what a read past the end of the memory (refused: address not found) or of another memory (refused: invalid
     memory) is answered, and how fast it answers (DemoUnit.memory_delay_s).
 For map formats before 134 FuelTech's code interleaves the samples another way: the memory is left empty there.
@@ -38,14 +42,16 @@ DATALOGGER = 5                          # Device.MemoryType.DataloggerFlash
 PAGE, DIRECTORY_PAGES = 256, 10
 LOG_MARK, PAGE_MARK, ERASED = 0xAAAA, 0x5555, 0xFFFF
 CUT_OFF, GEAR_SHIFT = 0x0100, 2         # in the first group of switches: the fuel cut on the overrun, where the gear starts
-CUT_KIND = 117                          # ASSUMPTION: the kind written for the cut channel
+CUT_KIND = 117                          # the kind written for the cut channel (seen in a real log)
+VERSION = 6                             # the log's version word (seen at map format 182)
+REV_LIMITER = 2                         # FT Manager's number for the cut of the rev limiter (CutTypeEnum.CUT_HARD_CUT_RPM)
 
 # what it records, and every how many milliseconds: engine speed, throttle, MAP, lambda, ignition advance, injection
 # time, injector duty, lambda target, engine and air temperature, battery
 LOGGED = [(24, 20), (0, 20), (1, 20), (231, 50), (55, 50), (25, 50), (98, 100), (151, 100), (3, 200), (2, 200), (8, 200)]
-SWITCHES_EVERY_MS, CUT_EVERY_MS = 20, 100
+SWITCHES_EVERY_MS = CUT_EVERY_MS = 20
 # the drives in it, oldest first: (seconds, where in the engine's cycle it starts). The newest is the short one.
-DRIVES = [(180, 3.0), (600, 11.0), (40, 0.0)]
+DRIVES = [(180, 3.0), (300, 11.0), (40, 0.0)]
 
 
 def groups_of_switches(compat):
@@ -65,19 +71,30 @@ def _int16(value):
     return max(-32768, min(32767, int(round(value)))) & 0xFFFF
 
 
+def cut_word(engine, values):
+    """What the cut channel says at a moment: the rev limiter cuts when the engine is close to the most it revs to,
+    the closer the more (ASSUMPTION: how close and how much). 0 when nothing cuts."""
+    top = min(max(step[2] for step in engine.CYCLE), engine.redline * 0.97)
+    over = values.get(catalog.RPM, 0.0) / top - 0.99
+    return 0 if over <= 0 else (REV_LIMITER << 8) | max(2, min(90, int(round(over * 4000))))
+
+
 def log_words(engine, compat, seconds, start_t, slot, number):
     """The words of one log of ``seconds`` of the engine, cut at the end of its last page, and what it recorded:
-    (words, {"periods": {channel: ms}, "raw": {channel: [raw values]}, "switches": [words of the first group]})."""
+    (words, {"periods": {channel: ms}, "raw": {channel: [raw values]}, "switches": [words of the first group],
+    "cuts": [words of the cut channel]})."""
     known = catalog.channels(compat)
     logged = [(channel, every) for channel, every in LOGGED if channel in known]
     groups = groups_of_switches(compat)
-    words = [LOG_MARK, compat, slot, groups + 1 + len(logged)]
+    words = [LOG_MARK, VERSION, slot, groups + 1 + len(logged)]
     if compat >= 149:
         hours = 40 + number
         words += [0, 1234 + 7 * number, 0, 56 + number, 0, hours * 3600 // 60, 0, number * 3]
-    # ("switches", 0) and ("cut", 0) stand for the first group of switches and the cut channel
-    listed = [("switches", SWITCHES_EVERY_MS)] + [("unused", 0)] * (groups - 1) + [("cut", CUT_EVERY_MS)] + logged
-    words += [CUT_OFF, SWITCHES_EVERY_MS] + [0, 0] * (groups - 1) + [CUT_KIND, CUT_EVERY_MS]
+    # "switches" and "unused" stand for the groups of switches (the first one's, and those with no bit in use), "cut"
+    # for the cut channel
+    listed = ([("switches", SWITCHES_EVERY_MS)] + [("unused", SWITCHES_EVERY_MS)] * (groups - 1) + [("cut", CUT_EVERY_MS)]
+              + logged)
+    words += [CUT_OFF, SWITCHES_EVERY_MS] + [0, SWITCHES_EVERY_MS] * (groups - 1) + [CUT_KIND, CUT_EVERY_MS]
     for channel, every in logged:
         words += [channel, every]
     order = sorted(listed, key=lambda entry: entry[1])        # a stable sort: one period keeps the listed order
@@ -86,7 +103,7 @@ def log_words(engine, compat, seconds, start_t, slot, number):
     while capacity(pages) < len(words) + seconds * per_second:
         pages += 1
     wanted = capacity(pages) - len(words)
-    recorded = {"periods": dict(logged), "raw": {channel: [] for channel, _ in logged}, "switches": []}
+    recorded = {"periods": dict(logged), "raw": {channel: [] for channel, _ in logged}, "switches": [], "cuts": []}
     values, last, ms = None, None, 0
     dues = [[entry for entry in order if entry[1] and tick % entry[1] == 0] for tick in range(1, 1001)]
     while wanted > 0:
@@ -106,6 +123,9 @@ def log_words(engine, compat, seconds, start_t, slot, number):
                     word = CUT_OFF if cut else 0
                     recorded["switches"].append(word)
                 elif kind == "cut":
+                    word = cut_word(engine, values)
+                    recorded["cuts"].append(word)
+                elif kind == "unused":
                     word = 0
                 else:
                     raw = _int16(values.get(kind, 0.0) / known[kind].factor)

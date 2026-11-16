@@ -56,6 +56,19 @@ class SampleLogTest(unittest.TestCase):
         self.assertEqual(tune.name, "388 advanced")
         self.assertFalse(tune.table(46).empty)
 
+    def test_what_cut_the_engine_is_summed_up_by_cause(self):
+        summary, = self.log.describe()["cuts"]               # the 2-step on the start line
+        self.assertEqual((summary["cause"], summary["seconds"], summary["max"]), (7005, 0.62, 78.0))
+        self.assertEqual(summary["name"], self.log.channel(7005).label)
+        cuts, = self.log.series(["cuts"], points=100000)
+        self.assertEqual(({run[2] for run in cuts["runs"]}, cuts["max"]), ({7005}, 78.0))
+        self.assertAlmostEqual(sum(run[1] - run[0] for run in cuts["runs"]), 0.62, places=6)
+        self.assertEqual(len(self.log.cuts(points=2)["runs"]), 1)        # thinned to one stretch: still there
+
+    def test_a_log_in_which_nothing_cut_says_so(self):
+        quiet = logfile.LogFile(os.path.join(SAMPLES, "Dyno - Naturally Aspirated Big Block Chevy 850ci.ftml"))
+        self.assertEqual((quiet.describe()["cuts"], quiet.cuts()["runs"]), ([], []))
+
     def test_summary_lists_every_channel_with_its_extremes(self):
         summary = self.log.describe()
         self.assertEqual((summary["name"], summary["channels_count"]), (self.log.name, 48))
