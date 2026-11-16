@@ -1,5 +1,4 @@
-"""The logs an ECU keeps in its own memory (its datalogger): listing them, reading one out, and having FuelTech's own
-code make a log file of it.
+"""The logs an ECU keeps in its own memory (its datalogger): listing them, reading one out, and making a log file of it.
 
 fttune asks the ECU for the bytes itself, the way FT Manager's Device.ReadMemory asks (unit.Unit.read_memory), and
 lists the logs the way Device.ReadDataloggerDir does: the first ten pages of that memory are a list of page numbers,
@@ -7,15 +6,15 @@ and a listed page counts when a log starts there (0xAAAA), when it is the erased
 after a log; the first entry is taken as if a log came before it), or when it is the last entry and the end of the
 memory. Log N runs from the Nth page that counts to the next one, and is called "Log N", as FT Manager calls it.
 
-What a log's bytes mean is not worked out here. FuelTech's own converter for the ECU's map format reads them, with
-the tune of the map slot the log names (read from the ECU by FuelTech's own Device.ReadAdjust, as for the ECU's
-settings), and FuelTech's own DataloggerFile.Save writes the log file: a harness operation (log_from_memory) does
-what FT Manager's log dialog does. A log holds no clock time; the file's time is when it was read out.
+What a log's bytes mean, and how FT Manager's log file is written, is logdecode.py's: it makes the file the way FT
+Manager's log dialog does, with the tune of the map slot the log names (read from the ECU as for the ECU's settings,
+sending.read_tune). Map formats before 134 lay a log out another way; logdecode refuses those, and says so. A log
+holds no clock time; the file's time is when it was read out.
 
-Reading the tune of the slot takes long (some 400 requests, and FuelTech's code to start). Where the session holds that
-slot's tune already (the ECU's settings, read when it connected), the log file is made with it at once, so that it can
-be looked at, and made again with the tune read fresh, which takes its place. That first file is only a convenience:
-where it cannot be made, the log is read out without it.
+Reading the tune of the slot takes long (some 400 requests). Where the session holds that slot's tune already (the
+ECU's settings, read when it connected), the log file is made with it at once, so that it can be looked at, and made
+again with the tune read fresh, which takes its place. That first file is only a convenience: where it cannot be
+made, the log is read out without it.
 
 Nothing here writes to the ECU: its log memory is never erased, and a recording is never started or stopped.
 
@@ -24,11 +23,10 @@ What is said here is kept for later (i18n.later): a fetch runs in a thread of it
 import glob
 import hashlib
 import os
-import tempfile
 import threading
 import time
 
-from . import edit, logfile, sending
+from . import edit, logdecode, mapfile, sending
 from .i18n import english, later, reason, said, tr
 from .unit import Refused, Stopped
 
@@ -37,7 +35,6 @@ PAGE, DIRECTORY = 256, 2560             # bytes in a page; the list of logs is t
 HEADER_PAGES = DIRECTORY // PAGE
 LOG_MARK, END = 0xAAAA, 0xFFFF          # where a log starts; an erased page, and the end of the list
 SOFTWARE = "fttune"                     # what a log file read out here says made it, where FT Manager writes its version
-TEXTS = os.path.join(sending.ROOT, "installer-payload", "en", "FTManager.resources.dll")     # FT Manager's English texts
 OVER = ("done", "failed", "stopped")
 SENDING_OVER = ("done", "failed")      # the stages in which a sending of a tune no longer runs (session.OVER)
 
@@ -97,41 +94,22 @@ def mark_of(first_page, size):
 
 
 def slot_of(raw):
-    """The map slot a log was recorded on, counted from 0: its third word (what every converter of FuelTech's takes)."""
+    """The map slot a log was recorded on, counted from 0: its third word (as FT Manager reads it, and logdecode)."""
     return int.from_bytes(raw[4:6], "big", signed=True) if len(raw) >= 6 else -1
 
 
 def decode(raw, compat, tune, name, start, end):
-    """A log file (.ftml, as bytes) made of a log's bytes by FuelTech's own code, and what that code said of it
-    ({"slot", "channels", ...}). ``tune``: the bytes of the tune file of the slot it was recorded on. LogError with
-    FuelTech's own words when its code does not take it."""
-    tools = sending.harness()
-    if tools is None:
-        raise LogError(later(lambda: tr("FuelTech's own code cannot be run on this computer (it needs dotnet and the built "
-                                        "harness), and it is what makes a log file of what the ECU holds")))
-    with tempfile.TemporaryDirectory(prefix="fttune-log-") as folder:
-        paths = {name_: os.path.join(folder, name_) for name_ in ("log.bin", "tune.ftm", "log.ftml")}
-        with open(paths["log.bin"], "wb") as fh:
-            fh.write(raw)
-        with open(paths["tune.ftm"], "wb") as fh:
-            fh.write(tune)
-        call = {"op": "log_from_memory", "path": paths["log.bin"], "compat": int(compat), "tune": paths["tune.ftm"],
-                "name": name, "start": int(start), "end": int(end), "save_to": paths["log.ftml"], "software": SOFTWARE,
-                "texts": TEXTS}
-        try:
-            answer = tools.run([call])[0]
-        except (RuntimeError, OSError, ValueError) as exc:
-            raise LogError(later(lambda told=str(exc)[-300:]: tr("FuelTech's own code could not be run: %s") % told))
-        told = answer.get("exception")
-        if told and "unknown op" in told:
-            raise LogError(later(lambda: tr("the harness that runs FuelTech's code is older than fttune: build it again (cd "
-                                            "flasher/tools/oracle/Oracle && dotnet build -c Release -o ../build-tuner)")))
-        result = answer.get("result") or {}
-        if told or not result.get("saved"):
-            told = told or result.get("save_error") or tr("no reason given")
-            raise LogError(later(lambda told=told[:300]: tr("FuelTech's own code did not make a log file of it: %s") % told))
-        with open(paths["log.ftml"], "rb") as fh:
-            return fh.read(), result
+    """A log file (.ftml, as bytes) made of a log's bytes, and what was found in it ({"slot", "channels", ...}; see
+    logdecode.log_file). ``tune``: the mapfile.MapFile of the slot it was recorded on. LogError with the reason when
+    it is not a log fttune reads."""
+    try:
+        return logdecode.log_file(raw, compat, tune, name, start, end, software=SOFTWARE)
+    except ValueError as exc:
+        raise LogError(later(lambda detail=reason(exc): tr("fttune cannot make a log file of it: %s")
+                             % said(detail).rstrip(".")))
+    except Exception as exc:            # a failing of the decoder's own: the reading out keeps what the ECU gave
+        raise LogError(later(lambda detail="%s: %s" % (type(exc).__name__, exc): tr("making a log file of it failed in "
+                                                                                    "fttune's own code: %s") % detail))
 
 
 class Logbook:
@@ -208,10 +186,16 @@ class Logbook:
         with session._lock:
             if self.busy():
                 raise LogError(tr("Logs are being read out of the ECU already."))
-            if sending.harness() is None:
-                raise LogError(tr("FuelTech's own code cannot be run on this computer (it needs dotnet and the built harness), "
-                                  "and it is what makes a log file of what the ECU holds. The ECU's list of logs can be "
-                                  "read; a log cannot."))
+            try:
+                logdecode._channel_defaults()   # made here from FT Manager (tools/gen_logdecode.py): better said now than
+            except ValueError as exc:           # after the log has been read out
+                raise LogError(later(lambda detail=reason(exc): tr("A log cannot be made into a file here: %s.")
+                                     % said(detail).rstrip(".")))
+            unknown = sending.missing_layout(status.compat)
+            if unknown is not None:             # the tune of the slot is read from the ECU to make the file with
+                raise LogError(later(lambda: tr("A log is made into a file with the tune of the map slot it was recorded "
+                                                "on, read from the ECU, and that cannot be read here: %s.")
+                                     % said(unknown).rstrip(".")))
             try:
                 session._engine_must_be_stopped(unit, tr("A log is read out of the ECU with the engine stopped: that takes "
                                                          "thousands of requests, and while the engine runs the ECU may "
@@ -235,8 +219,8 @@ class Logbook:
         return first
 
     def stop(self):
-        """Stop the reading out after the piece it is at; what was read of the log it is at is thrown away. The tune is
-        read by FuelTech's code in one go: stopped during that, it ends when the tune is read."""
+        """Stop the reading out after the piece it is at; what was read of the log it is at is thrown away. The tune of
+        the slot is read in one go: stopped during that, it ends when the tune is read."""
         self._stop.set()
         with self.session._lock:
             if self.busy():
@@ -356,34 +340,33 @@ class Logbook:
             session._revision += 1
 
     def _held_tune(self, unit, slot):
-        """The bytes of the tune file of this map slot as the session holds it already (the ECU's settings, read by
-        FuelTech's code after it connected), or None."""
+        """The tune of this map slot as the session holds it already (the ECU's settings, read after it connected), a
+        mapfile.MapFile, or None. The session puts a new one in its place when it changes; it never changes this one."""
         session = self.session
         with session._lock:
             if session.unit is unit and session.unit_tune is not None and session._unit_tune_of == (unit, slot):
-                tune = session.unit_tune
-            else:
-                return None
-        return edit.saved(tune)
+                return session.unit_tune
+        return None
 
     @staticmethod
     def _made(raw, compat, tune, name, start, end, slot):
-        """The log file FuelTech's code makes of a log with this tune; LogError where its converter names another slot."""
+        """The log file of a log made with this tune; LogError where the log, decoded, names another slot than the one
+        whose tune it is made with."""
         data, told = decode(raw, compat, tune, name, start, end)
-        if told.get("slot") != slot:                    # FuelTech's converter is the one that knows
+        if told.get("slot") != slot:
             raise LogError(later(lambda slots=(told.get("slot", -1) + 1, slot + 1):
-                                 tr("FuelTech's code says the log was recorded on map slot %d, not %d") % slots))
+                                 tr("the log says it was recorded on map slot %d, not %d") % slots))
         return data
 
     def _tune(self, unit, status_payload, slot):
-        """The bytes of the tune file of one map slot of the ECU, read by FuelTech's own code (see sending.read_tune)."""
+        """The tune of one map slot of the ECU, read from it (sending.read_tune), as a mapfile.MapFile."""
         session = self.session
         simulated = session.demo
         if session.source == "demo" and simulated is not None and not simulated.whole:
             simulated.load(sending.buffers_of([edit.saved(session.tune)])[0])      # so that it has settings to read
         try:
-            return sending.read_tune(unit, status_payload, slot)
-        except sending.SendError as exc:
+            return mapfile.MapFile(later(lambda: tr("the ECU's tune")), data=sending.read_tune(unit, status_payload, slot))
+        except (sending.SendError, ValueError) as exc:
             raise LogError(later(lambda detail=reason(exc), slot=slot + 1: tr("the tune of map slot %d, which the log was "
                                                                               "recorded on, could not be read: %s")
                                  % (slot, said(detail).rstrip("."))))

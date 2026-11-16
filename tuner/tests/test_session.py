@@ -6,10 +6,11 @@ import unittest
 import urllib.parse
 import urllib.request
 
-from fttune import catalog
+from fttune import catalog, layout
 from fttune.logfile import Shelf
 from fttune.server import serve
 from fttune.session import Session
+from tests import current
 
 SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                       "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
@@ -42,12 +43,14 @@ class DemoSessionTest(unittest.TestCase):
         state = self.session.state()
         self.assertEqual(state["source"], "demo")
         self.assertTrue(state["connected"])
+        # the sample (map format 172) as FT Manager would send it to an ECU of format 182 (demo.tune_for)
         self.assertEqual((state["unit"]["product"], state["unit"]["firmware"], state["unit"]["map_format"]),
-                         ("FT550", "4.91", 172))
+                         ("FT550", "4.91", self.session.compat))
+        self.assertEqual(self.session.compat, 172 if not layout.known(182) else 182)
 
     def test_every_table_of_the_units_map_format_is_listed_with_the_main_ones_first(self):
         listed = self.session.state()["tables"]
-        self.assertEqual(len(listed), len(catalog.tables(172)))
+        self.assertEqual(len(listed), len(catalog.tables(self.session.compat)))
         self.assertEqual([t["parameter"] for t in listed[:6]], [42, 43, 44, 45, 46, 47])
         self.assertEqual(listed[0]["title"], "Main fuel table A (by MAP)")
 
@@ -257,8 +260,8 @@ class OpenedTuneTest(unittest.TestCase):
 
 
 def _harness_there():
-    from fttune import sending
-    return sending.harness() is not None
+    """Whether fttune's own code can send the tune the sending tests send (tests/current.py)."""
+    return current.there()
 
 
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
@@ -275,20 +278,18 @@ class SendingATuneTest(unittest.TestCase):
 
     def beside_the_simulated_unit(self, session=None):
         session = session or self.session
-        session.open_demo(SAMPLE)
-        with open(SAMPLE, "rb") as fh:
-            session.open_tune("copy.ftm", fh.read())
+        session.open_demo(current.path())
+        session.open_tune("copy.ftm", current.data())
         wait_for(lambda: session.frame()["slot"] is not None)          # it says which slot is in use four times a second
 
     def as_a_real_unit(self, **options):
         """The simulated ECU, but reached the way a real one is: nothing tells the session that it is not real."""
         from fttune import demo, mapfile
-        device = demo.DemoUnit(mapfile.MapFile(SAMPLE))
+        device = demo.DemoUnit(current.tune())
         session = Session(backups=self.folder, **options)
         self.addCleanup(session.close)
         session.follow(lambda: device, "usb")
-        with open(SAMPLE, "rb") as fh:
-            session.open_tune("copy.ftm", fh.read())
+        session.open_tune("copy.ftm", current.data())
         wait_for(lambda: session.frame()["age"] is not None and session.frame()["slot"] is not None)
         return session, device
 
@@ -317,7 +318,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertEqual([(s["slot"], s["in_use"]) for s in slots], [(0, True), (1, False), (2, False)])
         self.assertEqual((slots[0]["name"], slots[1]["name"]), ("VQ35DE 60-2", ""))
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_slot_in_use_is_refused_and_nothing_is_sent(self):
         self.beside_the_simulated_unit()
         with self.assertRaises(ValueError) as caught:
@@ -330,7 +331,7 @@ class SendingATuneTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.session.send_tune(3)
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_real_unit_is_locked_unless_fttune_was_started_to_allow_writing(self):
         session, device = self.as_a_real_unit()
         send = session.state()["send"]
@@ -342,7 +343,7 @@ class SendingATuneTest(unittest.TestCase):
             session.activate_slot(1)
         self.assertEqual([c for c, _ in device.requests if c in (520, 514)], [])
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_real_unit_with_its_engine_running_is_refused_even_when_writing_is_allowed(self):
         session, device = self.as_a_real_unit(allow_writes=True)
         with self.assertRaises(ValueError) as caught:
@@ -350,7 +351,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertIn("engine", str(caught.exception))
         self.assertEqual([c for c, _ in device.requests if c in (520, 514)], [])
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_tune_is_sent_to_the_spare_slot_checked_and_what_the_slot_held_is_kept_in_a_file(self):
         self.beside_the_simulated_unit()
         started = self.session.send_tune(1)
@@ -368,7 +369,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertEqual(self.session.demo.active_slot, 0)              # the map in use is as it was
         self.assertEqual(self.session.unit_slots()[1]["name"].strip(), "VQ35DE 60-2")
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_file_of_what_a_slot_held_is_named_after_the_unit_it_came_from(self):
         self.beside_the_simulated_unit()
         self.session.send_tune(1)
@@ -376,17 +377,17 @@ class SendingATuneTest(unittest.TestCase):
         self.assertTrue(os.path.basename(kept_in).startswith("550DEMO00000SIM00-slot-2-before-"), kept_in)
         self.assertEqual(os.path.dirname(kept_in), self.folder)
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_changes_made_to_the_file_are_what_is_sent(self):
         self.beside_the_simulated_unit()
         self.session.edit_cell(42, 0, 0, 3.0)
         self.session.send_tune(2)
         self.assertTrue(self.wait()["result"]["verified"])
-        kind = next(k for k in catalog.tables(172).values() if k.parameter == 42)
+        kind = next(k for k in catalog.tables(182).values() if k.parameter == 42)
         self.assertEqual(self.session.unit.read_table(kind, slot=2).cells[0][0], 3.0)
         self.assertAlmostEqual(self.session.unit.read_table(kind, slot=0).cells[0][0], 2.517)
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_unit_is_switched_to_the_new_tune_only_when_asked_and_only_after_a_checked_send(self):
         self.beside_the_simulated_unit()
         with self.assertRaises(ValueError):
@@ -399,7 +400,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertEqual(self.session.activate_slot(1), 1)
         self.assertEqual(self.session.demo.active_slot, 1)
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_write_that_is_refused_half_way_is_told_and_the_slot_cannot_be_selected(self):
         self.beside_the_simulated_unit()
         self.session.demo.refuse[46] = 5                                # the unit refuses the main ignition table
@@ -416,22 +417,22 @@ class SendingATuneTest(unittest.TestCase):
 
     WRITES = (520, 514, 521)
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_sending_can_be_rehearsed_wherever_it_could_be_sent_and_it_says_so(self):
         self.beside_the_simulated_unit()
         send = self.session.state()["send"]
         self.assertEqual((send["can"], send["rehearse"]), (True, True))
-        self.session.open_file(SAMPLE)                                  # no unit: nothing to rehearse with
+        self.session.open_file(current.path())                          # no unit: nothing to rehearse with
         self.assertFalse(self.session.state()["send"]["rehearse"])
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_real_unit_that_is_locked_for_writing_can_still_be_rehearsed_with(self):
         session, device = self.as_a_real_unit()
         send = session.state()["send"]
         self.assertEqual((send["can"], send["rehearse"]), (False, True))
         self.assertIn("--allow-writes", send["why"])
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_real_unit_with_its_engine_running_is_not_rehearsed_with(self):
         session, device = self.as_a_real_unit()
         with self.assertRaises(ValueError) as caught:
@@ -439,7 +440,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertIn("engine", str(caught.exception))
         self.assertIsNone(session.sending)
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_slot_in_use_and_slot_the_unit_does_not_have_are_not_rehearsed_for(self):
         self.beside_the_simulated_unit()
         for slot, reason in ((0, "in use"), (3, "no map slot")):
@@ -448,7 +449,7 @@ class SendingATuneTest(unittest.TestCase):
             self.assertIn(reason, str(caught.exception))
         self.assertIsNone(self.session.sending)
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_rehearsal_on_a_locked_real_unit_reads_everything_and_writes_nothing(self):
         session, device = self.as_a_real_unit()
         device.engine.stopped = True                                    # ignition on, engine not running
@@ -471,7 +472,7 @@ class SendingATuneTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             session.activate_slot(1)                                    # a rehearsal is no reason to select anything
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_unit_that_runs_the_very_tune_is_found_to_hold_it_parameter_by_parameter(self):
         self.beside_the_simulated_unit()
         self.session.send_tune(1)
@@ -485,7 +486,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertEqual(in_use["same"], in_use["compared"])
         self.assertEqual([c for c, _ in self.session.demo.requests[asked:] if c in self.WRITES], [])
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_slot_that_reads_just_like_the_map_in_use_is_told(self):
         self.beside_the_simulated_unit()
         self.session.send_tune(1)
@@ -495,7 +496,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertGreater(result["in_both"], 300)
         self.assertEqual(result["alike"], result["in_both"])
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_what_the_map_in_use_holds_differently_is_named(self):
         self.beside_the_simulated_unit()
         self.session.send_tune(1)
@@ -504,7 +505,7 @@ class SendingATuneTest(unittest.TestCase):
         self.session.edit_cell(46, 0, 0, 12.5)                          # the file now differs in the main ignition table
         self.session.rehearse_send(2)
         in_use = self.wait()["result"]["in_use"]
-        kind = next(k for k in catalog.tables(172).values() if k.parameter == 46)
+        kind = next(k for k in catalog.tables(182).values() if k.parameter == 46)
         self.assertEqual(in_use["differing"], [kind.title])
         self.assertEqual(in_use["same"], in_use["compared"] - 1)
 
@@ -1252,10 +1253,10 @@ class HttpTest(unittest.TestCase):
             self.assertIn(reason, json.loads(caught.exception.read())["error"], body)
             caught.exception.close()
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(_harness_there(), "needs the layout of map format 182")
     def test_slots_are_listed_and_a_send_that_may_not_be_is_refused_with_the_reason_over_http(self):
-        with open(SAMPLE, "rb") as fh:
-            self.post("/api/tune/open?name=copy.ftm", fh.read())
+        self.session.open_demo(current.path())
+        self.post("/api/tune/open?name=copy.ftm", current.data())
         wait_for(lambda: self.session.frame()["slot"] is not None)
         _, _, body = self.get("/api/unit/slots")
         self.assertEqual([(s["slot"], s["in_use"]) for s in json.loads(body)["slots"]], [(0, True), (1, False), (2, False)])
@@ -1275,10 +1276,10 @@ class HttpTest(unittest.TestCase):
         _, _, body = self.get("/api/unit/sending")
         self.assertIsNone(json.loads(body)["sending"])
 
-    @unittest.skipUnless(_harness_there(), "needs the FuelTech-code harness")
+    @unittest.skipUnless(_harness_there(), "needs the layout of map format 182")
     def test_rehearsal_that_may_not_be_made_is_refused_with_the_reason_over_http(self):
-        with open(SAMPLE, "rb") as fh:
-            self.post("/api/tune/open?name=copy.ftm", fh.read())
+        self.session.open_demo(current.path())
+        self.post("/api/tune/open?name=copy.ftm", current.data())
         wait_for(lambda: self.session.frame()["slot"] is not None)
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.post("/api/unit/rehearse", json.dumps({"slot": 0}).encode(), kind="application/json")

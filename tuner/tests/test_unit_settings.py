@@ -1,4 +1,6 @@
-"""Settings of the tune an ECU runs: read out of the ECU by FuelTech's own code, and changed a byte or two at a time."""
+"""Settings of the tune an ECU runs: read out of the ECU by fttune's own code, and changed a byte or two at a time.
+
+The ECU is the simulated one, holding a current tune of map format 182 (tests/current.py)."""
 import json
 import os
 import tempfile
@@ -7,24 +9,24 @@ import unittest
 from fttune import catalog, demo, edit, mapfile, onunit, sending
 from fttune.session import Session
 
+from tests import current
 from tests.test_session import SAMPLE, wait_for
 
 KP, SWITCH = "Config/IdlePID_KP", "Config/IdleFlags/IdleEnabled"
 EDGE = "Config/EngineFlags/WheelSensorEdge"     # a named choice: Descida or Subida
-BLOCK = 283                 # the block of settings the idle control's are in (found by FuelTech's own encoding)
+BLOCK = 283                 # the block of settings the idle control's are in (as the layout of map format 182 has it)
 RAM, FLASH = 513, 514
 
 
-@unittest.skipUnless(sending.harness(), "FuelTech's own code cannot be run here")
+@unittest.skipUnless(current.there(), "the sample tune or the layout of map format 182 is not here")
 class UnitSettingsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open(SAMPLE, "rb") as fh:
-            cls.blocks = sending.buffers_of([fh.read()])[0]
+        cls.blocks = sending.buffers_of([current.data()])[0]
 
     def setUp(self):
         self.folder = tempfile.mkdtemp()
-        self.device = demo.DemoUnit(mapfile.MapFile(SAMPLE))
+        self.device = demo.DemoUnit(current.tune())
         self.device.load(self.blocks)
         self.session = Session(journal=self.folder, allow_writes=True, settings_from_unit=True, check_every_s=0.1)
         self.addCleanup(self.session.close)
@@ -40,7 +42,7 @@ class UnitSettingsTest(unittest.TestCase):
     def test_units_settings_are_read_with_nothing_written_and_no_password_asked_for(self):
         state = self.session.state()
         self.assertTrue(state["edit"]["settings"])
-        self.assertEqual(self.session.unit_tune.setting(KP), mapfile.MapFile(SAMPLE).setting(KP))
+        self.assertEqual(self.session.unit_tune.setting(KP), current.tune().setting(KP))
         self.assertEqual(self.session.feature("SEC_ITEM_ADJCMP_IDLECTRL")["settings_known"], True)
         commands = {c for c, _ in self.device.requests}
         self.assertFalse(commands & {RAM, FLASH, 515, 516, 519, 520, 521}, commands)
@@ -198,7 +200,7 @@ class UnitSettingsTest(unittest.TestCase):
         real, path, at = sending.setting_bytes, "Config/IdleIgnMin", 430
         own = [301]
 
-        def two_parts(before, after):                   # as FuelTech's code lays an FT550's idle timing limits out
+        def two_parts(before, after):                   # as FuelTech's converter lays an FT550's idle timing limits out
             found = real(before, after)
             expected, wanted = found[BLOCK]
             found[own[0]] = ({i - at: b for i, b in expected.items()}, {i - at: b for i, b in wanted.items()})
@@ -304,7 +306,7 @@ class UnitSettingsTest(unittest.TestCase):
         self.assertIn("Config/IdleIgnMin", [s["path"] for s in self.session.find_settings("idle ign")["settings"]])
         self.assertGreater(self.session.find_settings("")["more"], 1000)
 
-    def test_named_choice_is_changed_when_fueltechs_own_code_takes_the_name(self):
+    def test_named_choice_is_changed_when_the_layout_of_the_format_takes_the_name(self):
         self.assertEqual(self.session.edit_setting(EDGE, "Subida"), {"before": "Descida", "after": "Subida"})
         self.assertEqual(self.writes(), [(RAM, BLOCK)])
         self.assertEqual(self.session.unit_tune.setting(EDGE), "Subida")
@@ -317,7 +319,7 @@ class UnitSettingsTest(unittest.TestCase):
         self.assertIn("careful", str(caught.exception))
         self.assertEqual(len(self.writes()), 2)
 
-    def test_name_fueltechs_code_does_not_know_and_unknown_settings_are_refused(self):
+    def test_name_the_format_does_not_have_and_unknown_settings_are_refused(self):
         with self.assertRaises(ValueError) as caught:
             self.session.edit_setting(EDGE, "Sideways")
         self.assertIn("Sideways", str(caught.exception))
@@ -325,6 +327,12 @@ class UnitSettingsTest(unittest.TestCase):
             self.session.edit_setting(KP, "Subida")                 # a number does not become a name
         with self.assertRaises(KeyError):
             self.session.edit_setting("Config/NoSuchSetting", "1")
+        self.assertEqual(self.writes(), [])
+
+    def test_setting_fttune_does_not_reproduce_exactly_is_not_changed(self):
+        with self.assertRaises(ValueError) as caught:
+            self.session.edit_setting("SecurityConfig/Security_Tuner_Password", "1234")
+        self.assertIn("does not reproduce exactly", str(caught.exception))
         self.assertEqual(self.writes(), [])
 
 

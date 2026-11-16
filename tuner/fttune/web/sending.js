@@ -77,7 +77,7 @@ function choose() {
     <div class="send-slots" role="group" aria-label="${t('The slot to send the tune to')}">${slots}</div>
     <ul class="send-how">
       <li>${t('What the chosen slot holds now is saved to a file first.')}</li>
-      <li>${t('FT Manager’s own code turns the tune into what is sent; fttune only carries it.')}</li>
+      <li>${t('The tune is tidied up and turned into what is sent as FT Manager’s own code does it, byte for byte.')}</li>
       <li>${t('Everything written is then read back and compared.')}</li>
       <li>${t('The ECU goes on running its present map until you choose otherwise.')}</li>
     </ul>
@@ -86,7 +86,7 @@ function choose() {
     : real
       ? t('This is a real ECU, and sending a tune has never been tried on one. Have the ignition on, the engine stopped, and a way to put the ECU right with FT Manager if it goes wrong.')
       : t('This is the simulated ECU: nothing real is written.')}</p>
-    <p class="quiet">${t('<b>Rehearse</b> does everything a sending does except write: FT Manager’s code prepares the tune, what the chosen slot holds is read, and the map in use is compared with this tune, parameter by parameter.')}</p>`,
+    <p class="quiet">${t('<b>Rehearse</b> does everything a sending does except write: the tune is prepared, what the chosen slot holds is read, and the map in use is compared with this tune, parameter by parameter.')}</p>`,
   `<button class="ghost" data-do="close" type="button">${t('Cancel')}</button>
     <button class="ghost" data-do="rehearse" type="button"${send.slot == null ? ' disabled' : ''} title="${t('Reads only: nothing is written to the ECU')}">${t('Rehearse (reads only)')}</button>
     <button class="primary" data-do="start" type="button"${send.slot == null || !info.send.can ? ' disabled' : ''}${info.send.can ? '' : ` title="${t('Writing to this ECU is locked')}"`}>${
@@ -105,7 +105,7 @@ async function start(rehearsal) {
 }
 
 // the steps of a sending by the program's own names for them (it compares those), and how the page says each
-const stage = (name) => ({ preparing: t('FT Manager’s own code is preparing what to send'), 'keeping what the slot holds': t('Saving what the slot holds now'),
+const stage = (name) => ({ preparing: t('Preparing what to send'), 'keeping what the slot holds': t('Saving what the slot holds now'),
   writing: t('Writing'), 'reading back': t('Reading back and comparing'),
   'reading the slot': t('Reading what the slot holds now'), 'reading the map in use': t('Comparing the map in use with this tune') }[name] || name);
 
@@ -149,7 +149,7 @@ function rehearsed(sending) {
   }
   const used = found.in_use, all = found.read === found.total && !found.unread.length;
   const formats = found.tune_format && found.unit_format && found.tune_format !== found.unit_format
-    ? ` ${t('The tune is in format {tune} and FT Manager’s code rewrote it for the ECU’s format {ecu}.', { tune: found.tune_format, ecu: found.unit_format })}` : '';
+    ? ` ${t('The tune is in format {tune}; it is rewritten for the ECU’s format {ecu}, as FT Manager does.', { tune: found.tune_format, ecu: found.unit_format })}` : '';
   const whole = used.same === used.compared;
   // every parameter the two slots both have reads the same: the same tune twice, or slots the ECU does not keep apart
   const twins = found.in_both >= 20 && found.alike === found.in_both
@@ -157,7 +157,8 @@ function rehearsed(sending) {
         ${t('Either the two slots hold the same tune, or this ECU does not keep its slots apart the way fttune takes it to, and then a sending could land on the map in use.')}
         ${t('Find out which on the ECU’s own screen before sending anything.')}</p>` : '';
   show(`<p><b>${sending.problem ? t('The rehearsal stopped early.') : t('Rehearsed.')} ${t('Nothing was written.')}</b> ${esc(sending.problem || '')}</p>
-    <p>${t('FT Manager’s code would send {count} parameters to map {slot}.', { count: found.total, slot })}${formats}</p>
+    <p>${t('The sending would write {count} parameters to map {slot}.', { count: found.total, slot })}${formats}</p>
+    ${listed(t('Before sending, FT Manager tidies a tune up; done here, that changed:'), found.tidied || [])}
     <p>${all ? t('<b>Map {slot}</b>, where the tune would go: all {total} could be read, which is what a sending saves first.', { slot, total: found.total })
     : t('<b>Map {slot}</b>, where the tune would go: {read} of {total} could be read, which is what a sending saves first.', { slot, read: found.read, total: found.total })}${
   found.lacks ? ` ${t('Of {count} of them the ECU says that slot has none.', { count: found.lacks })}` : ''}</p>
@@ -189,6 +190,7 @@ function result(sending) {
   }
   send.sure = false;
   show(`<p><b>${t('Map {slot} now holds this tune.', { slot })}</b> ${t('All {count} parameters were written, read back and found the same.', { count: found.written })}</p>${skipped}
+    ${listed(t('Before sending, FT Manager tidies a tune up; done here, that changed:'), found.tidied || [])}
     <p>${t('The ECU still runs the map it ran before.')}</p>${kept}`,
   `${close}<button class="primary" data-do="use" data-slot="${sending.slot}" type="button">${t('Make map {slot} the one in use…', { slot })}</button>`);
 }

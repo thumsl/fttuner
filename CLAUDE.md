@@ -15,6 +15,9 @@ something works on a real ECU, read `tuner/README.md` "What has run on a real EC
 - **A real ECU may be plugged in.** A test instance is `./bin/fttune --demo` or `--map FILE`, on port 8791 to
   8793, with `--prefs` on a scratch file, stopped afterwards. Port 8765 is the user's own instance: read its
   `/api/state`, change nothing.
+- **fttune and ftflash work with our own code.** Nothing under `tuner/fttune/` runs FuelTech's code, starts
+  dotnet or reads FT Manager's program (a test in `tests/test_sending.py` searches for it). FuelTech's DLLs are
+  only what the generators (`tuner/tools/gen_*.py`) read and what tests compare with (`tuner/tools/yardstick.py`).
 - **The write switches are the user's**: `--allow-writes`, the page's "An agent may change the tune", and
   `ftflash update`. Build and rehearse on the simulator, and say in one line what has not yet run on a real ECU.
   What the simulator shows is not a measurement.

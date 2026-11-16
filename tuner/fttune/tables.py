@@ -4,6 +4,7 @@ The layout on the wire and the scaling follow FT Manager's map converters
 (Converter_*.EcuTableSetData and BufferToMatriz); tests compare against them.
 """
 import bisect
+import math
 
 from .i18n import tr
 
@@ -82,9 +83,38 @@ def decode(kind, data):
     return Table(kind, rows, columns, cells)
 
 
+def from_xml(kind, node):
+    """A table from its place in a tune file (an element with Linhas, Colunas and Tabela) as FuelTech's converter
+    takes it to write it: each cell looked up by its row's and column's values, and where a row or column is not
+    found by its value, by the value cut to two decimals (FT Manager's own tunes have cells keyed -0.1 under a
+    column of -0.103); a cell not found either way is 0."""
+    if node is None:
+        return Table(kind, [], [], [])
+    numbers = lambda name: [float(d.text) for d in node.findall("%s/double" % name)]
+    rows, columns = numbers("Linhas"), numbers("Colunas")
+    by_row = {}
+    for item in node.findall("Tabela/Item"):
+        by_row[float(item.find("Key/double").text)] = {
+            float(cell.find("Key/double").text): float(cell.find("Value/double").text)
+            for cell in item.findall("Value/*/Item")}
+    cut = lambda value: math.trunc(value * 100) / 100
+
+    def cell(row, column):
+        line = by_row.get(row)
+        if line is None:
+            line = by_row.get(cut(row))
+        if line is None:
+            return 0.0
+        found = line.get(column)
+        return line.get(cut(column), 0.0) if found is None else found
+
+    return Table(kind, rows, columns, [[cell(row, column) for column in columns] for row in rows])
+
+
 def encode(table):
-    """The bytes an ECU would send for this table (used by the simulated ECU)."""
-    if table.empty:
+    """The bytes an ECU would send for this table (used by the simulated ECU). A table with rows and no columns (or
+    the other way round) is written all the same, as FuelTech's converter writes it."""
+    if not table.rows and not table.columns:
         return bytes([0, 0])                # no rows, no columns: what FuelTech's converter sends for an empty table
     kind = table.kind
     short = lambda value: int(round(value)).to_bytes(2, "big", signed=True)

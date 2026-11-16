@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 
-from fttune import agent
+from fttune import agent, catalog
 from fttune.logfile import Shelf
 from fttune.server import serve
 from fttune.session import Session
@@ -52,14 +52,15 @@ class SimulatedUnitTest(Served):
         status = self.app.status()
         self.assertEqual((status["source"], status["connected"], status["problem"]), ("simulated ECU", True, None))
         self.assertEqual((status["unit"]["product"], status["unit"]["firmware"]), ("FT550", "4.91"))
-        self.assertEqual((status["tables"], status["live_values_being_sent"], status["map_in_use"]), (315, 47, 1))
+        tables = len(catalog.tables(self.session.compat))       # the simulated ECU's map format (demo.tune_for)
+        self.assertEqual((status["tables"], status["live_values_being_sent"], status["map_in_use"]), (tables, 47, 1))
 
     def test_status_warns_that_a_simulation_does_not_measure_anything(self):
         self.assertIn("not measurements", self.app.status()["note"])
 
     def test_tables_are_listed_with_the_main_ones_first(self):
         listed = self.app.list_tables()
-        self.assertEqual(listed["count"], 315)
+        self.assertEqual(listed["count"], len(catalog.tables(self.session.compat)))
         self.assertEqual(listed["tables"][0], {"parameter": 42, "title": "Main fuel table A (by MAP)", "main": True,
                                                "feature": "Main fuel injection table", "menu": "Injection",
                                                "in_use": True})
@@ -359,16 +360,18 @@ class LogsTest(Served):
 
 
 def _harness_there():
-    from fttune import sending
-    return sending.harness() is not None
+    """Whether fttune's own code reads the tune of the simulated ECU these tests use (tests/current.py)."""
+    from tests import current
+    return current.there()
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE) and _harness_there(), "FuelTech's code or its sample maps are not here")
+@unittest.skipUnless(os.path.exists(SAMPLE) and _harness_there(), "the sample tune or the layout of map format 182 is not here")
 class EcuLogsTest(Served):
     """The logs in a simulated ECU's own memory, read out and then read like any other log."""
 
     def setUp(self):
-        self.app = self.serve(lambda session: session.open_demo(SAMPLE))
+        from tests import current
+        self.app = self.serve(lambda session: session.open_demo(current.path()))
         self.session.demo.memory_delay_s = 0
         wait_for(lambda: self.session.frame()["slot"] is not None)
 

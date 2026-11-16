@@ -151,9 +151,9 @@ export function openMenu(open) {
   }
 }
 
-/** Have FuelTech's own code read the changed tune, and say what it makes of it. */
+/** Encode the changed tune as an ECU would be sent it, and say what comes of it. */
 export async function checkEdit() {
-  const waiting = t('Checking with FuelTech’s own code…');
+  const waiting = t('Checking the changed tune…');
   notify(waiting);
   $('busy').hidden = false;
   working.count += 1;

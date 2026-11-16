@@ -11,8 +11,11 @@ into plain Python values:
     an array of numbers  array.array
 
 It only reads data. Nothing named in the stream is looked up, created or run.
+
+dump() does the other way round, for the log files fttune makes itself (logdecode.py): see the end.
 """
 import array
+import collections
 import struct
 import sys
 
@@ -307,3 +310,191 @@ def load(data):
         return _plain(reader.objects[root_id], reader.objects, {})
     finally:
         sys.setrecursionlimit(limit)
+
+
+# ---- writing ----------------------------------------------------------------------------------------
+#
+# The other way round: plain Python values written as such a stream, the way BinaryFormatter writes an object that
+# is marked serializable. Every object of a class says which class it is; the first of a class also says what its
+# members are and of what kind. Numbers, true and false, and dates are written in place; texts the first time they
+# come, and after that as a reference to the first; objects of classes that are values (enums) in place; every other
+# object as a reference, the object itself after the one that refers to it, in the order they were referred to.
+
+BOOLEAN, BYTE, DOUBLE, INT16, INT32, INT64, UINT32, DATETIME = 1, 2, 6, 7, 8, 9, 15, 13      # PrimitiveTypeEnumeration
+STRING = "string"
+_PACKED = {code: form for code, (form, _) in _PRIMITIVES.items()}
+_PACKED[DATETIME] = "<q"
+
+
+class Class:
+    """A class as the stream describes it: its full name, the library it is from (None for .NET's own), and its members
+    in order, each (name, kind). A kind is one of the numbers above (written in place), STRING, Primitives.of(code) (an
+    array of numbers), or the full name of a class (a reference, or the thing in place if ``value`` says the class is
+    a value): Class.ref(name, library) for a library's class, Class.ref(name) for one of .NET's own. ``value``: its
+    objects are values, written in place (an enum is such a class with the one member value__)."""
+
+    def __init__(self, name, members, library=None, value=False):
+        self.name, self.members, self.library, self.value = name, list(members), library, value
+
+    @staticmethod
+    def ref(name, library=None):
+        return ("class", name, library)
+
+    @staticmethod
+    def enum(name, library, underlying=INT32):
+        return Class(name, [("value__", underlying)], library, value=True)
+
+
+class Primitives:
+    """An array of numbers of one primitive kind (bytes for BYTE)."""
+
+    def __init__(self, code, values):
+        self.code, self.values = code, values
+
+    @staticmethod
+    def of(code):
+        return ("primitives", code)
+
+
+class Instance:
+    """An object to write: its class and the values of its members, in the class's order."""
+
+    __slots__ = ("cls", "values")
+
+    def __init__(self, cls, values):
+        if len(values) != len(cls.members):
+            raise ValueError("%s has %d members, %d values given" % (cls.name, len(cls.members), len(values)))
+        self.cls, self.values = cls, list(values)
+
+
+class ArrayOf:
+    """An array of objects of one library class (what a List<T> of such objects keeps its items in)."""
+
+    def __init__(self, item, library, items):
+        self.item, self.library, self.items = item, library, list(items)
+
+
+class _Writer:
+    def __init__(self):
+        self.out = []
+        self.libraries = {}             # name -> id, given when first needed
+        self.classes = {}               # id(Class) -> id of its first object
+        self.texts = {}                 # text -> id of its first appearance
+        self.next_id = 1
+        self.next_value_id = -1
+        self.queue = collections.deque()
+
+    def new_id(self):
+        made, self.next_id = self.next_id, self.next_id + 1
+        return made
+
+    @staticmethod
+    def text(value):
+        raw = value.encode("utf-8")
+        length, prefix = len(raw), bytearray()
+        while True:                     # the length, seven bits at a time, lowest first
+            part = length & 0x7F
+            length >>= 7
+            prefix.append(part | (0x80 if length else 0))
+            if not length:
+                return bytes(prefix) + raw
+
+    def library(self, name):
+        if name not in self.libraries:
+            self.libraries[name] = self.new_id()
+            self.out.append(b"\x0c" + struct.pack("<i", self.libraries[name]) + self.text(name))
+        return self.libraries[name]
+
+    def kind_of(self, kind):
+        """(BinaryTypeEnumeration, what goes with it) for a member's kind."""
+        if isinstance(kind, int):
+            return _T_PRIMITIVE, bytes([kind])
+        if kind == STRING:
+            return _T_STRING, b""
+        if kind[0] == "primitives":
+            return _T_PRIMITIVES, bytes([kind[1]])
+        _, name, library = kind
+        if library is None:
+            return _T_SYSTEM_CLASS, self.text(name)
+        return _T_CLASS, self.text(name) + struct.pack("<i", self.library(library))
+
+    def object(self, made, object_id):
+        """An object record: the class's description the first time, after that only which class it is."""
+        cls = made.cls
+        known = self.classes.get(id(cls))
+        if known is None:
+            self.classes[id(cls)] = object_id
+            kinds = [self.kind_of(kind) for _, kind in cls.members]
+            library = self.library(cls.library) if cls.library is not None else None
+            head = bytearray(b"\x05" if library is not None else b"\x04")
+            head += struct.pack("<i", object_id) + self.text(cls.name) + struct.pack("<i", len(cls.members))
+            for name, _ in cls.members:
+                head += self.text(name)
+            head += bytes(kind for kind, _ in kinds) + b"".join(extra for _, extra in kinds)
+            if library is not None:
+                head += struct.pack("<i", library)
+            self.out.append(bytes(head))
+        else:
+            self.out.append(b"\x01" + struct.pack("<ii", object_id, known))
+        for (_, kind), value in zip(cls.members, made.values):
+            self.member(kind, value)
+
+    def member(self, kind, value):
+        if isinstance(kind, int):
+            self.out.append(struct.pack(_PACKED[kind], value))
+        elif value is None:
+            self.out.append(b"\x0a")
+        elif kind == STRING:
+            self.string(value)
+        elif isinstance(value, Instance) and value.cls.value:
+            object_id, self.next_value_id = self.next_value_id, self.next_value_id - 1
+            self.object(value, object_id)
+        else:
+            object_id = self.new_id()
+            self.queue.append((object_id, value))
+            self.out.append(b"\x09" + struct.pack("<i", object_id))
+
+    def string(self, value):
+        known = self.texts.get(value)
+        if known is not None:
+            self.out.append(b"\x09" + struct.pack("<i", known))
+            return
+        object_id = self.texts[value] = self.new_id()
+        self.out.append(b"\x06" + struct.pack("<i", object_id) + self.text(value))
+
+    def referred(self, object_id, value):
+        """An object written after the one that referred to it."""
+        if isinstance(value, Instance):
+            self.object(value, object_id)
+        elif isinstance(value, Primitives):
+            self.out.append(b"\x0f" + struct.pack("<ii", object_id, len(value.values)) + bytes([value.code]))
+            if value.code == BYTE:
+                self.out.append(bytes(value.values))
+            elif value.code in _ARRAY_CODES and array.array(_ARRAY_CODES[value.code]).itemsize == _PRIMITIVES[value.code][1]:
+                packed = array.array(_ARRAY_CODES[value.code], value.values)
+                if sys.byteorder != "little":
+                    packed.byteswap()
+                self.out.append(packed.tobytes())
+            else:
+                self.out.append(b"".join(struct.pack(_PACKED[value.code], item) for item in value.values))
+        elif isinstance(value, ArrayOf):
+            library = self.library(value.library)
+            self.out.append(b"\x07" + struct.pack("<iBii", object_id, 0, 1, len(value.items)) + bytes([_T_CLASS])
+                            + self.text(value.item) + struct.pack("<i", library))
+            for item in value.items:
+                self.member(("class", value.item, value.library), item)
+        else:
+            raise ValueError("nothing here writes a %s into the stream" % type(value).__name__)
+
+
+def dump(root):
+    """The bytes of a binary-formatter stream holding ``root`` (an Instance) and everything it refers to."""
+    writer = _Writer()
+    root_id = writer.new_id()
+    writer.out.append(b"\x00" + struct.pack("<iiii", root_id, -1, 1, 0))
+    writer.object(root, root_id)
+    while writer.queue:
+        object_id, value = writer.queue.popleft()
+        writer.referred(object_id, value)
+    writer.out.append(b"\x0b")
+    return b"".join(writer.out)

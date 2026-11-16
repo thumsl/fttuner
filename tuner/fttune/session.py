@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-from . import autotune, catalog, demo, edit, features, finding, i18n, mapfile, onunit, screens, sending
+from . import autotune, catalog, demo, edit, features, finding, i18n, layout, mapfile, onunit, screens, sending
 from . import prefs as prefs_module
 from . import scope as scope_module
 from . import tables as tables_module
@@ -97,7 +97,7 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 9                                # what the page needs of this program: it says so when it is given less
+PAGE = 10                               # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
@@ -127,6 +127,14 @@ class _TuneMoved(Exception):
     """The ECU's tune was read again while a change to it was being worked out."""
 
 
+def _choices(compat, path):
+    """The names a setting with named choices takes in a map format, or None where that is not known."""
+    try:
+        return layout.choices(compat, path)
+    except layout.Unknown:
+        return None
+
+
 class _Run:
     """One run of autotune: its controller, whose run it is, and the ECU, map slot and table it works on."""
 
@@ -154,13 +162,14 @@ class Session:
         #                                         one for each language
         self.notes_folder = notes               # where what was learned about a car is written down for the next session
         self._notes_here = []                   # the same for a simulated unit: kept only while fttune runs
-        # The settings of the tune a unit runs: FuelTech's own code reads the whole tune out of the unit, in the
-        # background, once it is connected (the app asks for this; it takes that code and some seconds).
+        # The settings of the tune a unit runs: the whole tune is read out of the unit, in the background, once it is
+        # connected (the app asks for this; it takes some seconds), and made a tune of by the layout of its map format.
         self.settings_from_unit = settings_from_unit
         self.unit_tune = None                   # the tune the unit runs, settings and all, as it is now
         self._unit_tune_base = None             # ... as it was read, or last saved to the unit: what changes are counted from
         self._unit_tune_of = None               # (the unit, the map slot) it was read from, also when that failed
         self._unit_tune_why = None              # why there is none
+        self._unit_tune_unread = set()          # its settings fttune does not reproduce exactly: not read, not changed
         self._reading_tune = False
         self._setting_turn = threading.Lock()   # held while one setting is changed: they are taken one after another
         self.allow_writes = allow_writes        # a real unit may be written to: only when fttune was started so
@@ -178,7 +187,6 @@ class Session:
         #                                         it travels with the live values, so a page sees what it did not do itself
         self.sending = None                     # the latest sending of a tune: how far it is, then what came of it
         self._checked_slot = None               # the slot a tune was sent to and read back the same, in this session
-        self._harness = None                    # whether FuelTech's own code can be run here (looked up once)
         self.logbook = logmemory.Logbook(self, ecu_logs)    # the ECU's own log memory, and logs being read out of it
         self.shelf = logfile.Shelf(None, ecu_folder=ecu_logs)   # the logs on offer (the server's, once it serves)
         self._check_every_s, self._stalled_after_s = check_every_s, stalled_after_s
@@ -436,7 +444,7 @@ class Session:
                 for listed in standing.values():
                     for path, entry in listed.items():
                         draft.set_setting(path, entry[1], named=True)
-                parts = sending.setting_bytes(draft.save(), edit.saved(tune))       # FuelTech's own code: a second or two
+                parts = sending.setting_bytes(draft.save(), edit.saved(tune))
             except (sending.SendError, KeyError, ValueError):
                 pass                            # then they cannot be told from the rest of the block: left in the journal
         return {parameter: (listed,) + tuple(parts[parameter]) for parameter, listed in standing.items() if parameter in parts}, gone
@@ -487,11 +495,18 @@ class Session:
 
     def _read_unit_tune(self, unit, slot):
         tune = why = None
+        unread = set()
         try:
             simulated = self.demo
             if self.source == "demo" and simulated is not None and not simulated.whole:
-                simulated.load(sending.buffers_of([edit.saved(self.tune)])[0])      # so that it has settings to read
-            tune = mapfile.MapFile(later(lambda: tr("the ECU's tune")), data=sending.read_tune(unit, unit.status_payload, slot))
+                try:
+                    simulated.load(sending.buffers_of([edit.saved(self.tune)])[0])      # so that it has settings to read
+                except sending.SendError as exc:
+                    raise sending.SendError(later(lambda detail=reason(exc): tr("the simulated ECU holds only the tables of "
+                                                                                "its tune file: %s") % said(detail)))
+            tune = sending.read_settings(unit, unit.status_payload, slot)
+            unread = tune.unread
+            tune.path = later(lambda: tr("the ECU's tune"))
         except Exception as exc:                # whatever it is, the tables do not depend on it
             why = later(lambda detail=reason(exc): tr("The ECU's settings could not be read: %s.") % said(detail).rstrip("."))
         with self._lock:
@@ -519,6 +534,7 @@ class Session:
                     self._journal_entry({"what": "lost", "parameter": parameter,
                                          "table": english(lambda: onunit.Block(parameter).title), "who": "fttune", "slot": slot + 1})
             self.unit_tune, self._unit_tune_base, self._unit_tune_why = tune, tune, why
+            self._unit_tune_unread = unread
             before = live.settings_before() if live is not None and live.slot == slot else {}
             if tune is not None and before:     # changes that are not saved: counted from what the unit held before them
                 try:
@@ -536,8 +552,8 @@ class Session:
         there and then). Returns {"before", "after"} as the tune stores them. ``check(what, before, after, first)``
         may refuse a change to the ECU's tune by raising. KeyError for a setting the tune does not have,
         ValueError for a value it does not take and when the ECU's tune may not be changed."""
-        # One setting at a time. Working one out takes FuelTech's code a second or two, and another asked for
-        # meanwhile (a second switch flipped on the page) has to start from the tune as the first leaves it.
+        # One setting at a time. Working one out takes a moment, and another asked for meanwhile (a second switch
+        # flipped on the page) has to start from the tune as the first leaves it.
         with self._setting_turn:
             for attempt in range(3):
                 try:
@@ -563,13 +579,16 @@ class Session:
                                                                  "here: only its tables can be changed. A tune file's "
                                                                  "settings can be."))
             was = tune.setting(path)
+            if layout.canonical(path) in self._unit_tune_unread:
+                raise ValueError(tr("%s is kept in the ECU in a way fttune does not reproduce exactly, so it is neither "
+                                    "read nor changed here. Nothing was changed.") % edit._shown(path))
             if isinstance(value, bool):
                 value = "true" if value else "false"
             elif was is not None and edit._is_number(was) and "." not in was and edit._is_number(str(value)) \
                     and float(value) == int(float(value)):
                 value = str(int(float(value)))          # a whole number stays written as one: 4, not 4.0
             draft = edit.Draft(tune)
-            draft.set_setting(path, value, named=True)      # a named choice: FuelTech's own code, below, says if there is such a name
+            draft.set_setting(path, value, named=True)      # a named choice: the layout, below, says if there is such a name
             what, before, after = edit._shown(path), was, draft.tune.setting(path)
             if before == after:
                 return {"before": before, "after": after}
@@ -577,10 +596,11 @@ class Session:
                 check(what, before, after, base.setting(path))
             files = edit.saved(tune), draft.save()
         try:
-            changed = sending.setting_bytes(*files)     # FuelTech's own code, a second or two: not while everything waits
+            changed = sending.setting_bytes(*files)     # a moment: not while everything waits
         except sending.SendError as exc:
-            if not edit._is_number(after) and after not in ("true", "false"):
-                raise ValueError(tr("%s: FuelTech's own code does not take \"%s\" for it (it holds \"%s\"). The names are "
+            if not edit._is_number(after) and after not in ("true", "false") \
+                    and after not in (_choices(tune.compat, path) or (after,)):
+                raise ValueError(tr("%s: the ECU's map format does not take \"%s\" for it (it holds \"%s\"). The names are "
                                     "FuelTech's own, as the tune writes them. Nothing was changed.") % (what, after, before))
             raise ValueError(tr("%s: what to change in the ECU could not be worked out (%s).") % (what, said(exc)))
         if not changed:
@@ -721,10 +741,10 @@ class Session:
             return tr("%s (edited).ftm") % stem, draft.save()
 
     def edit_check(self):
-        """What FuelTech's own code makes of the tune with its changes (see edit.check_with_fueltech)."""
+        """What the tune with its changes becomes when it is encoded for an ECU (see edit.check)."""
         with self._lock:
             draft = self._draft()
-        return edit.check_with_fueltech(draft)
+        return edit.check(draft)
 
     # ---- what an agent may change of the tune the unit runs ------------------------------------------------
     # Nothing, until a person switches it on (agent_allow). Then: cells of any table of the tune (or only of the
@@ -1571,11 +1591,9 @@ class Session:
             return False, tr("The ECU has not said which of its map slots is in use.")
         if _slot_count(self.status) < 2:
             return False, tr("This ECU has one map slot only, so there is no spare one to send a tune to.")
-        if self._harness is None:
-            self._harness = sending.harness() is not None
-        if not self._harness:
-            return False, tr("FuelTech's own code cannot be run on this computer (it needs dotnet and the built harness), "
-                             "and without it fttune does not know what to send.")
+        why = sending.cannot_send(self.status, self.opened)
+        if why is not None:
+            return False, said(why)
         return True, None
 
     def _send_state(self):
@@ -1710,6 +1728,7 @@ class Session:
         if found is not None:
             compared = len([write for write in plan.writes if write.slot == plan.slot])
             result = {"slot": slot, "rehearsal": True, "total": len(plan.writes), "tune_format": plan.tune_format,
+                      "tidied": list(getattr(plan, "said", [])),
                       "unit_format": plan.unit_format, "read": len(found.held), "unread": self._named(found.unread),
                       "lacks": len([kept for kept in found.held.values() if kept is None]),
                       "in_both": len(found.in_both), "alike": len(found.alike),
@@ -1750,6 +1769,7 @@ class Session:
                       "written": len(outcome.written), "total": len(plan.writes), "unknown": named(outcome.unknown),
                       "differing": named(entry["parameter"] for entry in outcome.differing), "unread": named(outcome.unread),
                       "tune_format": plan.tune_format, "unit_format": plan.unit_format,
+                      "tidied": list(getattr(plan, "said", [])),
                       "kept_in": self._keep_before(outcome, name) if outcome.before else None}
         with self._lock:
             if self.sending is None:
@@ -1803,9 +1823,10 @@ class Session:
         return unit.live.snapshot()[3]
 
     def open_demo(self, path, active_slot=0):
-        """A simulated ECU that holds the given map and runs a made-up engine."""
+        """A simulated ECU that holds the given map and runs a made-up engine. Where fttune has no checked layout of
+        the map's format, the ECU is of the nearest format it has one of (demo.tune_for)."""
         self.close()
-        tune = mapfile.MapFile(path)
+        tune = demo.tune_for(mapfile.MapFile(path))
         with self._lock:
             self.tune = tune
             self.demo = demo.DemoUnit(tune, active_slot=active_slot)

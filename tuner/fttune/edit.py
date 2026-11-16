@@ -8,8 +8,8 @@ be changed yet, because the names a setting accepts are not known here.
 Several cells of a table can be changed in one go (set, add, subtract, multiply, interpolate, smooth),
 and the latest change can always be taken back.
 
-A draft is saved in the gzip wrapping FT Manager has always read. Tests hand saved files to
-FuelTech's own loader and compare, parameter by parameter, what it would send to an ECU.
+A draft is saved in the gzip wrapping FT Manager has always read. ``check`` encodes it as an ECU would be
+sent it; tests compare that, parameter by parameter, with what FuelTech's own loader makes of the saved file.
 Nothing here talks to an ECU.
 """
 import gzip
@@ -17,7 +17,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from . import catalog, mapfile
-from .i18n import tr
+from .i18n import reason, said, tr
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")      # one of a setting's named choices, as a tune file writes them
 
@@ -305,63 +305,41 @@ class Draft:
         return saved(self.tune)
 
 
-def _harness():
-    """FuelTech's own code, if it can be run on this computer (the flasher's harness and dotnet); else None."""
-    import importlib.util
-    import os
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "fueltech.py")
-    if not os.path.exists(path):
-        return None
-    spec = importlib.util.spec_from_file_location("fttune_fueltech_harness", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module if module.available() else None
+def check(draft):
+    """Encode the draft as an ECU of its map format would hold it, and say what comes of it.
 
+    ``differs``: what an ECU would be sent differently from the original tune (it should be just what was changed).
+    ``fix_up_would_alter``: what FT Manager's own tidying-up before a write (Adjust.FixAllFunctions, tidy.fix_ups) would
+    change in the edited tune and did not change in the original; a sign that the edit left something FT Manager
+    considers inconsistent. ``checked`` is False, with the reason, where fttune's own code does not cover the tune or
+    a value of it does not fit the field an ECU keeps it in (the setting is named)."""
+    from . import layout, sending, tidy
 
-def check_with_fueltech(draft):
-    """Have FuelTech's own loader read the draft as a saved file, and say what comes of it.
+    def held(tune):
+        return layout.blocks_of(tune, tune.compat)
 
-    ``differs``: what an ECU would be sent differently from the original tune (it should be just what
-    was changed). ``fix_up_would_alter``: what FT Manager's own tidying-up before a write
-    (Adjust.FixAllFunctions) would change in the edited tune and did not change in the original; a
-    sign that the edit left something FT Manager considers inconsistent.
-    ``checked`` is False, with the reason, where FuelTech's code cannot be run or cannot read the original.
-    """
-    import os
-    import shutil
-    import tempfile
-    harness = _harness()
-    if harness is None:
-        return {"checked": False, "summary": tr("FuelTech's own code cannot be run on this computer, so only fttune's "
-                                                "own checks were made."), "differs": [], "fix_up_would_alter": []}
-    folder = tempfile.mkdtemp(prefix="fttune-check-")
     try:
-        saved, original = os.path.join(folder, "edited.ftm"), os.path.join(folder, "original.ftm")
-        with open(saved, "wb") as fh:
-            fh.write(draft.save())
-        with open(original, "wb") as fh:
-            fh.write(Draft(draft.original).save())
-        ask = lambda path, fix: {"op": "adjust_buffers_from_file", "path": path, "parameters": "all", "fix": fix}
-        answers = harness.run([ask(original, False), ask(saved, False), ask(original, True), ask(saved, True)])
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-    if any("exception" in answer for answer in answers):
-        return {"checked": False, "summary": tr("FuelTech's own loader could not read the file: %s")
-                                             % next(a["exception"] for a in answers if "exception" in a)[:160],
-                "differs": [], "fix_up_would_alter": []}
-    before, after, before_fixed, after_fixed = (answer["result"] for answer in answers)
+        why = sending.missing_layout(draft.tune.compat)
+        if why is not None:
+            raise sending.SendError(why)
+        original, edited = sending.loaded(draft.original), sending.loaded(draft.tune)
+        sending._whole_tune(edited, edited.compat)
+        before, after = held(original), held(edited)
+        before_fixed, after_fixed = held(tidy.fix_ups(original)[0]), held(tidy.fix_ups(edited)[0])
+    except (sending.SendError, layout.Unknown, tidy.NotCovered, ValueError) as exc:
+        return {"checked": False, "summary": tr("The changed tune could not be checked: %s.")
+                % said(reason(sending.refusal(exc))).rstrip("."), "differs": [], "fix_up_would_alter": []}
     kinds = catalog.tables(draft.tune.compat)
 
     def named(keys):
-        return [kinds[int(key)].title if int(key) in kinds else tr("settings block %d") % int(key) for key in sorted(keys, key=int)]
+        return [kinds[key].title if key in kinds else tr("settings block %d") % key for key in sorted(keys)]
 
-    differs = [key for key in before if key != "compat" and before[key] != after.get(key)]
-    altered = [key for key in after if key != "compat" and after[key] != after_fixed.get(key)
-               and before.get(key) == before_fixed.get(key)]
-    summary = (tr("FuelTech's own loader reads the saved file; an ECU would be sent %d parameter differently from the "
-                  "original") if len(differs) == 1 else
-               tr("FuelTech's own loader reads the saved file; an ECU would be sent %d parameters differently from the "
-                  "original")) % len(differs)
+    differs = [key for key in before if before[key] != after.get(key)]
+    altered = [key for key in after if after[key] != after_fixed.get(key) and before.get(key) == before_fixed.get(key)]
+    summary = (tr("fttune encodes the changed tune for its map format; an ECU would be sent %d parameter differently "
+                  "from the original") if len(differs) == 1 else
+               tr("fttune encodes the changed tune for its map format; an ECU would be sent %d parameters differently "
+                  "from the original")) % len(differs)
     summary += tr(". FT Manager's own tidying-up before a write would change %d more.") % len(altered) if altered else \
         tr(", and FT Manager's own tidying-up before a write would change nothing more.")
     return {"checked": True, "summary": summary, "differs": named(differs), "fix_up_would_alter": named(altered)}

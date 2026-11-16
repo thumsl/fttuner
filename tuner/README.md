@@ -14,7 +14,9 @@ Installation for each system: [../docs/INSTALL.md](../docs/INSTALL.md).
 ./bin/fttune                   # the ECU on the USB cable, picked up as soon as it answers
 ```
 
-It serves the page at `http://127.0.0.1:8765` and opens it. `--logs FOLDER` sets the folder of log files,
+Without a file, `--demo` holds FT Manager's sample tune (map format 172) as FT Manager would send it to an ECU of
+map format 182, so the simulated ECU has settings as well as tables. It serves the page at `http://127.0.0.1:8765`
+and opens it. `--logs FOLDER` sets the folder of log files,
 `--port N` the port, `--no-browser` keeps the browser shut, `--prefs FILE` sets where preferences are kept, and
 `--allow-writes` unlocks writing to a real ECU (see [Writing to an ECU](#writing-to-an-ecu)).
 
@@ -118,8 +120,11 @@ change goes to the ECU at once:
    table 48). For those, the change stands if every changed cell holds what was sent to within rounding;
    otherwise fttune puts back what was there.
 
-Settings work the same way (numbers and switches; not yet those with named choices on the page). A setting
-kept in two blocks is written to both, or to neither. A table under a password, or one that repeats an axis
+Settings work the same way (numbers and switches; not yet those with named choices on the page). They are read
+out of the ECU some seconds after it connects, and a change's bytes are worked out, by fttune's own code (see
+[Our code and FuelTech's](#our-code-and-fueltechs)). A setting kept in two blocks is written to both, or to
+neither; one fttune does not reproduce exactly (on format 182, the tuner's password) is shown with a fresh tune's
+value and refused when changed. A table under a password, or one that repeats an axis
 value, is left alone.
 
 **Save to ECU** (top bar, ⌘S) writes each changed table or block of settings to flash and reads it back. It
@@ -197,7 +202,9 @@ idle), and a look at the proposals before applying any.
 *Send this tune to the ECU…* sends the open tune file, with its changes, into a map slot that is **not** in
 use:
 
-1. The tune is turned into a plan of write requests. The plan is refused unless every request goes to the
+1. The tune is turned into a plan of write requests as FT Manager's own `Device.WriteAdjust` does: the file read
+   as its loader reads it, tidied up and converted for the ECU's map format and racing class (what that changed
+   is listed in the dialog), encoded in FT Manager's order, the slot's name last. The plan is refused unless every request goes to the
    chosen slot, none to the slot in use, and none changes which map is in use.
 2. What the chosen slot holds is read and saved to `backups/`, named after the ECU's serial number, before
    anything is written.
@@ -230,7 +237,9 @@ nor starts or stops a recording.
   with its size, its share of the memory and the map slot it was recorded on. The list can be read with the
   engine running.
 - **Reading one out**: the ECU is asked in pieces of 2048 bytes, and live values carry on in between. On a real
-  ECU the engine must be stopped. Reading the map slot's tune takes about 12 s. Where fttune already holds it,
+  ECU the engine must be stopped. fttune makes the log file itself (`fttune/logdecode.py`), with the tune of the
+  map slot the log was recorded on, read from the ECU; that takes a few seconds. Logs of map formats before 134
+  are laid out otherwise and refused. Where fttune already holds it,
   the log opens at once, and is made again once the fresh tune is in. Cancel (Escape) stops the read; nothing
   is kept of a stopped or failed read.
 - **Where it goes**: from a real ECU into `logs/`, named `<serial>-log<N>-<mark>.ftml`, with a line in the
@@ -263,6 +272,27 @@ nor starts or stops a recording.
 
 `--url` or `$FTTUNE_URL` points the server at an app on another port.
 
+## Our code and FuelTech's
+
+fttune does its work with its own code and never runs FuelTech's. FuelTech's code is what the generators in
+`tools/` read (`gen_layout.py N`: how map format N keeps a tune's settings; `gen_logdecode.py`: logs read out of an
+ECU; `gen_tidy.py`: FT Manager's starting tables; see [INSTALL](../docs/INSTALL.md#ft-managers-data-made-once)),
+and what the tests compare with (`tools/yardstick.py`, skipped where dotnet and the harness are missing).
+
+- **Covered**: the settings of map formats 127, 156, 157, 168, 182 and 189, whose layouts passed every check
+  against FuelTech's converter (`fttune/layout.py`); FT Manager's own conduct around it (`fttune/tidy.py`) for
+  tune files of file versions 123 to 137, before any write, and after a read from format 172 on. So an ECU's
+  tune is read from formats 182 and 189 today. A tune read out of the simulated ECU holds every setting and table
+  FuelTech's own `ReadAdjust` makes of it, but the serial number (enciphered by FT Manager with a key of its own)
+  and `SW_Version`. Of 84 sendings (fourteen tunes for FT500, FT550 and FT600; formats 127 to 189; variations 0,
+  401, 601, 700, 800), the 69 fttune plans are byte for byte FT Manager's own `WriteAdjust`.
+- **Refused, with the reason**: any other map format (`gen_layout.py N` makes its layout; 133, 135, 172 and 173
+  did not pass), sending to format 127 (FT Manager's own write fails there), older tune files, a tune for another
+  kind of ECU, a tune lacking settings its format keeps, a table lacking a cell for an ECU below format 157 (FT
+  Manager's converter stops there), and a value that does not fit its field. That last on purpose: the
+  comparisons ran FuelTech's code on modern .NET on a Mac, which turns an out-of-range number into the nearest
+  limit where FT Manager on Windows may wrap it, so fttune imitates neither.
+
 ## What has run on a real ECU
 
 One FT550 (firmware 5.31, map format 182, three map slots):
@@ -276,6 +306,9 @@ One FT550 (firmware 5.31, map format 182, three map slots):
   4 above).
 - **15 November 2026**: four logs were read out of its memory from the page, engine stopped (27 KB to 3 MB, 14 to
   57 s each).
+
+All of the above ran with FuelTech's code doing the settings' work. With fttune's own code (since 16 November
+2026), reading the settings, changing a setting, saving and sending a tune have only run on the simulated ECU.
 
 Not yet on a real ECU: Autotune; sending a tune file; the scope; what an ignition cycle does to unsaved changes;
 stopping a log read midway; saving a log file; the agent's log tools; the settings pages and what is "off".
@@ -315,7 +348,10 @@ fttune/edit.py                  changes to a tune file, the multi-cell tools, un
 fttune/link.py, unit.py         the USB conversation (framing and USB from ../flasher)
 fttune/onunit.py                changing the tune an ECU runs; the agent's limits
 fttune/autotune.py              Autotune: readings to corrections, no I/O of its own; the session runs it
-fttune/sending.py               sending a tune to an ECU, and rehearsing it
+fttune/sending.py               a tune and an ECU: reading it out, a setting's bytes, sending and rehearsing
+fttune/layout.py                a map format's settings as an ECU's bytes and back (data/layout_N.json)
+fttune/tidy.py                  what FT Manager does to a tune on loading a file, before a write, after a read
+fttune/logdecode.py             a log in an ECU's memory made into an FT Manager log file
 fttune/logmemory.py             the logs in an ECU's memory
 fttune/demo.py, demolog.py      the simulated ECU and its log memory
 fttune/session.py, server.py    what is open; the local web server and its JSON API
@@ -324,7 +360,8 @@ fttune/scope.py                 the ECU's oscilloscope
 fttune/agent.py, mcp_server.py  the agent tools
 fttune/prefs.py                 preferences (prefs.json)
 fttune/web/                     the page (UI.md: the rules it holds to)
-tools/                          generators for data/*.json, ui_look.py, shoot.mjs (drives the page in headless Chrome)
+tools/                          generators for data/*.json, ui_look.py, shoot.mjs (drives the page in headless Chrome),
+                                yardstick.py (FuelTech's code, for tests to compare with)
 journal/, backups/, logs/, notes/   written while running, per ECU (not in git)
 ```
 
@@ -344,6 +381,8 @@ Poly Haven (`web/textures/`, CC0). The grid's colour scale is ColorBrewer's "Spe
 uv run --no-project --python 3.14 --with "mcp>=2.3,<3" python -I -B -m unittest discover -s tests -t .   # with the MCP tests
 ```
 
-No test touches this computer's USB: every ECU in them is the simulated one. The page has no automatic tests.
+No test touches this computer's USB: every ECU in them is the simulated one. The tests that compare with
+FuelTech's code need dotnet and the built harness and are skipped without them (`FTORACLE_DIR` on an empty
+folder makes it count as missing). The page has no automatic tests.
 It is checked by driving it in headless Chrome with `tools/shoot.mjs` (see `UI.md`). With eight tabs open in
 one browser, only the one on show took live values in, and every one was answered.

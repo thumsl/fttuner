@@ -1,10 +1,11 @@
-"""Sending a tune to an ECU.
+"""A tune and an ECU: reading the whole tune out of one, what a change to a setting changes in it, and sending a tune.
 
-What is sent is not worked out here. FT Manager's own code (Device.WriteAdjust, run through the
-harness in ../flasher/tools/oracle) writes the tune to a stand-in for the ECU: something that says
-about itself what the ECU says, acknowledges everything and keeps every request. Those requests,
-in that order, are the plan. So the conversion of a tune into bytes, the fix-ups FT Manager makes
-before a write, and the order of the parameters are FuelTech's, not ours.
+All of it is fttune's own code. A tune's settings become an ECU's bytes and the way back by the layout of the ECU's
+map format (layout.py), and FT Manager's own conduct around that, before it sends a tune and after it read one, is
+tidy.py's. What is sent is what FT Manager's Device.WriteAdjust sends, in its order: the tests compare the two byte
+for byte, where FuelTech's own code can be run. Where fttune's own code does not cover an ECU or a
+tune (a map format without a checked layout, a step of FT Manager's not done in tidy.py, a value that does not fit
+its field), nothing is guessed: SendError, with the reason.
 
 Carrying a plan out adds what FT Manager does not do: what the slot held is read first and kept,
 and afterwards every parameter is read back and compared with what was sent.
@@ -20,17 +21,14 @@ What is said here is kept for later (i18n.later): it is made in a thread of the 
 on the page afterwards in the page's language.
 """
 import collections
-import importlib.util
 import os
-import tempfile
-import threading
 import time
+import xml.etree.ElementTree as ET
 
-from . import demo, mapfile
+from . import layout, mapfile, tidy
 from . import unit as units
 from .i18n import later, reason, said, tr
-from .link import ACK, END_WRITE, EP_IN, NACK, READ_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS
-from ftflash import model, packet                                   # noqa: E402
+from ftflash import model                                           # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SETTLE_S = 2.0                          # FT Manager waits this long after a write before it reads anything (an FT550)
@@ -103,243 +101,309 @@ class Rehearsal:
         self.problem = None             # why it stopped early, if it did
 
 
-def _tool(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+TUNERS_PASSWORD = 183       # the parameter a tuner's password is kept in: never asked of an ECU here
+GIVE_UP_AFTER = 3           # reading a tune stops after this many parameters in a row went unanswered
+# FT Manager reads the log channels' settings (parameter 460, in two pieces) in a step of its own, which carries on
+# when the ECU says it has no such parameter: the tune keeps a fresh tune's channel settings then. Of any other
+# parameter, that answer makes it give up reading the tune (Device.ReadFTManager_DataloggerSettings, ReadAdjust).
+MAY_LACK = (460, 1116)
 
 
-def harness():
-    """FuelTech's own code, if it can be run on this computer; else None."""
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "fueltech.py")
-    server = os.path.join(ROOT, "flasher", "tools", "oracle", "fake_device_server.py")
-    if not (os.path.exists(path) and os.path.exists(server)):
+def _status(status_payload):
+    status = status_payload if isinstance(status_payload, model.StatusInfo) else model.StatusInfo.parse(bytes(status_payload))
+    if status is None:
+        raise SendError(later(lambda: tr("the ECU's answer about itself could not be read")))
+    return status
+
+
+def missing_layout(compat):
+    """Why fttune's own code does not know the settings of map format ``compat``, in words that say what to do (kept
+    for later); None where it does (a layout that passed its checks against FuelTech's converter)."""
+    if compat is not None and layout.known(compat):
         return None
-    module = _tool("fttune_fueltech_harness", path)
-    return module if module.available() else None
+    if compat is not None and os.path.exists(os.path.join(layout.DATA, "layout_%d.json" % int(compat))):
+        return later(lambda: tr("fttune's layout of map format %d did not pass its checks against FT Manager's own "
+                                "converter, so fttune neither reads nor writes the settings of a tune in that format")
+                     % compat)
+    return later(lambda: tr("fttune has no layout of map format %s yet, so it neither reads nor writes the settings of a "
+                            "tune in that format. On a computer with FT Manager unpacked and dotnet, tools/gen_layout.py "
+                            "%s makes it (about 20 minutes)") % (compat, compat))
 
 
-class StandIn:
-    """What FuelTech's code writes to while a plan is made: it says what the ECU says about itself,
-    acknowledges every write, gives back what it was sent, and remembers every request."""
-
-    def __init__(self, status_payload):
-        self.status = bytes(status_payload)
-        self.memory, self.packets = {}, []
-        self._incoming, self._outgoing = bytearray(), bytearray()
-        self._lock = threading.Lock()
-
-    def note(self, text):
-        pass
-
-    def write(self, endpoint, data, timeout_ms=1000):
-        with self._lock:
-            self._incoming += data
-            for request in packet.extract(self._incoming):
-                self.packets.append(request)
-                answer = self._answer(request)
-                if answer is not None:
-                    self._outgoing += demo._frame(request.command, answer)
-
-    def _answer(self, request):
-        slot, payload = (request.flags >> 3) & 0x0F, request.payload
-        if request.command == STATUS:
-            return self.status
-        if request.command == START_WRITE:
-            return bytes([ACK])
-        if request.command == END_WRITE:
-            return None
-        if request.command == SEND_RAM_EEPROM and len(payload) >= 4:
-            self.memory[(slot, int.from_bytes(payload[:2], "big"))] = bytes(payload[4:])
-            return bytes([ACK])
-        if request.command == READ_RAM and len(payload) == 2:
-            kept = self.memory.get((slot, int.from_bytes(payload, "big")))
-            return bytes([NACK, 3]) if kept is None else bytes([ACK]) + payload + kept
-        return bytes([NACK, 2])
-
-    def read(self, endpoint, timeout_ms):
-        deadline = time.monotonic() + timeout_ms / 1000.0
-        while True:
-            with self._lock:
-                if endpoint == EP_IN and self._outgoing:
-                    data, self._outgoing = bytes(self._outgoing), bytearray()
-                    return data
-            if time.monotonic() >= deadline:
-                return b""
-            time.sleep(0.002)
+def refusal(exc):
+    """A SendError for what layout or tidy turned down, saying why."""
+    if isinstance(exc, SendError):
+        return exc
+    if isinstance(exc, tidy.NotCovered):
+        return SendError(reason(exc))
+    if isinstance(exc, layout.Unknown):
+        return SendError(later(lambda detail=str(exc): tr("fttune does not reproduce this part of the tune exactly: %s")
+                               % detail))
+    return SendError(later(lambda detail=reason(exc): tr("a value does not fit the field the ECU keeps it in: %s")
+                           % said(detail)))
 
 
-def run_fueltech(calls, device):
-    """Have FuelTech's own code do ``calls`` (operations of the harness) with ``device`` as its unit (anything
-    with the link's write and read); returns its answers. SendError if it cannot be run."""
-    tools = harness()
-    if tools is None:
-        raise SendError(later(lambda: tr("FuelTech's own code cannot be run on this computer (it needs dotnet and the built "
-                                         "harness), and without it fttune does not know what to send")))
-    server = _tool("fttune_fake_device_server", os.path.join(ROOT, "flasher", "tools", "oracle",
-                                                             "fake_device_server.py")).FakeDeviceServer(device)
+def _named_as_in_file(tune):
+    """The tune's name as its file writes it (MapFile.name has it trimmed)."""
+    node = tune._root.find("Name")
+    return "" if node is None or node.text is None else node.text
+
+
+def read_settings(unit, status_payload, slot, active_slot=None, progress=None):
+    """The whole tune in one map slot of an ECU, settings and all, as FT Manager makes it of what the ECU holds
+    (Device.ReadAdjust): a MapFile. Its ``unread`` are the settings fttune does not reproduce exactly from the ECU's
+    bytes: they hold a fresh tune's values and are not to be taken as read.
+
+    Each parameter is read from the ECU in the order FT Manager reads them, but for the one a tuner's password is
+    kept in, which is never asked. Then the layout of the ECU's map format makes the tune of them (layout.decode),
+    and FT Manager's own conversions after a read are made (tidy.after_read). Its name is the slot's, and its map
+    slot this one (FT Manager reads the slot's name through the slot in use, ``active_slot``: by default the one
+    read). SendError if it cannot be had, if the ECU keeps any of it under a tuner's password, if it lacks a
+    part the format has (FT Manager gives up then too, but for the log channels' settings, MAY_LACK), and where
+    fttune's own code does not cover the ECU. ``progress(done, total)`` is called as
+    it goes."""
+    status = _status(status_payload)
+    why = missing_layout(status.compat)
+    if why is not None:
+        raise SendError(why)
+    if not tidy.covers("after_read", status.compat, status.product_id, status.product_var):
+        raise SendError(later(lambda: tr("what FT Manager makes of a tune read from an ECU of map format %d is not done by "
+                                         "fttune") % status.compat))
+    order = [parameter for parameter in layout.read_order(status.compat) if parameter != TUNERS_PASSWORD]
+    held, locked, unread, absent, unanswered = {}, [], [], [], 0
+    for done, parameter in enumerate(order):
+        try:
+            kept = unit.read_kept(parameter, slot=slot)
+        except units.Refused:
+            unread.append(parameter)
+            unanswered = 0
+            continue
+        except IOError as exc:
+            unread.append(parameter)
+            unanswered += 1
+            if unanswered >= GIVE_UP_AFTER:
+                raise SendError(later(lambda detail=reason(exc): tr("the ECU stopped answering while its tune was read "
+                                                                    "(%s)") % said(detail)))
+            continue
+        unanswered = 0
+        if kept is None:
+            absent.append(parameter)
+        elif kept[1]:
+            locked.append(parameter)                    # under a tuner's password: left alone
+        else:
+            held[parameter] = kept[0]
+        if progress is not None:
+            progress(done + 1, len(order))
+    if locked:
+        raise SendError(later(lambda: tr("the ECU keeps parts of its tune under a tuner's password, so its settings are "
+                                         "not read")))
+    if unread:
+        raise SendError(later(lambda count=len(unread): tr("%d parts of the tune could not be read from the ECU") % count))
+    if [parameter for parameter in absent if parameter not in MAY_LACK]:
+        absent = [parameter for parameter in absent if parameter not in MAY_LACK]
+        raise SendError(later(lambda told=(", ".join(str(p) for p in absent[:8]), status.compat):
+                              tr("the ECU has no parameter %s, which a tune of map format %d holds, so fttune does not "
+                                 "make a tune of what it has") % told))
     try:
-        return tools.run(calls, port=server.port)
-    finally:
-        server.close()
+        name = unit.slot_name(slot, active_slot=slot if active_slot is None else active_slot)
+    except IOError:
+        name = ""
+    try:
+        decoded = layout.decode(status.compat, held, {"product_id": status.product_id, "product_var": status.product_var,
+                                                      "firmware": status.version})
+        tune = tidy.after_read(decoded, status)
+    except (layout.Unknown, tidy.NotCovered, ValueError) as exc:
+        raise refusal(exc)
+    root = tune._root
+    # as Device.ReadAdjust sets them, but for the serial number, which FT Manager writes enciphered with a key of its
+    # own: it stays empty. Its own version stands in SW_Version, so this one is fttune's.
+    for tag, text in (("Name", name), ("Index", str(slot)), ("SW_Version", "fttune"),
+                      ("FT_CLASS", _ecu_class(status.product_id))):
+        node = root.find(tag)
+        if node is None:
+            node = ET.SubElement(root, tag)
+        node.text = text
+    tune = mapfile.MapFile(tune.path, text=ET.tostring(root))
+    tune.unread = set(getattr(decoded, "unread", ()))
+    return tune
 
 
-TUNERS_PASSWORD = 183       # the parameter a tuner's password is kept in: never asked of a unit here
+def _ecu_class(product_id):
+    """The class of ECU a tune says it is for, as FT Manager works it out from the product number (Adjust.ProductID)."""
+    for low, high, name in ((400, 500, "FT45_CLASS"), (500, 550, "FT5_CLASS"), (550, 600, "FT55_CLASS"),
+                            (600, 700, "FT6_CLASS")):
+        if low <= product_id < high:
+            return name
+    return "UNKNOWN"
 
 
-class ReadThrough(StandIn):
-    """What FuelTech's code asks while it reads a whole tune out of an ECU. Each parameter it asks for is read
-    from the ECU by fttune itself, the way it reads a table, and handed on; nothing FuelTech's code sends
-    reaches the ECU, and whatever is not a question about a parameter is turned down here."""
-
-    def __init__(self, status_payload, unit):
-        super().__init__(status_payload)
-        self.unit, self.held, self.locked, self.unread, self.refused = unit, {}, [], [], []
-
-    def _answer(self, request):
-        slot, payload = (request.flags >> 3) & 0x0F, request.payload
-        if request.command == STATUS:
-            return self.status
-        if request.command == READ_RAM and len(payload) == 2:
-            parameter = int.from_bytes(payload, "big")
-            if parameter == TUNERS_PASSWORD:
-                return bytes([ACK]) + payload + bytes(16)       # as if none were set
-            try:
-                kept = self.unit.read_kept(parameter, slot=slot)
-            except IOError:
-                self.unread.append(parameter)
-                return bytes([NACK, 3])
-            if kept is None:
-                return bytes([NACK, 3])
-            if kept[1]:
-                self.locked.append(parameter)                   # under a tuner's password: left alone
-                return bytes([NACK, 3])
-            self.held[(slot, parameter)] = kept[0]
-            return bytes([ACK]) + payload + kept[0]
-        self.refused.append(request.command)
-        return bytes([NACK, 2])
+def read_tune(unit, status_payload, slot, active_slot=None):
+    """The whole tune in one map slot of an ECU (see read_settings), as the bytes of a tune file."""
+    from .edit import saved
+    return saved(read_settings(unit, status_payload, slot, active_slot))
 
 
-def read_tune(unit, status_payload, slot):
-    """The whole tune in one map slot of an ECU, settings and all, as the bytes of a tune file: FT Manager's own
-    Device.ReadAdjust makes it from what the ECU holds. SendError if it cannot be had, or if the ECU keeps
-    any of it under a tuner's password."""
-    stand_in = ReadThrough(status_payload, unit)
-    with tempfile.TemporaryDirectory(prefix="fttune-") as folder:
-        path = os.path.join(folder, "unit.ftm")
-        answer = run_fueltech([{"op": "read_adjust", "slot": slot, "active": slot, "save_to": path}], stand_in)[0]
-        result = answer.get("result") or {}
-        if stand_in.locked:
-            raise SendError(later(lambda: tr("the ECU keeps parts of its tune under a tuner's password, so its settings are "
-                                             "not read")))
-        if stand_in.unread:
-            raise SendError(later(lambda count=len(stand_in.unread): tr("%d parts of the tune could not be read from the ECU")
-                                  % count))
-        if "exception" in answer or not result.get("ok") or not result.get("saved"):
-            told = answer.get("exception") or result.get("save_error") or result.get("error")      # FuelTech's code's own words
-            raise SendError(later(lambda told=told: tr("FuelTech's own code could not read the ECU's tune: %s")
-                                  % (told or tr("no reason given"))[:300]))
-        with open(path, "rb") as fh:
-            return fh.read()
+def _tune_of(data):
+    try:
+        return mapfile.MapFile("tune", data=bytes(data))
+    except Exception as exc:                        # not a tune file at all
+        raise SendError(later(lambda detail=str(exc)[:200]: tr("the tune file could not be read: %s") % detail))
 
 
-def buffers_of(tune_files):
-    """For each tune file (its bytes), what FuelTech's own code would hold in an ECU for it: {parameter: bytes}."""
-    tools = harness()
-    if tools is None:
-        raise SendError(later(lambda: tr("FuelTech's own code cannot be run on this computer (it needs dotnet and the built "
-                                         "harness)")))
-    with tempfile.TemporaryDirectory(prefix="fttune-") as folder:
-        calls = []
-        for number, data in enumerate(tune_files):
-            path = os.path.join(folder, "%d.ftm" % number)
-            with open(path, "wb") as fh:
-                fh.write(data)
-            calls.append({"op": "adjust_buffers_from_file", "path": path, "parameters": "all"})
-        answers = tools.run(calls)
-    found = []
-    for answer in answers:
-        if "exception" in answer:
-            raise SendError(later(lambda told=answer["exception"][:300]: tr("FuelTech's own code could not read the tune: %s")
-                                  % told))
-        found.append({int(key): bytes.fromhex(value) for key, value in answer["result"].items() if key != "compat" and value})
+def lacking(tune, compat):
+    """The settings an ECU of map format ``compat`` keeps that the tune file does not have. layout.encode would give
+    them the values of its template, and FT Manager's converter does otherwise (a gearbox table with fewer entries
+    makes a shorter block): a tune that lacks any is not encoded here. A tune file FT Manager 5.72 saved has them all."""
+    values = layout._values(tune)
+    return [path for path, entry in layout._load(compat).settings.items() if path not in values and not entry.get("keyed")]
+
+
+def _whole_tune(tune, compat):
+    missing = lacking(tune, compat)
+    if missing:
+        raise SendError(later(lambda told=(len(missing), compat, ", ".join(missing[:3])):
+                              tr("the tune lacks %d settings that an ECU of map format %d keeps (%s), and fttune does not "
+                                 "make them up") % told))
+
+
+def loaded(tune):
+    """A tune file as FT Manager's loader leaves it (tidy.on_load): what layout.encode takes. SendError where fttune does
+    not bring a tune file of its file version up to date."""
+    try:
+        return tidy.on_load(tune)
+    except (tidy.NotCovered, ValueError) as exc:
+        raise refusal(exc)
+
+
+def held_by(tune, compat=None):
+    """What an ECU of map format ``compat`` (the tune's own by default) holds for a tune file: {parameter: bytes}, every
+    parameter a sending writes (layout.encode of the tune as FT Manager's loader leaves it), and the other names the
+    converter has for parts of them, as a simulated ECU is to hold them. Nothing of FT Manager's tidying-up before a
+    write is in it. SendError where fttune's own code does not cover it."""
+    compat = tune.compat if compat is None else compat
+    why = missing_layout(compat)
+    if why is not None:
+        raise SendError(why)
+    tune = loaded(tune)
+    _whole_tune(tune, compat)
+    try:
+        found = layout.encode(tune, compat)
+        written = set(layout.parameters(compat))
+        found.update({number: data for number, data in layout.blocks_of(tune, compat).items() if number not in written})
+    except (layout.Unknown, ValueError) as exc:
+        raise refusal(exc)
     return found
 
 
+def buffers_of(tune_files):
+    """For each tune file (its bytes), what an ECU of its map format would hold for it: {parameter: bytes} (held_by)."""
+    return [held_by(_tune_of(data)) for data in tune_files]
+
+
+def _pieces(compat):
+    """{parameter: (the converter's block, first byte, length or None for all of it)} of what an ECU of the format
+    holds. (The layout keeps this; it has no function for it yet.)"""
+    return {number: tuple(piece) for number, piece in layout._load(compat).pieces.items()}
+
+
 def setting_bytes(before, after):
-    """What a change to a tune (the bytes of a tune file before and after) changes in an ECU's memory, by FuelTech's
-    own encoding of both: {parameter: ({position: byte before}, {position: byte after})}. SendError if a parameter
-    would change its length."""
-    old, new = buffers_of([before, after])
-    changed = {}
-    for parameter in sorted(set(old) | set(new)):
-        a, b = old.get(parameter, b""), new.get(parameter, b"")
-        if a == b:
-            continue
-        if len(a) != len(b):
-            raise SendError(later(lambda parameter=parameter: tr("the change would alter the size of a part of the tune "
-                                                                 "(parameter %d)") % parameter))
-        at = [i for i in range(len(a)) if a[i] != b[i]]
-        changed[parameter] = ({i: a[i] for i in at}, {i: b[i] for i in at})
-    return changed
-
-
-def run_ft_managers_write(path, slot, device, active_slot):
-    """Have FT Manager's own Device.WriteAdjust write the tune file into ``slot`` of ``device``
-    (anything with the link's write and read); returns what it reported. SendError if it cannot be run."""
-    answer = run_fueltech([{"op": "write_adjust", "path": path, "slot": slot, "active": active_slot}], device)[0]
-    if "exception" in answer:
-        raise SendError(later(lambda told=answer["exception"][:300]: tr("FuelTech's own code could not prepare the write: %s")
-                              % told))
-    return answer["result"]
-
-
-def _raw(request):
-    """A recorded request as the bytes it was sent as."""
-    body = bytes([request.flags >> 8, request.flags & 0xFF, (request.command >> 8) & 0x7F, request.command & 0xFF,
-                  len(request.payload) >> 8, len(request.payload) & 0xFF]) + request.payload
-    crc = packet.crc_kermit(body)
-    return bytes([packet.SYNC]) + body + bytes([crc & 0xFF, crc >> 8])
-
-
-def plan_from(requests, slot, active_slot):
-    """The plan in a list of recorded requests. SendError if they are not what a tune write looks like."""
-    start = end = None
-    writes = []
-    for request in requests:
-        to = (request.flags >> 3) & 0x0F
-        if request.command in (STATUS, READ_RAM):
-            continue                                    # FT Manager asking; nothing that changes the unit
-        if end is not None:
-            raise SendError(later(lambda command=request.command: tr("FuelTech's code sent a request after closing the write "
-                                                                     "(command %d)") % command))
-        if request.command == START_WRITE and start is None and not writes and to == slot:
-            start = _raw(request)
-        elif request.command == SEND_RAM_EEPROM and len(request.payload) >= 4 and request.payload[2:4] == b"\xff\xff":
-            writes.append(Write(int.from_bytes(request.payload[:2], "big"), to, bytes(request.payload[4:]), _raw(request)))
-        elif request.command == END_WRITE and to == slot:
-            end = _raw(request)
-        else:
-            raise SendError(later(lambda command=request.command: tr("FuelTech's code sent something fttune does not know "
-                                                                     "how to carry out (command %d)") % command))
-    if not writes:
-        raise SendError(later(lambda: tr("FuelTech's code wrote nothing")))
-    plan = Plan(slot, active_slot, start, writes, end)
+    """What a change to a tune (the bytes of a tune file before and after) changes in an ECU's memory, by the layout of
+    the tune's map format: {parameter: ({position: byte before}, {position: byte after})}. A block of settings the ECU
+    holds in pieces (parameter 460 as 460 and 1116) is given by its pieces, each as the ECU holds it. SendError where a
+    setting is not reproduced exactly, a value does not fit, or a part would change its size."""
+    old = _tune_of(before)
+    why = missing_layout(old.compat)
+    if why is not None:
+        raise SendError(why)
     try:
-        plan.check()
-    except ValueError as exc:
-        raise SendError(reason(exc))
-    return plan
+        old, new = loaded(old), loaded(_tune_of(after))
+        _whole_tune(old, old.compat)
+        _whole_tune(new, old.compat)
+        changed = layout.setting_bytes(old.compat, old, new)
+        pieces = _pieces(old.compat)
+    except (layout.Unknown, ValueError) as exc:
+        raise refusal(exc)
+    found = {}
+    for block, (was, now) in changed.items():
+        parts = [(parameter, first, size) for parameter, (of, first, size) in pieces.items() if of == block and size]
+        if not parts:
+            found[block] = (was, now)
+            continue
+        for parameter, first, size in parts:
+            inside = [at for at in now if first <= at < first + size]
+            if inside:
+                found[parameter] = ({at - first: was[at] for at in inside}, {at - first: now[at] for at in inside})
+        if any(not any(first <= at < first + size for _, first, size in parts) for at in now):
+            raise SendError(later(lambda block=block: tr("the change would alter a part of block %d that no parameter of "
+                                                         "the ECU holds") % block))
+    return found
+
+
+def _cannot_write(compat):
+    """Why FT Manager itself does not write a whole tune to an ECU of this map format, if it does not."""
+    if layout._load(compat).data.get("write_note"):
+        return later(lambda: tr("FT Manager's own code does not manage to write a whole tune to an ECU of map format %d "
+                                "(it stops at the log channels' settings), so fttune does not either") % compat)
+    return None
+
+
+LENIENT_CELLS = 157          # from this map format on, FT Manager's converter takes a cell its table lacks as 0
+
+
+def _cell_missing(tune, compat):
+    """(the table, the row, the column) of the first cell a table of the tune does not hold under its own row and
+    column, where FT Manager's converter for an ECU of map format ``compat`` stops with an error on such a cell (below
+    LENIENT_CELLS it looks every cell up by its row and column as they are); None where there is none."""
+    if compat >= LENIENT_CELLS:
+        return None
+    from . import catalog
+    for kind in catalog.tables(compat).values():
+        node = tune._root.find(kind.path)
+        if node is None or node.find("Linhas") is None:
+            continue
+        rows = [float(d.text) for d in node.findall("Linhas/double")]
+        columns = [float(d.text) for d in node.findall("Colunas/double")]
+        cells = {float(item.find("Key/double").text): {float(cell.find("Key/double").text)
+                                                         for cell in item.findall("Value/*/Item")}
+                 for item in node.findall("Tabela/Item")}
+        for row in rows:
+            for column in columns:
+                if column not in cells.get(row, ()):
+                    return kind, row, column
+    return None
+
+
+def cannot_send(status, tune):
+    """Why fttune's own code cannot make what to send of this tune for this ECU, as far as that is told without making
+    it (kept for later); None where it can be tried. ``status``: the ECU's answer about itself (a StatusInfo or its
+    bytes); ``tune``: the tune file, a MapFile."""
+    status = _status(status)
+    why = missing_layout(status.compat) or _cannot_write(status.compat)
+    if why is not None:
+        return why
+    if not tidy.covers("before_write", status.compat, status.product_id, status.product_var):
+        return later(lambda: tr("what FT Manager does to a tune before it sends it to an ECU of map format %d is not done "
+                                "by fttune") % status.compat)
+    version = tune._number("AdjustVersion")
+    if not tidy.covers("on_load", tune.compat, tune.product_id, file_version=version):
+        return later(lambda: tr("this tune file was saved by an older FT Manager (file version %d), and fttune does not "
+                                "bring such a file up to date: open it in FT Manager and save it again, then send that "
+                                "file") % version)
+    return None
 
 
 def plan_for(path, slot, status_payload, active_slot):
-    """What FT Manager's own code sends to write the tune file at ``path`` into map slot ``slot`` (counted
-    from 0) of an ECU that answers ``status_payload`` when asked what it is and has ``active_slot`` in use."""
-    status = model.StatusInfo.parse(bytes(status_payload))
-    if status is None:
-        raise SendError(later(lambda: tr("the ECU's answer about itself could not be read")))
-    tune = mapfile.MapFile(path)
+    """What to send to write the tune file at ``path`` into map slot ``slot`` (counted from 0) of an ECU that answers
+    ``status_payload`` when asked what it is and has ``active_slot`` in use: FT Manager's Device.WriteAdjust, done by
+    fttune's own code. The tune file is read as FT Manager's loader reads it (tidy.on_load), tidied up and converted
+    for the ECU as FT Manager does before sending (tidy.before_write), and encoded for the ECU's map format
+    (layout.encode); each parameter is written in FT Manager's order, and the slot's name last. ``said`` of the plan:
+    what the tidying-up changed, in words. SendError, and never part of a plan, where any of it is not covered."""
+    status = _status(status_payload)
+    try:
+        tune = mapfile.MapFile(path)
+    except Exception as exc:
+        raise SendError(later(lambda detail=str(exc)[:200]: tr("the tune file could not be read: %s") % detail))
     made_for = model.StatusInfo()
     made_for.product_id = tune.product_id
     if made_for.ft_class != status.ft_class:
@@ -348,13 +412,34 @@ def plan_for(path, slot, status_payload, active_slot):
                                                                                        "is an FT%d") % classes))
     if slot == active_slot:
         raise SendError(later(lambda: tr("map slot %d is the one in use: a tune is only ever sent to another slot") % (slot + 1)))
-    stand_in = StandIn(status_payload)
-    result = run_ft_managers_write(path, slot, stand_in, active_slot)
-    if not result.get("ok"):
-        raise SendError(later(lambda told=result.get("error"): tr("FuelTech's own code gave up preparing the write: %s")
-                              % (told or tr("no reason given"))))
-    plan = plan_from(stand_in.packets, slot, active_slot)
-    plan.tune_format, plan.unit_format = result.get("tune_format"), result.get("unit_format")
+    if not 0 <= slot < len(units.SLOT_NAMES):
+        raise SendError(later(lambda: tr("the ECU has no map slot %d") % (slot + 1)))
+    why = missing_layout(status.compat) or _cannot_write(status.compat)
+    if why is not None:
+        raise SendError(why)
+    try:
+        sent, told = tidy.before_write(loaded(tune), status)
+        _whole_tune(sent, status.compat)
+        missing = _cell_missing(sent, status.compat)
+        if missing is not None:
+            raise SendError(later(lambda kind=missing[0], told=(missing[1], missing[2], status.compat):
+                                  tr("%s has no cell at %g and %g, and FT Manager's own code stops with an error on such "
+                                     "a table when it writes to an ECU of map format %d") % ((kind.title,) + told)))
+        held = layout.encode(sent, status.compat)
+        order = layout.parameters(status.compat)
+    except (layout.Unknown, tidy.NotCovered, ValueError) as exc:
+        raise refusal(exc)
+    writes = [Write(parameter, slot, held[parameter], units.write_request(parameter, held[parameter], slot))
+              for parameter in order]
+    name, named = units.SLOT_NAMES[slot], units.encode_name(_named_as_in_file(sent))
+    writes.append(Write(name, active_slot, named, units.write_request(name, named, active_slot)))
+    plan = Plan(slot, active_slot, units.start_write_request(slot), writes, units.end_write_request(slot),
+                tune_format=tune.compat, unit_format=status.compat)
+    plan.said = list(told)
+    try:
+        plan.check()
+    except ValueError as exc:
+        raise SendError(reason(exc))
     return plan
 
 

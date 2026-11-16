@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(TUNER, "tools"))
 import fueltech                                                      # noqa: E402
 
 TRACTION = "Config/TractionCtrlFlags/Enabled"
+from tests import current                                           # noqa: E402
 
 
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
@@ -333,7 +334,36 @@ class UndoTest(unittest.TestCase):
         self.assertIsNone(self.draft.undo())
 
 
-@unittest.skipUnless(fueltech.available() and os.path.exists(SAMPLE), "needs the FuelTech-code harness and the sample maps")
+@unittest.skipUnless(current.there(), "the sample tune or the layout of map format 182 is not here")
+class CheckTest(unittest.TestCase):
+    """What a changed tune becomes when it is encoded for an ECU (edit.check), by fttune's own code."""
+
+    def test_check_names_what_an_ecu_would_be_sent_differently(self):
+        draft = edit.Draft(current.tune())
+        draft.set_cell(42, 0, 0, 3.0)
+        found = edit.check(draft)
+        self.assertTrue(found["checked"], found)
+        self.assertEqual((found["differs"], found["fix_up_would_alter"]), (["Main fuel table A (by MAP)"], []))
+        self.assertIn("1 parameter differently", found["summary"])
+
+    def test_check_of_an_untouched_draft_finds_no_difference(self):
+        found = edit.check(edit.Draft(current.tune()))
+        self.assertEqual((found["checked"], found["differs"], found["fix_up_would_alter"]), (True, [], []))
+
+    def test_value_that_does_not_fit_is_named_and_nothing_checked(self):
+        draft = edit.Draft(current.tune())
+        draft.set_setting("Config/IdlePID_KP", "100000")
+        found = edit.check(draft)
+        self.assertFalse(found["checked"])
+        self.assertIn("IdlePID_KP", found["summary"])
+
+    def test_tune_of_a_map_format_without_a_layout_says_so(self):
+        found = edit.check(edit.Draft(mapfile.MapFile(SAMPLE)))
+        self.assertFalse(found["checked"])
+        self.assertIn("map format 172", found["summary"])
+
+
+@unittest.skipUnless(fueltech.available() and current.there(), "needs the FuelTech-code harness and the sample maps")
 class AgainstFuelTechTest(unittest.TestCase):
     """A saved file, read by FuelTech's own loader: what it would send to an ECU, parameter by parameter."""
 
@@ -356,19 +386,16 @@ class AgainstFuelTechTest(unittest.TestCase):
         self.assertGreater(len([k for k, v in original.items() if v]), 300)
         self.assertEqual(saved, original)
 
-    def test_check_says_what_a_unit_would_receive_differently_and_what_fueltechs_fix_up_would_alter(self):
-        tune = mapfile.MapFile(SAMPLE)
-        draft = edit.Draft(tune)
+    def test_check_says_what_fueltechs_own_check_says(self):
+        import yardstick
+        draft = edit.Draft(current.tune())
         draft.set_cell(42, 0, 0, 3.0)
-        found = edit.check_with_fueltech(draft)
-        self.assertTrue(found["checked"])
-        self.assertEqual(found["differs"], ["Main fuel table A (by MAP)"])
-        self.assertEqual(found["fix_up_would_alter"], [])
-        self.assertIn("reads the saved file", found["summary"])
-
-    def test_check_of_an_untouched_draft_finds_no_difference(self):
-        found = edit.check_with_fueltech(edit.Draft(mapfile.MapFile(SAMPLE)))
-        self.assertEqual((found["checked"], found["differs"], found["fix_up_would_alter"]), (True, [], []))
+        draft.set_setting(TRACTION, "true")
+        for one in (draft, edit.Draft(current.tune())):
+            ours, theirs = edit.check(one), yardstick.check_with_fueltech(one)
+            self.assertTrue(ours["checked"] and theirs["checked"], ours)
+            self.assertEqual((ours["differs"], ours["fix_up_would_alter"]), (theirs["differs"], theirs["fix_up_would_alter"]))
+        self.assertEqual(len(edit.check(draft)["differs"]), 2)
 
     def test_only_what_was_edited_differs_and_it_holds_the_new_values(self):
         tune = mapfile.MapFile(SAMPLE)

@@ -12,7 +12,7 @@ write the table is read again; if it is not what was last written here (changed 
 screen, or the ignition was cycled), nothing is written over it.
 
 Tables, and settings: a setting is a few bytes of one of the ECU's blocks of settings. Which bytes, and
-what they become, is worked out by FuelTech's own code (sending.setting_bytes); here they are put into the
+what they become, is worked out by the layout of the ECU's map format (sending.setting_bytes); here they are put into the
 block as the ECU holds it now, and the block goes back the way a table does. Only the map slot that was in
 use when this was made.
 """
@@ -388,7 +388,7 @@ class Changes:
         """Change a setting: some bytes of a block of settings get other values, the rest stays as the ECU has it.
         A setting kept in several blocks is changed block by block under one ``group``: undo takes them back together.
 
-        ``expected`` and ``wanted``: {position: byte} before and after, as FuelTech's own code encodes the
+        ``expected`` and ``wanted``: {position: byte} before and after, as the layout of the map format encodes the
         setting; ``setting``: {"path", "what", "before", "after"}, for the list of changes. LiveError when the
         unit does not hold the expected bytes there (the setting was changed on the ECU meanwhile), and when
         it does not go along. False if the ECU holds the wanted bytes already: nothing is written then. That is so
@@ -400,7 +400,8 @@ class Changes:
         kind = self._blocks.get(parameter) or Block(parameter)
         before = self._current(kind)
         if not wanted or max(wanted) >= len(before) or set(wanted) != set(expected):
-            raise LiveError(tr("%s is not laid out in the ECU the way FuelTech's code lays it out. Nothing was changed.")
+            raise LiveError(tr("%s is not laid out in the ECU the way the layout of its map format has it. Nothing was "
+                               "changed.")
                             % setting["what"])
         if all(before[at] == byte for at, byte in wanted.items()):
             return False
@@ -563,7 +564,7 @@ class Changes:
     def adopt_settings(self, parameter, listed, before, now):
         """The same for settings of one block: ``listed`` is {path: [what it is called, the value before, the value
         now]}, ``before`` and ``now`` are {position: byte} of the block without those changes and with them, as
-        FuelTech's own code encodes the two. Counts only if the block holds the ``now`` bytes there: says whether."""
+        the layout of the map format encodes the two. Counts only if the block holds the ``now`` bytes there: says whether."""
         if parameter in self.kinds or parameter in self._order or not listed or not now or set(before) != set(now):
             return False
         kind = Block(parameter)

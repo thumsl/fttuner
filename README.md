@@ -48,6 +48,11 @@ Once it is up, the backend is the only thing you install.
 The backend listens on your computer only. It only reads from a real ECU, unless you start it with
 `--allow-writes`.
 
+fttuner does all of its work with code of its own and never runs FuelTech's software. What it knows of
+FuelTech's formats (channels, tables, screens, how each map format keeps a tune's settings) is data read once out
+of your own copy of FT Manager by the generators in `tuner/tools/`; that data is not in the repository
+([docs/INSTALL.md](docs/INSTALL.md#ft-managers-data-made-once)).
+
 ## Quick start
 
 You need Python 3.9 or newer (no packages) and libusb 1.0. [docs/INSTALL.md](docs/INSTALL.md) has the steps for

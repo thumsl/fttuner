@@ -18,10 +18,13 @@ It has a log memory too, holding a few drives of an engine of its own (demolog.p
 """
 import collections
 import math
+import os
+import re
 import threading
 import time
+import xml.etree.ElementTree as ET
 
-from . import autotune, catalog, scope, tables
+from . import autotune, catalog, layout, mapfile, scope, tables, tidy
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, END_WRITE, EP_IN, ERROR_PARAMETER_NOT_FOUND,
                    NACK, READ_MEMORY, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
 from .unit import ACTIVE_SLOT, SLOT_NAMES, encode_name
@@ -173,6 +176,39 @@ class Engine:
             9: lam, 10: lam + 0.01,
             100: 32.0 if self.rpm < 1100 else 12.0, 125: 3.0, 128: self.rpm * 0.021, 129: self.rpm * 0.0212,
         }
+
+
+def _nearest_known(compat):
+    """The map format nearest to ``compat`` that fttune has a checked layout of (the next above, else the next below);
+    None where it has none."""
+    names = os.listdir(layout.DATA) if os.path.isdir(layout.DATA) else []
+    have = sorted(int(match.group(1)) for match in (re.match(r"layout_(\d+)\.json$", name) for name in names) if match)
+    for candidate in [n for n in have if n > compat] + [n for n in reversed(have) if n < compat]:
+        if layout.known(candidate):
+            return candidate
+    return None
+
+
+def tune_for(tune):
+    """The tune a simulated ECU is to hold for a tune file (a MapFile). A tune of a map format fttune has a checked
+    layout of is held as it is. One of another format is held as FT Manager would send it to an ECU of the nearest
+    format fttune has one of: read as FT Manager's loader reads it and converted as before a write (tidy.py). The
+    simulated ECU is then of that format, and has settings to read, not only tables. Where there is no such format, or
+    fttune's rules do not cover the tune, the tune is held as it is (tables only)."""
+    if layout.known(tune.compat):
+        return tune
+    target = _nearest_known(tune.compat)
+    if target is None:
+        return tune
+    try:
+        current = tidy.on_load(tune)
+        aimed = ET.fromstring(ET.tostring(current._root))
+        aimed.find("Versao_COMPAT").text = str(target)
+        ecu = DemoUnit(mapfile.MapFile(tune.path, text=ET.tostring(aimed)))      # what such an ECU says about itself
+        sent = tidy.before_write(current, bytes(ecu._status()))[0]
+    except (tidy.NotCovered, layout.Unknown, ValueError, AttributeError):
+        return tune
+    return mapfile.MapFile(tune.path, text=ET.tostring(sent._root))
 
 
 class DemoUnit(Transport):

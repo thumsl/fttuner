@@ -1,21 +1,26 @@
-"""Sending a tune to an ECU: what FT Manager's own code would send, and carrying that out with a check.
+"""A tune and an ECU: reading it out, what a setting changes, what to send to write a whole tune, and carrying that
+out with a check. All of it fttune's own code; where FuelTech's own code can be run (tools/yardstick.py), it is
+compared with what that code does for the same ECU, byte for byte.
 
 The ECU is always the simulated one. What a real ECU answers to a write is not known (see fttune/demo.py).
 """
+import glob
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
-from fttune import demo, mapfile, sending, tables, unit
+from fttune import demo, edit, layout, mapfile, sending, tables, unit
 from fttune.link import Link
 from ftflash import packet
+from tests import current
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
-import fueltech                                                      # noqa: E402
-
-SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                      "FT550 VQ35DE 60-2 VVT.ftm")
+TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(TUNER)
+SAMPLE = current.SAMPLE
+SAMPLES = os.path.join(ROOT, "installer-payload", "C:", "Fueltech")
+OWNER_LOGS = os.path.join(ROOT.split(os.sep + os.path.join(".claude", "worktrees"))[0], "tuner", "logs")
 
 
 def small_plan(slot=1, active_slot=0, parameters=((2000, b"\x01\x02"), (2001, b"\x03"), (2002, b"\x04\x05\x06"))):
@@ -205,28 +210,53 @@ class RehearsingTest(unittest.TestCase):
         self.assertEqual([command for command, _ in self.device.requests if command == 512], [])
 
 
-@unittest.skipUnless(fueltech.available() and os.path.exists(SAMPLE), "needs the FuelTech-code harness and the sample maps")
-class PlanFromFuelTechsCodeTest(unittest.TestCase):
-    """The plan is what FT Manager's own Device.WriteAdjust sends, recorded from a stand-in device."""
+def members(plan):
+    """A plan, member for member, for comparing two."""
+    return (plan.slot, plan.active_slot, plan.start, plan.end, plan.tune_format, plan.unit_format,
+            [tuple(write) for write in plan.writes])
+
+
+def status(compat=182, product=550, variation=0):
+    """An ECU's answer about itself."""
+    two = lambda v: int(v).to_bytes(2, "big")
+    return (two(compat) + two(53100) * 3 + two(198) * 2 + two(product) + two(1) + two(3) * 2 + b"0" * 17 + two(variation) +
+            two(1) + bytes(8) + bytes([0]) + two(53100) * 2 + two(65535) + two(53100))
+
+
+def edited(path, changes):
+    """A tune file like the one at ``path`` with settings changed ({place: value}), written beside the tests."""
+    draft = edit.Draft(mapfile.MapFile(path))
+    for place, value in changes.items():
+        draft.set_setting(place, value, named=True)
+    where = os.path.join(tempfile.gettempdir(), "fttune-test-edited-%d.ftm" % os.getpid())
+    with open(where, "wb") as fh:
+        fh.write(draft.save())
+    return where
+
+
+@unittest.skipUnless(current.there(), "FT Manager's sample tune or the layout of map format 182 is not here")
+class PlanTest(unittest.TestCase):
+    """What fttune's own code sends to write a whole tune: FT Manager's Device.WriteAdjust, done here."""
 
     @classmethod
     def setUpClass(cls):
-        cls.tune = mapfile.MapFile(SAMPLE)
+        cls.tune = current.tune()
         cls.status = demo.DemoUnit(cls.tune)._status()
-        cls.plan = sending.plan_for(SAMPLE, 1, cls.status, active_slot=0)
+        cls.plan = sending.plan_for(current.path(), 1, cls.status, active_slot=0)
 
     def test_write_is_opened_for_the_slot_then_parameters_follow_then_it_is_closed(self):
         self.assertEqual(self.plan.start, unit.start_write_request(1))
         self.assertEqual(self.plan.end, unit.end_write_request(1))
-        self.assertGreater(len(self.plan.writes), 300)
+        self.assertEqual([w.parameter for w in self.plan.writes[:-1]], layout.parameters(182))
+        self.assertEqual((self.plan.tune_format, self.plan.unit_format), (182, 182))
 
     def test_everything_goes_to_the_chosen_slot_and_its_name_through_the_slot_in_use(self):
         elsewhere = [(w.parameter, w.slot) for w in self.plan.writes if w.slot != 1]
         self.assertEqual(elsewhere, [(unit.SLOT_NAMES[1], 0)])
-        named = next(w for w in self.plan.writes if w.parameter == unit.SLOT_NAMES[1])
+        named = self.plan.writes[-1]
         self.assertEqual(unit.decode_name(named.data).strip(), self.tune.name)    # the file's own name ends in a space
 
-    def test_requests_this_project_builds_are_byte_for_byte_ft_managers(self):
+    def test_requests_are_the_ecus_own_write_requests(self):
         for write in self.plan.writes:
             self.assertEqual(unit.write_request(write.parameter, write.data, write.slot), write.raw, write.parameter)
 
@@ -238,22 +268,81 @@ class PlanFromFuelTechsCodeTest(unittest.TestCase):
                 continue
             theirs = tables.decode(table.kind, sent[table.kind.parameter])
             if (theirs.rows, theirs.columns) != (table.rows, table.columns):
-                continue                                # FT Manager's fix-up before a write reshapes a few tables
+                continue                                # FT Manager's tidying-up before a write reshapes a few tables
             for line, their_line in zip(table.cells, theirs.cells):
                 for value, their_value in zip(line, their_line):
                     self.assertAlmostEqual(value, their_value, delta=0.5 / table.kind.value_scale + 1e-9, msg=table.kind.key)
             compared += 1
         self.assertGreater(compared, 150)
 
-    def test_unit_of_another_product_is_not_planned_for(self):
+    def test_what_the_tidying_up_changed_is_told(self):
+        self.assertIsInstance(self.plan.said, list)
+        for told in self.plan.said:
+            self.assertIsInstance(told, str)
+
+    def test_ecu_of_another_product_is_not_planned_for(self):
         other = bytearray(self.status)
         other[12:14] = (600).to_bytes(2, "big")                        # says it is an FT600
         with self.assertRaises(sending.SendError) as caught:
-            sending.plan_for(SAMPLE, 1, bytes(other), active_slot=0)
+            sending.plan_for(current.path(), 1, bytes(other), active_slot=0)
         self.assertIn("FT600", str(caught.exception))
 
-    def test_whole_tune_carried_out_on_the_simulated_unit_is_confirmed_and_reads_as_the_file(self):
-        device = demo.DemoUnit(mapfile.MapFile(SAMPLE), active_slot=0)
+    def test_slot_in_use_is_not_planned_for(self):
+        with self.assertRaises(sending.SendError) as caught:
+            sending.plan_for(current.path(), 0, self.status, active_slot=0)
+        self.assertIn("in use", str(caught.exception))
+
+    def test_tune_file_older_than_fttune_brings_up_to_date_is_refused_and_says_why(self):
+        old = edit.Draft(current.made_from()).tune
+        old._root.find("AdjustVersion").text = "100"
+        where = os.path.join(tempfile.gettempdir(), "fttune-test-old-%d.ftm" % os.getpid())
+        with open(where, "wb") as fh:
+            fh.write(edit.saved(old))
+        with self.assertRaises(sending.SendError) as caught:
+            sending.plan_for(where, 1, self.status, active_slot=0)
+        self.assertIn("older FT Manager", str(caught.exception))
+        self.assertIn("older FT Manager", sending.cannot_send(self.status, mapfile.MapFile(where)))
+        self.assertIsNone(sending.cannot_send(self.status, self.tune))
+        self.assertIsNone(sending.cannot_send(self.status, current.made_from()))       # file version 124 is
+
+    def test_ecu_of_a_map_format_without_a_layout_is_refused_and_it_says_how_to_make_one(self):
+        for compat in (175, 172):
+            with self.assertRaises(sending.SendError) as caught:
+                sending.plan_for(current.path(), 1, status(compat), active_slot=0)
+            self.assertIn("map format %d" % compat, str(caught.exception))
+        self.assertIn("tools/gen_layout.py 175", str(sending.cannot_send(status(175), self.tune)))
+
+    @unittest.skipUnless(layout.known(127), "the layout of map format 127 is not here")
+    def test_ecu_of_map_format_127_is_refused_as_ft_managers_own_write_fails_there(self):
+        with self.assertRaises(sending.SendError) as caught:
+            sending.plan_for(current.path(), 1, status(127), active_slot=0)
+        self.assertIn("127", str(caught.exception))
+
+    def test_value_that_does_not_fit_is_refused_naming_the_setting_and_nothing_is_planned(self):
+        with self.assertRaises(sending.SendError) as caught:
+            sending.plan_for(edited(current.path(), {"Config/IdlePID_KP": "100000"}), 1, self.status, active_slot=0)
+        self.assertIn("IdlePID_KP", str(caught.exception))
+
+    @unittest.skipUnless(layout.known(156), "the layout of map format 156 is not here")
+    def test_table_without_one_of_its_cells_is_refused_where_ft_managers_own_write_stops_on_it(self):
+        lacking = edit.Draft(self.tune).tune
+        cells = lacking._root.find(self.tune.table(42).kind.path + "/Tabela/Item/Value")[0]
+        cells.remove(cells[0])
+        where = os.path.join(tempfile.gettempdir(), "fttune-test-cell-%d.ftm" % os.getpid())
+        with open(where, "wb") as fh:
+            fh.write(edit.saved(lacking))
+        with self.assertRaises(sending.SendError) as caught:
+            sending.plan_for(where, 1, status(156), active_slot=0)
+        self.assertIn("no cell", str(caught.exception))
+        self.assertEqual(len(sending.plan_for(where, 1, status(157), active_slot=0).writes), len(layout.parameters(157)) + 1)
+
+    def test_tune_that_lacks_settings_of_the_format_is_refused(self):
+        with self.assertRaises(sending.SendError) as caught:
+            sending.buffers_of([edit.saved(layout.fresh(182))])
+        self.assertIn("lacks", str(caught.exception))
+
+    def test_whole_tune_carried_out_on_the_simulated_ecu_is_confirmed_and_reads_as_the_file(self):
+        device = demo.DemoUnit(self.tune, active_slot=0)
         link = Link(device, poll_ms=2).start()
         self.addCleanup(link.close)
         simulated = unit.Unit(link)
@@ -264,35 +353,263 @@ class PlanFromFuelTechsCodeTest(unittest.TestCase):
         self.assertEqual(device.active_slot, 0)                         # the map in use was not touched
         fuel = simulated.read_table(self.tune.table(42).kind, slot=1)
         self.assertEqual((fuel.rows, fuel.columns), (self.tune.table(42).rows, self.tune.table(42).columns))
-        self.assertAlmostEqual(fuel.cells[0][0], 2.517)
+        self.assertAlmostEqual(fuel.cells[0][0], self.tune.table(42).cells[0][0])
+        # and read out again, the slot gives the tune as sent
+        read = sending.read_settings(simulated, device._status(), 1, active_slot=0)
+        self.assertEqual(read.setting("Config/IdlePID_KP"), self.tune.setting("Config/IdlePID_KP"))
+        self.assertEqual(read.name, self.tune.name)
 
-    def test_ft_managers_own_write_leaves_the_simulated_unit_holding_the_same_bytes(self):
-        ours = demo.DemoUnit(mapfile.MapFile(SAMPLE), active_slot=0)
-        link = Link(ours, poll_ms=2).start()
+
+@unittest.skipUnless(current.there(), "FT Manager's sample tune or the layout of map format 182 is not here")
+class SettingBytesTest(unittest.TestCase):
+    """What a change to one setting changes in an ECU's memory."""
+
+    def change(self, place, value):
+        draft = edit.Draft(current.tune())
+        draft.set_setting(place, value, named=True)
+        return sending.setting_bytes(current.data(), draft.save())
+
+    def test_one_setting_is_a_byte_or_two_of_one_block(self):
+        changed = self.change("Config/IdlePID_KP", "4")
+        self.assertEqual(list(changed), [283])
+        before, after = changed[283]
+        self.assertEqual(sorted(before), sorted(after))
+        self.assertLessEqual(len(after), 2)
+
+    def test_a_block_the_ecu_holds_in_two_pieces_is_given_by_its_pieces(self):
+        with mock.patch.object(sending.layout, "setting_bytes",
+                               return_value={460: ({5: 1, 2180: 2}, {5: 3, 2180: 4}), 283: ({0: 0}, {0: 1})}):
+            changed = self.change("Config/IdlePID_KP", "4")
+        self.assertEqual(changed, {460: ({5: 1}, {5: 3}), 1116: ({2: 2}, {2: 4}), 283: ({0: 0}, {0: 1})})
+
+    def test_value_that_does_not_fit_is_refused_naming_the_setting(self):
+        with self.assertRaises(sending.SendError) as caught:
+            self.change("Config/IdlePID_KP", "100000")
+        self.assertIn("IdlePID_KP", str(caught.exception))
+
+    def test_name_the_format_does_not_have_is_refused(self):
+        with self.assertRaises(sending.SendError):
+            self.change("Config/EngineFlags/WheelSensorEdge", "Sideways")
+
+    def test_tune_of_a_map_format_without_a_layout_is_refused(self):
+        with self.assertRaises(sending.SendError) as caught:
+            sending.setting_bytes(edit.saved(current.made_from()), edit.saved(current.made_from()))
+        self.assertIn("map format 172", str(caught.exception))
+
+
+class Locked:
+    """An ECU that hands every parameter back the way it does for a map a tuner has locked."""
+
+    def read_kept(self, parameter, slot=0):
+        return b"\x7f\x7f", True
+
+    def slot_name(self, index, active_slot):
+        return ""
+
+
+@unittest.skipUnless(current.there(), "FT Manager's sample tune or the layout of map format 182 is not here")
+class ReadingTest(unittest.TestCase):
+    """The whole tune read out of an ECU (the simulated one) by fttune's own code."""
+
+    def setUp(self):
+        self.tune = current.tune()
+        self.device = demo.DemoUnit(self.tune, active_slot=0)
+        self.device.load(sending.buffers_of([current.data()])[0])
+        self.link = Link(self.device, poll_ms=2).start()
+        self.addCleanup(self.link.close)
+        self.unit = unit.Unit(self.link)
+
+    def read(self):
+        return sending.read_settings(self.unit, self.device._status(), 0)
+
+    def test_tune_read_holds_the_settings_and_tables_the_ecu_holds(self):
+        read = self.read()
+        for place in ("Config/IdlePID_KP", "Config/IdleFlags/IdleEnabled", "Config/EngineFlags/WheelSensorEdge"):
+            self.assertEqual(read.setting(place), self.tune.setting(place), place)
+        self.assertEqual((read.table(42).rows, read.table(42).cells), (self.tune.table(42).rows, self.tune.table(42).cells))
+        self.assertEqual((read.name, read.fields["Index"], read.compat, read.product_id), (self.tune.name, "0", 182, 550))
+        self.assertEqual(read.unread, {"SecurityConfig/Security_Tuner_Password"})
+        self.assertEqual(read.fields["AdjustVersion"], "137")
+
+    def test_the_tuners_password_is_never_asked_and_nothing_is_written(self):
+        self.read()
+        asked = [int.from_bytes(p[:2], "big") for c, p in self.device.requests if c == 512]
+        self.assertNotIn(sending.TUNERS_PASSWORD, asked)
+        self.assertEqual([c for c, _ in self.device.requests if c not in (512, 513, 517, 518)], [])
+        self.assertEqual(asked[:len(layout.read_order(182))][:3], layout.read_order(182)[:3])
+
+    def test_read_tune_gives_a_tune_file(self):
+        self.assertEqual(mapfile.MapFile("read", data=sending.read_tune(self.unit, self.device._status(), 0)).compat, 182)
+
+    def test_ecu_that_keeps_its_tune_under_a_password_is_refused(self):
+        with self.assertRaises(sending.SendError) as caught:
+            sending.read_settings(Locked(), self.device._status(), 0)
+        self.assertIn("password", str(caught.exception))
+
+    def test_ecu_that_lacks_a_part_of_the_tune_is_refused_naming_it_as_ft_manager_gives_up_too(self):
+        del self.device.memory[(0, 283)]
+        with self.assertRaises(sending.SendError) as caught:
+            self.read()
+        self.assertIn("283", str(caught.exception))
+
+    def test_ecu_without_the_log_channels_settings_is_read_on_as_ft_manager_reads_on(self):
+        # FT Manager's reading carries on without them, with a fresh tune's channel settings, and then makes the log
+        # settings of the channels the log records: which fttune does not do, so it says so
+        del self.device.memory[(0, 1116)]
+        with self.assertRaises(sending.SendError) as caught:
+            self.read()
+        self.assertIn("log settings", str(caught.exception))
+        asked = [int.from_bytes(p[:2], "big") for c, p in self.device.requests if c == 512]
+        self.assertIn(1116, asked)
+        held = {n: d for (slot, n), d in self.device.memory.items() if slot == 0 and n in layout.read_order(182)}
+        decoded = layout.decode(182, held)                      # without the block: its settings are not taken as read
+        self.assertTrue(any(place.startswith("Datalogger/FTManagerChannels/") for place in decoded.unread))
+
+    def test_ecu_that_stops_answering_is_not_read(self):
+        self.device.silent = True
+        with self.assertRaises(sending.SendError):
+            self.read()
+
+    def test_ecu_of_a_map_format_without_a_layout_is_refused_and_it_says_how_to_make_one(self):
+        with self.assertRaises(sending.SendError) as caught:
+            sending.read_settings(self.unit, status(175), 0)
+        self.assertIn("tools/gen_layout.py 175", str(caught.exception))
+        self.assertEqual([c for c, _ in self.device.requests if c == 512], [])
+
+
+def _yardstick():
+    """tools/yardstick.py where FuelTech's own code can be run here, else None."""
+    sys.path.insert(0, os.path.join(TUNER, "tools"))
+    try:
+        import yardstick
+    except Exception:
+        return None
+    return yardstick if yardstick.harness() is not None else None
+
+
+YARDSTICK = _yardstick()
+
+
+@unittest.skipUnless(YARDSTICK and current.there(), "needs the FuelTech-code harness and the sample tunes")
+class ReadAgainstFuelTechTest(unittest.TestCase):
+    """The tune read by fttune's own code against what FT Manager's own Device.ReadAdjust makes of the same ECU."""
+
+    def against(self, tune):
+        device = demo.DemoUnit(tune, active_slot=0)
+        device.load(sending.buffers_of([edit.saved(tune)])[0])
+        link = Link(device, poll_ms=2).start()
         self.addCleanup(link.close)
-        sending.carry_out(unit.Unit(link), self.plan, settle_s=0)
-        theirs = demo.DemoUnit(mapfile.MapFile(SAMPLE), active_slot=0)
-        answer = sending.run_ft_managers_write(SAMPLE, 1, theirs, active_slot=0)
-        self.assertTrue(answer["ok"], answer)
-        self.assertGreater(len(theirs.memory), 300)
-        self.assertEqual(theirs.memory, ours.memory)
+        simulated = unit.Unit(link)
+        ours = sending.read_settings(simulated, device._status(), 0)
+        theirs = mapfile.MapFile("theirs", data=YARDSTICK.read_adjust(simulated, device._status(), 0))
+        import gen_layout
+        return gen_layout.compare_tunes(ours, theirs, layout._load(tune.compat).tables, ours.unread)
+
+    def test_settings_and_tables_are_what_ft_managers_own_read_makes_of_them(self):
+        tunes = [current.tune(compat) for compat in (182, 189) if current.there(compat)]
+        owner = _owners_tune()
+        if owner is not None:
+            tunes.append(owner)
+        for tune in tunes:
+            differ = self.against(tune)
+            # the serial number FT Manager writes enciphered with a key of its own, and its own version
+            self.assertEqual(sorted(place for place, _, _ in differ), ["SERIAL", "SW_Version"], tune.compat)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE) and fueltech.available(), "needs FT Manager's sample maps and the FuelTech-code harness")
+def _owners_tune():
+    """The tune of the owner's ECU, from the newest of its logs; None where those are not on this computer."""
+    from fttune import logfile
+    found = sorted(glob.glob(os.path.join(OWNER_LOGS, "*.ftml")))
+    return logfile.LogFile(found[-1]).tune if found else None
+
+
+# The jobs of the strict comparison: tune files (made current by FuelTech's own loader and saver) and ECUs (map
+# format, product, product variation) to send them to.
+VARIATIONS = {(550, 600): (0, 401, 601, 700, 800), (600, 700): (0, 601)}       # by product number; others 0 only
+
+
+def _jobs(folder):
+    samples = sorted(glob.glob(os.path.join(SAMPLES, "**", "*.ftm"), recursive=True))
+    picked = [current.SAMPLE] + samples[::max(1, len(samples) // 10)][:10]
+    made = YARDSTICK.resave(picked, folder)
+    paths = [saved for _, saved in made] + [current.path(compat) for compat in (182, 189) if current.there(compat)]
+    owner = _owners_tune()
+    if owner is not None:
+        where = os.path.join(folder, "owner.ftm")
+        with open(where, "wb") as fh:
+            fh.write(edit.saved(owner))
+        paths.append(where)
+    jobs = []
+    formats = [compat for compat in (127, 156, 157, 168, 182, 189) if layout.known(compat)]
+    for number, path in enumerate(paths):
+        tune = mapfile.MapFile(path)
+        product = tune.product_id
+        variations = next((v for (low, high), v in VARIATIONS.items() if low <= product < high), (0,))
+        for compat in formats:
+            jobs.append((path, compat, product, variations[(number + compat) % len(variations)]))
+    return jobs
+
+
+@unittest.skipUnless(YARDSTICK and current.there() and os.path.isdir(SAMPLES), "needs the FuelTech-code harness and the sample tunes")
+class PlanAgainstFuelTechTest(unittest.TestCase):
+    """The strict test of a sending: for every job, the plan fttune's own code makes is identical, member for member and
+    byte for byte, to the plan of what FT Manager's own Device.WriteAdjust sent to a stand-in for the same ECU."""
+
+    def test_every_plan_is_ft_managers_byte_for_byte(self):
+        import concurrent.futures
+        import shutil
+        folder = tempfile.mkdtemp(prefix="fttune-plans-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        jobs = _jobs(folder)
+
+        def one(job):
+            path, compat, product, variation = job
+            answer = status(compat, product, variation)
+            try:
+                ours = sending.plan_for(path, 1, answer, 0)
+            except sending.SendError as exc:
+                return job, "refused", str(exc)
+            try:
+                theirs = YARDSTICK.ft_managers_plan(path, 1, answer, 0)
+            except sending.SendError as exc:
+                return job, "only ours", str(exc)
+            if members(ours) == members(theirs):
+                return job, "identical", None
+            a, b = members(ours), members(theirs)
+            told = [name for name, x, y in zip(("slot", "active", "start", "end", "tune_format", "unit_format"), a, b) if x != y]
+            told += ["write %d: %s / %s" % (n, w[0], v[0]) for n, (w, v) in enumerate(zip(a[6], b[6])) if w != v][:5]
+            if len(a[6]) != len(b[6]):
+                told.append("%d writes / %d" % (len(a[6]), len(b[6])))
+            return job, "different", "; ".join(told)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            found = list(pool.map(one, jobs))
+        tally = {}
+        for _, kind, _ in found:
+            tally[kind] = tally.get(kind, 0) + 1
+        print("\nplans compared with FT Manager's own: %s" % tally)
+        for job, kind, told in found:
+            if kind != "identical":
+                print("  %s %s: %s" % (job[1:] + (os.path.basename(job[0]),), kind, (told or "")[:200]))
+        self.assertEqual([(job[1:], told) for job, kind, told in found if kind in ("different", "only ours")], [])
+        self.assertGreater(tally.get("identical", 0), len(jobs) // 2)
+
+
+@unittest.skipUnless(YARDSTICK and current.there(), "needs the FuelTech-code harness and the sample maps")
 class SingleParameterWritesAreFtManagersTest(unittest.TestCase):
     """The two requests a change to the tune an ECU runs is made of, against what FuelTech's own code sends for them."""
 
-    class TakesEveryWrite(sending.StandIn):
-        """The stand-in, which also acknowledges a write to working memory alone."""
-
-        def _answer(self, request):
-            return bytes([6]) if request.command == 513 else super()._answer(request)
-
     def sent_by_ft_manager(self, operation, parameter, data, slot):
-        device = self.TakesEveryWrite(demo.DemoUnit(mapfile.MapFile(SAMPLE))._status())
-        answer = sending.run_fueltech([{"op": operation, "slot": slot, "parameter": parameter, "data": data.hex()}], device)[0]
+        class TakesEveryWrite(YARDSTICK.StandIn):
+            """The stand-in, which also acknowledges a write to working memory alone."""
+
+            def _answer(self, request):
+                return bytes([6]) if request.command == 513 else super()._answer(request)
+
+        device = TakesEveryWrite(demo.DemoUnit(current.tune())._status())
+        answer = YARDSTICK.run_fueltech([{"op": operation, "slot": slot, "parameter": parameter, "data": data.hex()}], device)[0]
         self.assertTrue(answer.get("result"), answer)
-        return [sending._raw(request) for request in device.packets if request.command in (513, 514)]
+        return [YARDSTICK._raw(request) for request in device.packets if request.command in (513, 514)]
 
     def test_write_to_working_memory_is_byte_for_byte_ft_managers(self):
         data = bytes(range(60))
@@ -302,6 +619,33 @@ class SingleParameterWritesAreFtManagersTest(unittest.TestCase):
     def test_write_of_one_parameter_to_flash_is_byte_for_byte_ft_managers(self):
         data = bytes(range(60))
         self.assertEqual(self.sent_by_ft_manager("write_ram_and_flash", 46, data, 0), [unit.write_request(46, data, 0)])
+
+
+class NoFuelTechCodeTest(unittest.TestCase):
+    """fttune does its work with its own code: nothing in the package runs FuelTech's, or reads FT Manager's program."""
+
+    # what reaching FuelTech's code would take: the harness's module, dotnet, the harness itself, the unpacked program
+    WORDS = ("fueltech.py", "import fueltech", "yardstick", "Oracle", "fake_device_server", "which(\"dotnet\"",
+             "\"dotnet\"", "subprocess", "decompiled", "spec_from_file_location", ".dll")
+
+    def test_the_package_does_not_reach_fuel_techs_code(self):
+        package = os.path.join(TUNER, "fttune")
+        found = []
+        for name in sorted(os.listdir(package)):
+            if not name.endswith(".py"):
+                continue
+            with open(os.path.join(package, name), encoding="utf-8") as fh:
+                for number, line in enumerate(fh, 1):
+                    code = line.split("#")[0]
+                    found += ["%s:%d %s" % (name, number, word) for word in self.WORDS if word in code]
+                    if "installer-payload" in code and name != "cli.py":
+                        found.append("%s:%d installer-payload" % (name, number))
+        self.assertEqual(found, [])
+
+    def test_only_the_command_line_names_ft_managers_sample_files_and_nothing_of_its_program(self):
+        with open(os.path.join(TUNER, "fttune", "cli.py"), encoding="utf-8") as fh:
+            lines = [line for line in fh if "installer-payload" in line]
+        self.assertTrue(all('"C:", "Fueltech"' in line for line in lines), lines)   # its sample tunes and logs, as data
 
 
 if __name__ == "__main__":

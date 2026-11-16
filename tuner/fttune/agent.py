@@ -654,12 +654,12 @@ class App:
         a setting's named choices. The engine uses the new value at once.
 
         ``setting`` is the ``path`` of a setting as read_feature lists it (for example "Config/IdlePID_KP");
-        ``value`` is given the way read_feature shows values. What goes to the ECU is worked out by FuelTech's
-        own code: a byte or two of one of the ECU's blocks of settings, the rest of the block as the ECU has
-        it. The block is read back afterwards and compared. It takes a second or two.
+        ``value`` is given the way read_feature shows values. What goes to the ECU is worked out by fttune from
+        the layout of the ECU's map format: a byte or two of one of the ECU's blocks of settings, the rest of the block as the ECU has
+        it. The block is read back afterwards and compared. It takes a moment.
 
         A named choice is given by its name exactly as the tune writes it (FuelTech's own names, often
-        Portuguese: "Subida" and "Descida" are a rising and a falling edge). FuelTech's code decides whether
+        Portuguese: "Subida" and "Descida" are a rising and a falling edge). The layout of the map format says whether
         there is such a name; the names a setting has are not listed anywhere here, so take them from settings
         of the same kind or from the person. Such settings mostly say how the engine is wired (sensor edges,
         types, outputs): only on the person's word, and with the engine stopped.

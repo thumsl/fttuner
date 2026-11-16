@@ -7,8 +7,10 @@ The backend is a Python program with nothing to install from pip. It needs:
 - **git**, or download the repository as a ZIP from GitHub
 - **[uv](https://docs.astral.sh/uv/)**, only for AI agents (see [AI agents](#ai-agents-mcp))
 
-Once installed, start it from the repository's folder. It prints an address (http://127.0.0.1:8765) and opens it
-in your browser:
+fttune also needs data made once from FT Manager (see [FT Manager's data](#ft-managers-data-made-once)): it
+is not in the repository, and on a fresh copy `--demo` stops for want of FT Manager's sample tune. Once
+installed and made, start it from the repository's folder. It prints an address (http://127.0.0.1:8765) and
+opens it in your browser:
 
 ```sh
 ./tuner/bin/fttune --demo        # a simulated ECU, to check that everything works
@@ -110,6 +112,30 @@ usbipd attach --wsl --busid <BUSID>      # each time the ECU is plugged in
 ```
 
 Then follow the [Linux](#linux) steps inside WSL, and open http://127.0.0.1:8765 in your Windows browser.
+
+## FT Manager's data, made once
+
+What fttune knows of FuelTech's formats (channels and tables, FT Manager's screens and texts, how each map format
+keeps a tune's settings) is read out of FT Manager 5.72 by the generators in `tuner/tools/` into
+`tuner/fttune/data/`. It is FuelTech's content in another form, so it is made on your computer and not kept in
+the repository. Making it needs FT Manager unpacked and .NET (`dotnet`); running fttune afterwards needs neither.
+
+1. Unpack FT Manager 5.72's installer (`SetupFTManager_v5.72.exe`) into `installer-payload/`, and copy its
+   `FTManager_Bll.dll` and `FTManager_USB.dll` into `flasher/tools/oracle/lib/`. Two of the generators
+   (`gen_tables.py`, `gen_table_names.py`) read FT Manager's code as C#: its assemblies are packed inside
+   `FTManager.exe`, and have to be unpacked and decompiled (with ILSpy) into `decompiled/`.
+2. Install .NET and build the harness that runs FuelTech's code for the generators:
+
+   ```sh
+   cd flasher/tools/oracle/Oracle && DOTNET_NOLOGO=1 dotnet build -c Release -o ../build-tuner
+   ```
+
+3. From `tuner/`, run the generators (each says at its top what it needs):
+   `gen_tables.py`, `gen_measures.py`, `gen_names.py`, `gen_table_names.py`, `gen_screens.py`, `gen_texts.py`,
+   `gen_help.py`, `gen_log_fixups.py`, `gen_logdecode.py` (how a log read out of an ECU is made into a file),
+   `gen_tidy.py` (FT Manager's starting tables), and `gen_layout.py N` for your ECU's map format N (how it keeps a
+   tune's settings, checked against FuelTech's converter: about 20 minutes a format). Without a checked layout
+   of its format, fttune shows an ECU's tables but neither reads nor writes its settings, and says so.
 
 ## AI agents (MCP)
 
