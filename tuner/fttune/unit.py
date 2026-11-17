@@ -3,6 +3,7 @@
 Requests are built the way FT Manager's Device class builds them:
   status          GetStatusInfo
   one parameter   ReadRam          one parameter (a table, a block of settings) of one map slot
+  hashes          ReadRamHash      the SHA-224 hash of what each of a few parameters of one map slot holds
   live values     ConfigBroadcast  "send me these channels", then the ECU broadcasts them
   a memory        ReadMemory       bytes of one of its memories, such as its log memory (logmemory.py)
   writing         StartWriteAdjust, WriteRamAndFlash, EndWriteAdjust, SetActiveAdjust
@@ -19,8 +20,8 @@ import time
 
 from . import catalog, scope, tables
 from .i18n import later, tr
-from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_MEMORY, READ_RAM,
-                   REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, T_REPLY, T_WRITTEN, Link)
+from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_HASH, READ_MEMORY,
+                   READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, T_HASH, T_REPLY, T_WRITTEN, Link)
 from ftflash import model, packet                                   # noqa: E402  (link made it importable)
 from ftflash.bootmap import ECU                                     # noqa: E402
 
@@ -35,6 +36,10 @@ MEMORY_PIECE, MEMORY_TRIES, ERROR_BUSY = 2048, 100, 7
 # Device.ErrorType, for saying what a refusal means
 MEMORY_ERRORS = {1: "group not found", 2: "command not found", 3: "parameter not found", 4: "address not found",
                  5: "invalid size", 6: "invalid memory", 7: "busy", 8: "invalid position", 9: "read size invalid"}
+# Hashes (Device.ReadRamHash): FT Manager asks for at most this many parameters in one request (AdjustManager), and
+# each hash is a SHA-224, 28 bytes. A request is asked this many times before its parameters are left out (FT Manager:
+# REPEAT_OPERATION_CNT, 10), and after this many requests in a row went unanswered the rest are not asked at all.
+HASHES_A_REQUEST, HASH_SIZE, HASH_TRIES, HASH_GIVE_UP_AFTER = 30, 28, 3, 2
 
 
 class Protected(Exception):
@@ -56,6 +61,13 @@ class Stopped(Exception):
 def memory_request(memory, address, size):
     """Ask for ``size`` bytes of one of the ECU's memories from ``address`` on (Device.ReadMemoryPacket)."""
     return packet.build(ECU, READ_MEMORY, bytes([memory]) + int(address).to_bytes(4, "big") + int(size).to_bytes(2, "big"))
+
+
+def hash_request(parameters, slot=0):
+    """Ask for the hash of what each of these parameters of one map slot holds (Device.ReadRamHash): each parameter's
+    number, then 28 zero bytes for each parameter. Addressed like a read; a real FT550 answered it so."""
+    numbers = b"".join(int(parameter).to_bytes(2, "big") for parameter in parameters)
+    return packet.build(ECU, READ_HASH, numbers + bytes(HASH_SIZE * len(parameters)), adjust=slot)
 
 
 def write_request(parameter, data, slot=0):
@@ -235,6 +247,50 @@ class Unit:
         """The bytes of one parameter of one map slot, as the ECU keeps them. None if it has no such parameter."""
         found = self.read_kept(parameter, slot)
         return None if found is None else found[0]
+
+    def hashes(self, parameters, slot=0, progress=None, tries=HASH_TRIES, give_up_after=HASH_GIVE_UP_AFTER):
+        """{parameter: the 28 bytes of the SHA-224 hash of what that parameter of map slot ``slot`` holds} for those of
+        ``parameters`` the ECU answered for, asked thirty to a request as Device.ReadRamHash asks. The answer is an
+        acknowledgement, the first parameter asked, then 28 bytes for each parameter in the order asked (so a real
+        FT550 on firmware 5.31 answered). An answer is taken only when it names the first parameter asked: one that
+        names another is an earlier request's, come late. A request that stays unanswered, one the ECU answers with
+        "no such parameter", and an answer of another length leave their parameters out, as FT Manager leaves them
+        (it then writes them); after ``give_up_after`` requests in a row went unanswered, the rest are not asked.
+        Refused for any other refusal (a firmware that does not know the command says error 2).
+        ``progress(asked so far, all)`` is called after each request."""
+        parameters = [int(parameter) for parameter in parameters]
+        found, unanswered = {}, 0
+        for at in range(0, len(parameters), HASHES_A_REQUEST):
+            batch = parameters[at:at + HASHES_A_REQUEST]
+            if unanswered >= give_up_after:
+                break
+            named = batch[0].to_bytes(2, "big")
+            ours = lambda answer, named=named: answer.payload[:1] != bytes([ACK]) or answer.payload[1:3] == named
+            raw = hash_request(batch, slot)
+            for tries_left in (2, 1, 0):
+                answer = self.link.request(raw, READ_HASH, timeout_s=T_HASH, attempts=tries, taken=ours)
+                if answer is not None and answer.payload[:2] == bytes([NACK, ERROR_BUSY]) and tries_left:
+                    time.sleep(T_REPLY)                 # busy: asked again in a moment
+                    continue
+                break
+            if progress is not None:
+                progress(at + len(batch), len(parameters))
+            if answer is None:
+                unanswered += 1
+                continue
+            unanswered = 0
+            payload = answer.payload
+            if payload[:1] == bytes([NACK]):
+                if payload[1:2] == bytes([ERROR_PARAMETER_NOT_FOUND]):
+                    continue
+                raise Refused(later(lambda code=payload[1:2].hex(): tr("the ECU refused the request for hashes (error %s)")
+                                    % code), payload[1] if len(payload) > 1 else None)
+            body = payload[3:]
+            if payload[:1] != bytes([ACK]) or len(body) != HASH_SIZE * len(batch):
+                continue
+            for index, parameter in enumerate(batch):
+                found[parameter] = bytes(body[HASH_SIZE * index:HASH_SIZE * (index + 1)])
+        return found
 
     def read_table(self, kind, slot=0):
         """One table of one map slot. None if the firmware has no such table."""

@@ -370,6 +370,24 @@ class SendingATuneTest(unittest.TestCase):
         self.assertEqual(self.session.unit_slots()[1]["name"].strip(), "VQ35DE 60-2")
 
     @unittest.skipUnless(current.there(), "needs the layout of map format 182")
+    def test_tune_sent_again_writes_only_what_the_slot_does_not_hold_and_the_rehearsal_says_so_first(self):
+        self.beside_the_simulated_unit()                                # an ECU of map format 182: sent to by hashes
+        self.assertTrue(self.session.state()["send"]["by_hash"])
+        self.session.send_tune(1)
+        first = self.wait()["result"]
+        self.assertEqual((first["by_hash"], first["to_write"], first["held"]), (True, first["total"], []))
+        self.session.rehearse_send(1)
+        rehearsed = self.wait()["result"]
+        self.assertEqual((rehearsed["by_hash"], rehearsed["would_write"], rehearsed["unhashed"]), (True, 3, None))
+        self.assertEqual(len(rehearsed["held"]), rehearsed["total"] - 3)
+        self.session.send_tune(1)
+        again = self.wait()["result"]
+        self.assertTrue(again["verified"])
+        # the log channels' settings in their two pieces, and the name: the simulated ECU keeps no block longer
+        self.assertEqual((again["written"], again["to_write"], len(again["held"]), again["blank"]),
+                         (3, 3, again["total"] - 3, []))
+
+    @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_file_of_what_a_slot_held_is_named_after_the_unit_it_came_from(self):
         self.beside_the_simulated_unit()
         self.session.send_tune(1)

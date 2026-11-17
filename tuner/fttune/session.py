@@ -97,7 +97,7 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 10                               # what the page needs of this program: it says so when it is given less
+PAGE = 11                               # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
@@ -1759,6 +1759,9 @@ class Session:
                       "unit_format": plan.unit_format, "read": len(found.held), "unread": self._named(found.unread),
                       "lacks": len([kept for kept in found.held.values() if kept is None]),
                       "in_both": len(found.in_both), "alike": len(found.alike),
+                      # from map format 182 on: what a sending would write by the slot's hashes, and leave out
+                      "by_hash": plan.by_hash, "would_write": len(found.would_write), "held": self._named(found.already),
+                      "blank": self._named(found.blank), "unhashed": found.unhashed,
                       "in_use": {"slot": active, "compared": compared, "same": len(found.same),
                                  "differing": self._named(entry["parameter"] for entry in found.differing),
                                  "absent": self._named(found.absent), "locked": self._named(found.locked),
@@ -1794,6 +1797,10 @@ class Session:
             named = self._named
             result = {"slot": slot, "complete": outcome.complete, "verified": outcome.verified,
                       "written": len(outcome.written), "total": len(plan.writes), "unknown": named(outcome.unknown),
+                      # from map format 182 on only what differs is written: how many it set out to write, and what
+                      # it left out as the slot held it already (or hashed it as all zeros)
+                      "by_hash": plan.by_hash, "to_write": len(outcome.to_write), "held": named(outcome.already),
+                      "blank": named(outcome.blank), "unhashed": outcome.unhashed,
                       "not_taken": named(entry["parameter"] for entry in outcome.not_taken),
                       "differing": named(entry["parameter"] for entry in outcome.differing), "unread": named(outcome.unread),
                       "tune_format": plan.tune_format, "unit_format": plan.unit_format,
@@ -2003,7 +2010,8 @@ class Session:
                 "agent": self.agent_state(),
                 "unit_settings": {"known": self.unit_tune is not None, "why": said(self._unit_tune_why)},
                 "revision": self._revision,
-                "send": dict(zip(("can", "why"), self._send_state()), rehearse=self._reach_state()[0]),
+                "send": dict(zip(("can", "why"), self._send_state()), rehearse=self._reach_state()[0],
+                             by_hash=self.status is not None and sending.by_hash(self.status.compat)),
                 "sending": said(dict(self.sending)) if self.sending is not None else None,     # made in its own thread
                 "ecu_logs": self.logbook.state(),       # a reading out of the ECU's logs: how far, what came of it
                 "watching": [channels[i].describe() for i in self._watched() if i in channels],

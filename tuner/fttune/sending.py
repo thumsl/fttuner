@@ -4,8 +4,11 @@ All of it is fttune's own code. A tune's settings become an ECU's bytes and the 
 map format (layout.py), and FT Manager's own conduct around that, before it sends a tune and after it read one, is
 tidy.py's. A plan is what FT Manager's Device.WriteAdjust sends, in its order: the tests compare the two byte for
 byte, where FuelTech's own code can be run. FT Manager itself uses that routine only for ECUs of map formats below
-182. From 182 on (the owner's FT550 is 182) it asks the ECU for a hash of each parameter and writes only those that
-differ, with the same bytes; fttune writes them all. Where fttune's own code does not cover an ECU or a
+182. From 182 on (the owner's FT550 is 182) it asks the ECU for a hash of each parameter of the slot and writes only
+those whose hash is not that of the bytes it would send, with the same bytes, and the log channels' settings and
+the slot's name always (AdjustManager); so does carry_out for such an ECU (HASHED_FROM). The one byte that differs
+then: the test block in the security settings, which FT Manager's sending from 182 on fills with a value of its
+own session (_test_block_cleared). Where fttune's own code does not cover an ECU or a
 tune (a map format without a checked layout, a step of FT Manager's not done in tidy.py, a value that does not fit
 its field), nothing is guessed: SendError, with the reason. So also for what FT Manager's send dialog refuses (the
 automatic gearbox below map format 185) and for a tune whose idle actuator FT Manager's rules would give outputs
@@ -13,10 +16,10 @@ that do something else. A tune locked to an ECU's serial number is not checked: 
 enciphered with a key of its own.
 
 Carrying a plan out adds what FT Manager does not do: what the slot held is read first and kept,
-and afterwards every parameter is read back and compared with what was sent. As FT Manager, it carries on past
-a parameter the ECU says it does not have, and past the ECU's refusal of the security settings (CARRIED_ON).
+and afterwards every parameter written is read back and compared with what was sent. As FT Manager, it carries on
+past a parameter the ECU says it does not have, and past the ECU's refusal of the security settings (CARRIED_ON).
 
-A plan can also be rehearsed: everything carrying it out would read is read, the map in use is
+A plan can also be rehearsed: everything carrying it out would read is read (the hashes too), the map in use is
 compared with what the tune would send, and nothing is written.
 
 A plan only ever writes to one map slot, never the one in use (plus that slot's name, which the
@@ -27,6 +30,7 @@ What is said here is kept for later (i18n.later): it is made in a thread of the 
 on the page afterwards in the page's language.
 """
 import collections
+import hashlib
 import os
 import time
 import xml.etree.ElementTree as ET
@@ -38,6 +42,12 @@ from ftflash import model                                           # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SETTLE_S = 2.0                          # FT Manager waits this long after a write before it reads anything (an FT550)
+# From this map format on FT Manager sends a tune by the ECU's hashes, writing only what differs (its gate:
+# AdjustManager, "compat < 182" takes Device.WriteAdjust). These it writes whatever their hash: the log channels'
+# settings, in their two pieces (Device.WriteFTManager_DataloggerSettings), and the slot's name.
+HASHED_FROM = 182
+ALWAYS = (460, 1116)
+BLANK = bytes(units.HASH_SIZE)          # a hash of all zeros: FT Manager counts it as "the same", and does not write it
 
 Write = collections.namedtuple("Write", "parameter slot data raw")
 
@@ -53,6 +63,11 @@ class Plan:
         self.slot, self.active_slot = slot, active_slot
         self.start, self.writes, self.end = start, list(writes), end    # start and end may be None (old firmware)
         self.tune_format, self.unit_format = tune_format, unit_format
+
+    @property
+    def by_hash(self):
+        """Whether it is carried out as FT Manager sends to an ECU of its map format: only what differs is written."""
+        return by_hash(self.unit_format)
 
     def check(self):
         """ValueError unless this plan keeps to its one slot and leaves the slot in use alone."""
@@ -74,6 +89,10 @@ class Outcome:
     def __init__(self, plan):
         self.plan = plan
         self.before = {}                # parameter -> the bytes the slot held (None: it had no such parameter)
+        self.to_write = []              # the parameters it set out to write, in order: all, or those whose hash differed
+        self.already = []               # not written: the slot's hash for it was that of the bytes to send
+        self.blank = []                 # not written: the slot's hash for it was all zeros (FT Manager's "the same")
+        self.unhashed = None            # where the ECU was to be asked for hashes and gave none: why every one was written
         self.written = []               # parameters the unit acknowledged, in order
         self.unknown = []               # parameters the firmware says it does not have (FT Manager skips these too)
         self.not_taken = []             # refused, and carried on from as FT Manager does (CARRIED_ON): {"parameter", "error"}
@@ -102,6 +121,10 @@ class Rehearsal:
         self.absent = []                # that it does not have (a sending leaves these out, as FT Manager does)
         self.locked = []                # that it keeps under a tuner's password: what came back cannot be compared
         self.unread_in_use = []         # that could not be read
+        self.would_write = []           # the parameters a sending would write: all, or those whose hash differs
+        self.already = []               # that a sending would leave out, the slot's hash being that of the bytes to send
+        self.blank = []                 # that it would leave out, the slot's hash being all zeros
+        self.unhashed = None            # where the ECU was to be asked for hashes and gave none: why all would be written
         self.in_both = []               # parameters both slots gave bytes for
         self.alike = []                 # those of them that read the same in both: all of them, and either the two
         #                                 slots hold the same tune or the unit does not keep its slots apart
@@ -120,6 +143,53 @@ def _holds(plan, parameter, read, sent):
     except layout.Unknown:
         return False
     return bool(block) and len(read) > len(sent) and read[:len(sent)] == sent
+
+
+def by_hash(compat):
+    """Whether FT Manager sends a tune to an ECU of map format ``compat`` by its hashes, writing only what differs."""
+    return compat is not None and compat >= HASHED_FROM
+
+
+def _hashed(unit, plan, progress, sending=True):
+    """The target slot's hashes of the parameters of ``plan`` that are written only where they differ: (the hashes,
+    None), or (None, why there are none) where the ECU refuses the request or answers none of it. Then everything is
+    written, as to an ECU below HASHED_FROM."""
+    asked = [write.parameter for write in plan.writes if write.slot == plan.slot and write.parameter not in ALWAYS]
+    try:
+        found = unit.hashes(asked, slot=plan.slot, progress=progress)
+    except units.Refused as exc:
+        why = (lambda code=exc.code: tr("The ECU refused to say what the slot already holds (error %s), so every parameter "
+                                        "was sent, as to an ECU before map format %d.") % (code, HASHED_FROM)) if sending \
+            else (lambda code=exc.code: tr("The ECU refused to say what the slot already holds (error %s), so a sending "
+                                           "would write every parameter, as to an ECU before map format %d.")
+                  % (code, HASHED_FROM))
+        return None, later(why)
+    if not found:
+        why = (lambda: tr("The ECU did not say what the slot already holds, so every parameter was sent, as to an ECU "
+                          "before map format %d.") % HASHED_FROM) if sending \
+            else (lambda: tr("The ECU did not say what the slot already holds, so a sending would write every parameter, "
+                             "as to an ECU before map format %d.") % HASHED_FROM)
+        return None, later(why)
+    return found, None
+
+
+def _what_differs(plan, hashes):
+    """Of a plan's writes, (those to make, the parameters the slot holds already, those it hashed as all zeros), by
+    the slot's ``hashes`` ({parameter: 28 bytes}), as FT Manager decides it (AdjustManager): a parameter is left out
+    when its hash is the SHA-224 of the bytes to send, or all zeros; one the ECU gave no hash for is written. The log
+    channels' settings (ALWAYS) and the slot's name are written always. A block the ECU keeps longer than the
+    converter writes it (an FT550 on firmware 5.31: 296, 856) never hashes as what is sent, and is written every
+    time, by FT Manager too."""
+    writes, held, blank = [], [], []
+    for write in plan.writes:
+        hashed = hashes.get(write.parameter) if write.slot == plan.slot and write.parameter not in ALWAYS else None
+        if hashed is not None and hashed == hashlib.sha224(write.data).digest():
+            held.append(write.parameter)
+        elif hashed == BLANK:
+            blank.append(write.parameter)
+        else:
+            writes.append(write)
+    return writes, held, blank
 
 
 TUNERS_PASSWORD = 183       # the parameter a tuner's password is kept in: never asked of an ECU here
@@ -233,6 +303,11 @@ def read_settings(unit, status_payload, slot, active_slot=None, progress=None, k
         raise SendError(later(lambda told=(", ".join(str(p) for p in absent[:8]), status.compat):
                               tr("the ECU has no parameter %s, which a tune of map format %d holds, so fttune does not "
                                  "make a tune of what it has") % told))
+    if absent and len(absent) < len([parameter for parameter in MAY_LACK if parameter in order]):
+        # FT Manager reads on with the piece it got; what it makes of half the settings is not done here
+        raise SendError(later(lambda told=", ".join(str(p) for p in absent):
+                              tr("the ECU holds only a part of the log channels' settings (it has no parameter %s), and "
+                                 "fttune does not make a tune of that") % told))
     try:
         name = unit.slot_name(slot, active_slot=slot if active_slot is None else active_slot)
     except IOError:
@@ -455,13 +530,38 @@ def _idle_takes(tune):
                                  "then send the tune") % told))
 
 
+TEST_BLOCK = "SecurityConfig/Security_Test_Block"
+
+
+def _test_block_cleared(held, compat):
+    """``held`` with the security settings' test block as FT Manager's sending from map format 182 on writes it: the
+    tune's own is replaced by a value FT Manager keeps for its session (AdjustManager, at the start of that sending,
+    before anything is hashed or written). That value is 16 zero bytes from FT Manager's start (AdjustManager's static
+    constructor; ProcessFile.BlockLen), and changes only when a tuner's password is handled, an enciphered tune file
+    or a log of a password-locked tune is opened, or a map is opened out of a log in its datalogger window. fttune
+    does none of these, so it writes zeros there. Device.WriteAdjust, below 182, writes the tune file's own."""
+    entry = layout._load(compat).settings.get(TEST_BLOCK)
+    if not entry or not entry.get("fields"):
+        return held
+    block, (first, size) = entry["fields"][0][0], entry["fields"][0][1]
+    if block not in held or len(held[block]) < first + size:
+        return held
+    data = bytearray(held[block])
+    data[first:first + size] = bytes(size)
+    cleared = dict(held)
+    cleared[block] = bytes(data)
+    return cleared
+
+
 def plan_for(path, slot, status_payload, active_slot):
     """What to send to write the tune file at ``path`` into map slot ``slot`` (counted from 0) of an ECU that answers
     ``status_payload`` when asked what it is and has ``active_slot`` in use: FT Manager's Device.WriteAdjust, done by
     fttune's own code. The tune file is read as FT Manager's loader reads it (tidy.on_load), tidied up and converted
     for the ECU as FT Manager does before sending (tidy.before_write), and encoded for the ECU's map format
-    (layout.encode); each parameter is written in FT Manager's order, and the slot's name last. ``said`` of the plan:
-    what the tidying-up changed, in words. SendError, and never part of a plan, where any of it is not covered."""
+    (layout.encode); each parameter is written in FT Manager's order, and the slot's name last. For an ECU of map
+    format HASHED_FROM or above the security settings' test block is FT Manager's of that sending
+    (_test_block_cleared), and carry_out writes only what differs. ``said`` of the plan: what the tidying-up changed,
+    in words. SendError, and never part of a plan, where any of it is not covered."""
     status = _status(status_payload)
     try:
         tune = mapfile.MapFile(path)
@@ -494,6 +594,8 @@ def plan_for(path, slot, status_payload, active_slot):
                                   tr("%s has no cell at %g and %g, and FT Manager's own code stops with an error on such "
                                      "a table when it writes to an ECU of map format %d") % ((kind.title,) + told)))
         held = layout.encode(sent, status.compat)
+        if by_hash(status.compat):
+            held = _test_block_cleared(held, status.compat)
         order = layout.parameters(status.compat)
     except (layout.Unknown, tidy.NotCovered, ValueError) as exc:
         raise refusal(exc)
@@ -519,11 +621,14 @@ CARRIED_ON = {856: 11}
 def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=time.sleep):
     """Write a plan to the ECU and check it; returns an Outcome. ValueError if the plan is not one to carry out.
 
-    In order: what the slot holds is read and kept; the write is opened; each parameter is sent and must be
-    acknowledged (a parameter the firmware does not have is skipped, as FT Manager skips it; the one refusal FT
-    Manager counts as done, CARRIED_ON, is carried on from and the parameter listed as not taken; any other
-    refusal, or silence, stops everything); the write is closed; every written parameter is read back
-    and compared. ``progress(stage, done, total)`` is called as it goes.
+    In order: what the slot holds is read and kept; the write is opened; for an ECU of map format HASHED_FROM or
+    above, the slot's hashes are asked (inside the opened write, as FT Manager asks them) and only the parameters
+    whose hash differs are kept to write, with ALWAYS and the slot's name (an ECU that refuses the request or answers
+    none of it is written everything, and ``unhashed`` says so); each parameter is sent and must be acknowledged (a
+    parameter the firmware does not have is skipped, as FT Manager skips it; the one refusal FT Manager counts as done,
+    CARRIED_ON, is carried on from and the parameter listed as not taken; any other refusal, or silence, stops
+    everything); the write is closed; every written parameter is read back and compared. ``progress(stage, done,
+    total)`` is called as it goes.
     """
     plan.check()
     outcome = Outcome(plan)
@@ -548,7 +653,14 @@ def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=ti
         outcome.problem = later(lambda detail=reason(exc): tr("Nothing was written: %s.") % said(detail))
         return outcome
     try:
-        for done, write in enumerate(plan.writes):
+        writes = plan.writes
+        if plan.by_hash:
+            hashes, outcome.unhashed = _hashed(unit, plan, lambda done, of: tell("asking what the slot holds", done, of))
+            if hashes is not None:
+                writes, outcome.already, outcome.blank = _what_differs(plan, hashes)
+        outcome.to_write = [write.parameter for write in writes]
+        total = len(writes)
+        for done, write in enumerate(writes):
             outcome.stopped_at = write.parameter
             try:
                 taken = unit.acknowledged(write.raw, attempts=attempts)
@@ -598,7 +710,9 @@ def rehearse(unit, plan, progress=None, give_up_after=3):
     """Read, and only read, what carrying ``plan`` out would touch; returns a Rehearsal. ValueError if the plan
     is not one to carry out.
 
-    First what the slot the tune would go to holds now: the reading carry_out does before it writes. Then
+    First what the slot the tune would go to holds now: the reading carry_out does before it writes. For an ECU of
+    map format HASHED_FROM or above, then that slot's hashes, as carry_out asks them (but outside a write: nothing is
+    opened here), and from them what a sending would write (``would_write``) and leave out. Then
     the same parameters of the map in use, compared with what the tune would send. An ECU that runs this very
     tune holds every one of them the same; that is the check carry_out makes after writing, made without writing.
     It also notes which parameters the two slots hold alike: an ECU on which every one of them reads alike either
@@ -638,6 +752,14 @@ def rehearse(unit, plan, progress=None, give_up_after=3):
         if kept is not False:
             found.held[write.parameter] = None if kept is None else kept[0]
         tell("reading the slot", done + 1, len(plan.writes))
+
+    writes = plan.writes
+    if plan.by_hash:
+        hashes, found.unhashed = _hashed(unit, plan, lambda done, of: tell("asking what the slot holds", done, of),
+                                         sending=False)
+        if hashes is not None:
+            writes, found.already, found.blank = _what_differs(plan, hashes)
+    found.would_write = [write.parameter for write in writes]
 
     of_the_map = [write for write in plan.writes if write.slot == plan.slot]     # the other slot's name is no part of it
     for done, write in enumerate(of_the_map):

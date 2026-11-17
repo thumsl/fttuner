@@ -23,10 +23,12 @@ STATUS, REALTIME, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, STARTUP = 0, 26
 READ_RAM, READ_MEMORY = 512, 768
 SEND_RAM_EEPROM, START_WRITE, END_WRITE = 514, 520, 521        # write one parameter to memory and flash; around a whole tune
 SEND_RAM = 513                                                 # write one parameter to working memory alone
+READ_HASH = 528                         # the SHA-224 hash of what each of a few parameters of one map slot holds (ReadParamsHash)
 UNSOLICITED = {256, REALTIME, BROADCAST, 270, STARTUP, 1024, 1285}      # never the answer to a request
 
 T_REPLY = 0.2                           # FT Manager's wait for an answer (TIMEOUTDATA)
 T_WRITTEN = 1.0                         # the wait for the answer to a write, before it is sent a second time
+T_HASH = 0.6                            # FT Manager's wait for the answer to a request for hashes (TIMEOUTHASH)
 
 
 class Link:

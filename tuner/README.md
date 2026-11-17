@@ -207,9 +207,10 @@ use:
 
 1. The tune is turned into a plan of write requests as FT Manager's own `Device.WriteAdjust` does: the file read
    as its loader reads it, tidied up and converted for the ECU's map format and racing class (what that changed
-   is listed in the dialog), encoded in FT Manager's order, the slot's name last. FT Manager itself uses that
-   routine only below map format 182; from 182 on (the owner's FT550) it asks the ECU for a hash of each
-   parameter and writes only those that differ, with the same bytes. fttune writes them all. The plan is refused
+   is listed in the dialog), encoded in FT Manager's order, the slot's name last. For an ECU of map format 182 or
+   above (the owner's FT550) the security settings' test block (16 bytes of block 856) is zeros, as FT Manager's
+   own sending there writes it in a session where no tuner's password, enciphered tune or locked log was handled
+   and no map was opened out of a log; below 182 it is the file's. The plan is refused
    unless every request goes to the chosen slot, none to the slot in use, and none changes which map is in use.
    It is also refused where FT Manager's send dialog refuses (the automatic gearbox on, for an ECU below format
    185), and where FT Manager's rules would give the idle actuator outputs that do something else: each is named,
@@ -217,19 +218,32 @@ use:
    the number enciphered with a key of its own.
 2. What the chosen slot holds is read and saved to `backups/`, named after the ECU's serial number, before
    anything is written.
-3. The parameters are sent one by one, and each must be acknowledged. A parameter the firmware does not have is
+3. The write is opened. For an ECU of map format 182 or above the chosen slot's hashes are asked, thirty
+   parameters to a request (command 528), and only the parameters whose hash is not the SHA-224 of the bytes to
+   send are written, with the log channels' settings (460, 1116) and the slot's name always, as FT Manager does
+   from 182 on. A hash of all zeros counts as "the same", and one the ECU gives none for is written, both as in FT
+   Manager. Blocks the ECU keeps longer than the converter writes them (296 and 856 on the owner's FT550) never
+   hash as what is sent, and are written every time, by FT Manager too. An ECU that refuses the request or answers
+   none of it is written everything, and the result says so; below 182 everything is written, as `WriteAdjust`
+   does. The result lists what was left out as the slot held it already.
+4. The parameters are sent one by one, and each must be acknowledged. A parameter the firmware does not have is
    skipped, and so is a refusal of the security settings (856, error 11), as FT Manager does; the slot then keeps
    its own security settings. Any other refusal, or silence, stops everything, and the result says where.
-4. Everything written is read back and compared, byte for byte.
-5. The ECU keeps running its map. Only a slot that was just written and read back the same can be selected
+5. Everything written is read back and compared, byte for byte.
+6. The ECU keeps running its map. Only a slot that was just written and read back the same can be selected
    from the page, and that asks twice.
 
 A running engine is refused, for sending and for selecting a map. **Rehearse** (no `--allow-writes` needed,
 engine stopped) does everything but write. It also compares the tune with the map in use, parameter by
 parameter, and warns when the target slot reads exactly like the map in use: settle why on the ECU's screen
-before sending.
+before sending. For an ECU of map format 182 or above it also asks the slot's hashes (outside a write, where
+FT Manager asks them inside one) and says how many parameters a sending would write and which it would leave out.
+Rehearsed on the owner's FT550 on 16 November 2026 (reading only): its own tune, saved to a file, would be written
+as 108 of 397 parameters to slot 2 and 222 to slot 3, which hold other tunes. Sent a second time to a slot that
+holds it (a simulated ECU holding that FT550's recorded bytes), five are written: 296, 856, 460, 1116 and the name.
 
-Sending has only run against the simulated ECU. For the first real one:
+Sending has only run against the simulated ECU, hashes and all; command 528 has been asked of the real one only
+outside a write, and never as part of a sending. For the first real one:
 
 - keep the ECU's present tune as a `.ftm` somewhere safe, and a way to restore it with FT Manager on Windows.
   The file in `backups/` is a record; nothing sends it back yet;
@@ -295,9 +309,14 @@ and what the tests compare with (`tools/yardstick.py`, skipped where dotnet and 
   tune is read from formats 182 and 189 today. A tune read out of the simulated ECU holds every setting and table
   FuelTech's own `ReadAdjust` makes of it, but the serial number (enciphered by FT Manager with a key of its own)
   and `SW_Version`. Of 84 sendings (fourteen tunes for FT500, FT550 and FT600; formats 127 to 189; variations 0,
-  401, 601, 700, 800), the 69 fttune plans are byte for byte FT Manager's own `WriteAdjust`. That is the routine
-  FT Manager sends with below format 182; from 182 on it writes only the parameters whose hash on the ECU differs,
-  with the same bytes, where fttune writes them all.
+  401, 601, 700, 800), the 69 fttune plans are byte for byte FT Manager's own `WriteAdjust`, but for one thing
+  allowed and nothing else: for formats 182 and 189 the 16 bytes of the security settings' test block are zeros
+  in ours, as FT Manager's sending from 182 on writes them (`AdjustManager`, where the send begins). `WriteAdjust`
+  is the routine FT Manager sends with below format 182. From 182 on it asks the ECU's hashes and writes only what
+  differs, with the same bytes, and so does fttune now (`sending.carry_out`); which parameters that leaves out is
+  FT Manager's rule copied from its code (the simulated ECU's tests), not compared with FT Manager running, as the
+  harness has no stand-in that answers command 528. FT Manager's own order of the parameters there (built from its
+  table menu, the audit's section 1) is not copied: fttune writes what differs in `WriteAdjust`'s order.
 - **Refused, with the reason**: any other map format (`gen_layout.py N` makes its layout; 133, 135, 172 and 173
   did not pass), sending to format 127 (FT Manager's own write fails there), older tune files, a tune for another
   kind of ECU, a tune lacking settings its format keeps, a table lacking a cell for an ECU below format 157 (FT
@@ -326,18 +345,31 @@ One FT550 (firmware 5.31, map format 182, three map slots):
 - **16 November 2026**, the first day with fttune's own code doing the settings' work, ignition off and the ECU on
   USB power, reading only. The settings' read failed at first: this firmware keeps block 296 four bytes and block
   856 ten bytes longer than FT Manager's converter for map format 182 writes them. Read as the converter reads
-  them (its own fields, nothing after), the tune of the slot in use is what FuelTech's own `ReadAdjust` makes of
-  the same bytes. The 396 parameters of a slot are read in 3 to 5 s (7 ms a request, none answered late). The
-  other two slots are not read as tunes: FT Manager would make the log settings of a channel there, which fttune
-  does not do. Command 528 was asked for the first time: 28 bytes of SHA-224 for each parameter, all 396 in 1.7 s.
-  In the slots not in use every hash is that of the bytes a read gives; in the slot in use three are not (inputs
-  13 and 14, the datalogger), so a hash is not taken as a check that what was read is current.
+  them (its own fields, nothing after), each of the three slots is, as a tune, what FuelTech's own `ReadAdjust`
+  makes of the same bytes (but for the colour FT Manager makes up at random for a log channel it has no settings
+  of). The 396 parameters of a slot are read in 3 to 5 s (7 ms a request, none answered late); in fttune the
+  settings are known 5 s after it connects. A log of 1 MB was read out in 20 s, and is the file FuelTech's code
+  makes of the same bytes. Command 528 was asked for the first time: 28 bytes of SHA-224 for each parameter, all
+  396 in 1.7 s. In the slots not in use every hash is that of the bytes a read gives. In the slot in use three are
+  not (inputs 13 and 14, the datalogger): a read gives the ECU's working copy there, and the hash is of the tune
+  as it was sent. For the two inputs it is exactly the hash of what fttune's own rules and encoder make of the
+  tune (FT Manager's 5 where the working copy has 5000), so fttune reproduces what FT Manager wrote there. A hash
+  is therefore used for what a sending writes, and never as a check that what was read is current. A sending was
+  rehearsed with the hashes (see "Sending a tune file").
 
-The entries before 16 November ran with FuelTech's code doing the settings' work. With fttune's own code, changing
-a setting, saving and sending a tune have only run on the simulated ECU.
+- **17 November 2026**, 00:20 to 00:56, the owner's session with an agent, as the ECU's journal has it: 19 changes
+  to settings by the agent, all in block 283 (the trigger's levels, idle's limits and gains), each written to
+  working memory and read back the same; block 283 and three tables saved to flash and read back; 15 changes to
+  tables by the agent and one from the page; Autotune made 9 changes to the main fuel table with the engine
+  idling; five scope captures, three by the agent and two from the page. The journal says that these ran, not
+  whether what Autotune and the scope showed was right.
 
-Not yet on a real ECU: Autotune; sending a tune file; the scope; what an ignition cycle does to unsaved changes;
-stopping a log read midway; saving a log file; the agent's log tools; the settings pages and what is "off".
+The entries before 16 November ran with FuelTech's code doing the settings' work; those from 16 November on with
+fttune's own. Sending a tune has only run on simulated ECUs, one of which holds the bytes recorded from this
+FT550 (`tests/test_recorded_ecu.py`).
+
+Not yet on a real ECU: sending a tune file; what an ignition cycle does to unsaved changes; stopping a log read
+midway; saving a log file; the agent's log tools; the settings pages and what is "off".
 Nothing fttune showed has been compared with the ECU's own screen. Compare a few live values and one table with
 it before trusting anything.
 
@@ -410,5 +442,13 @@ uv run --no-project --python 3.14 --with "mcp>=2.3,<3" python -I -B -m unittest 
 No test touches this computer's USB: every ECU in them is the simulated one. The tests that compare with
 FuelTech's code need dotnet and the built harness and are skipped without them (`FTORACLE_DIR` on an empty
 folder makes it count as missing). The page has no automatic tests.
+
+The simulated ECU holds what fttune's own encoder made, and a real one holds what its firmware keeps: where the
+two differ, only a real ECU's bytes show it. `tools/record_ecu.py` records what the ECU on the cable gives for
+every parameter of its slots, with their hashes (it only reads; fttune must not be running), into `logs/ecu/`,
+which git ignores: a recording is its owner's data. `tests/test_recorded_ecu.py` reads every recording found
+there as an ECU is read, compares with FuelTech's code, and changes settings, saves and sends on a simulated ECU
+that holds those bytes. Without a recording it is skipped. Run it before landing a change to how an ECU's bytes
+are read, compared or written.
 It is checked by driving it in headless Chrome with `tools/shoot.mjs` (see `UI.md`). With eight tabs open in
 one browser, only the one on show took live values in, and every one was answered.

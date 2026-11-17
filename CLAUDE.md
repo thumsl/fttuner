@@ -35,3 +35,6 @@ something works on a real ECU, read `tuner/README.md` "What has run on a real EC
 - From `tuner/`, one test file: `/usr/bin/python3 -I -B -m unittest discover -s tests -t . -p "test_x.py"`.
 - When the page needs something new from the backend, raise `PAGE` in `fttune/session.py` and
   `fttune/web/core.js` together, so that a page ahead of its backend says so.
+- Before landing a change to how an ECU's bytes are read, compared or written, run `tests/test_recorded_ecu.py`:
+  it replays what a real ECU gave (`tools/record_ecu.py` records one). The simulated ECU only holds what our
+  own encoder made, and the first real start of such a change failed on a difference only the real one has.

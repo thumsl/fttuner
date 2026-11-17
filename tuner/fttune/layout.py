@@ -732,6 +732,9 @@ def _decode(lay, held, header=None, blocks=None):
             unread |= {p for p, e in lay.settings.items() if any(f[0] == block for f in e["fields"])}
             unread |= {p for p in places for entry in lay.lists if entry["block"] == block
                        and p.startswith(entry["path"] + "/")}
+            for entry in lay.lists:                 # and its lists, which the template holds filled to the brim
+                if entry["block"] == block and entry.get("kind") != "keyed":
+                    _as_fresh(lay, root, entry["path"])
             continue
         data = blocks[block]
         if block in refused:
@@ -793,6 +796,20 @@ def _decode(lay, held, header=None, blocks=None):
     tune.unread = unread
     tune.longer = longer
     return tune
+
+
+def _as_fresh(lay, root, path):
+    """Make a list of the tune being decoded what a fresh tune has there: the template holds every list with as many
+    items as it can have, to be decoded into, where FuelTech's converter, given nothing for the list's block, leaves
+    the list as a new tune has it (the log channels' settings: none)."""
+    node, fresh_node = root.find(path), fresh(lay.compat)._root.find(path)
+    if node is None or fresh_node is None:
+        return
+    for child in list(node):
+        node.remove(child)
+    node.text = fresh_node.text
+    for child in fresh_node:
+        node.append(copy.deepcopy(child))
 
 
 def _decode_list(lay, entry, root, places, data):

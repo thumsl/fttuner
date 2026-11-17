@@ -1355,23 +1355,86 @@ _NOT_SCALED = ("IgnCutIndex", "DigitalChannelIndex") + tuple("DigitalChannel%dIn
     ("ExtIgn_FlagsIndex", "ExtIgnB_FlagsIndex", "AdvancedDiagChannelIndex", "StatusEventIndex")
 
 
+class _Says:
+    """What the log decoder asks of a tune (logdecode._Tune), answered from a rule's tree."""
+
+    def __init__(self, tree):
+        self.tree = tree
+
+    def text(self, path, default=""):
+        node = self.tree.root.find(path)
+        return ((node.text or "").strip() if node is not None else "") or default
+
+    def number(self, path, default=0.0):
+        try:
+            return float(self.text(path, default))
+        except ValueError:
+            return default
+
+
+_LOG_SETTINGS = ("ChannelID", "Enable", "Visible", "MinAuto", "MaxAuto", "TimeBased", "ColorR", "ColorG", "ColorB", "Smooth",
+                 "Group", "Order", "MaxValue", "MinValue", "FixScale", "DecimalPlaces")
+
+
+def _log_settings_of(tree, measure, like):
+    """FT Manager's settings for showing a channel that has none in the tune (Adjust.CreateDataloggerFTManagerChannelConfig):
+    what its own table says of the channel, with the top of the scale from the tune where it takes it from there, and
+    not shown where the channel is the idle actuator of an engine with an electronic throttle. They are the ones its
+    log dialog gives a channel the tune's list leaves out, which logdecode has. Where FT Manager has no colour of its
+    own for a channel it makes one up at random each time; here it is the same one each time. ``like``: an item of
+    the tune's list to be laid out as, or None. NotCovered for a channel FT Manager's table is not known of."""
+    from . import catalog, layout, logdecode
+    number = next((n for n, channel in catalog.channels(catalog.NEWEST).items() if channel.key == measure), None)
+    try:
+        defaults = logdecode._channel_defaults()
+    except ValueError as exc:
+        raise NotCovered(str(exc))
+    if number is None or (number not in defaults["channels"] and "group" not in defaults["table"].get(number, {})):
+        raise NotCovered(later(lambda: tr("FT Manager would make the log settings of channel %s, which fttune does not "
+                                          "do") % measure))
+    default = logdecode._default(number, defaults)
+    says = _Says(tree)
+    colour = tuple(default["colour"]) if default["colour"] else logdecode._colour(number)
+    shown = default["enable"] and not (number == logdecode.IDLE_ACTUATOR and says.text("Config/IdleFlags/ActuatorType") == "ETPS")
+    flag = lambda on: "true" if on else "false"
+    real = lambda value: layout.xml_number(float(value), "Double")
+    values = {"ChannelID": measure, "Enable": flag(shown), "Visible": flag(default["visible"]),
+              "MinAuto": flag(default["min_auto"]), "MaxAuto": flag(default["max_auto"]), "TimeBased": "false",
+              "ColorR": str(colour[0]), "ColorG": str(colour[1]), "ColorB": str(colour[2]),
+              "Smooth": str(default["smooth"]), "Group": str(default["group"]), "Order": str(default["order"]),
+              "MaxValue": real(logdecode._top(number, default["max"], says)), "MinValue": real(default["min"]),
+              "FixScale": flag(default["fix_scale"]), "DecimalPlaces": "0"}
+    if like is not None and [child.tag for child in like] == list(_LOG_SETTINGS):
+        item = copy.deepcopy(like)                      # laid out as its neighbours are
+        for child in item:
+            child.text = values[child.tag]
+        return item
+    item = ET.Element("FTManagerChannelConfig")
+    for name in _LOG_SETTINGS:
+        ET.SubElement(item, name).text = values[name]
+    return item
+
+
 def _log_channels(tree):
     """Adjust.FixDataloggerSettings: each channel the ECU logs has FT Manager's settings for showing it (colour, scale,
-    group); then those settings are kept once per channel, the channels shown first. Making settings for a channel
-    that has none, or mending ones out of range, takes FT Manager's tables of colours and scales: NotCovered."""
+    group), and one that has none is given FT Manager's own for that channel (_log_settings_of). Then the settings are
+    kept once per channel: those just made first, then the others, each lot with the channels shown first. Mending
+    settings that are out of range takes more of FT Manager's tables than fttune has: NotCovered."""
     shown = tree.at("Datalogger/FTManagerChannels")
     settings = list(shown)
     named = {}
     for item in settings:
         named.setdefault(_sub(item, "ChannelID").text.strip(), item)
+    made = {}
     for channel in tree.items("Datalogger/Channels"):
         measure = _sub(channel, "ChannelID").text.strip()
         if measure in _NOT_SCALED:
             continue
         item = named.get(measure)
         if item is None:
-            raise NotCovered(later(lambda: tr("FT Manager would make the log settings of channel %s, which fttune does not "
-                                              "do") % measure))
+            if measure not in made:
+                made[measure] = _log_settings_of(tree, measure, settings[0] if settings else None)
+            continue
         group, smooth = int(_sub(item, "Group").text), int(_sub(item, "Smooth").text)
         if not (0 <= group < 8 and 0 <= smooth <= 9):
             raise NotCovered(later(lambda: tr("FT Manager would mend the log settings of channel %s, which fttune does not "
@@ -1382,7 +1445,8 @@ def _log_channels(tree):
         if measure not in seen:
             seen.add(measure)
             kept.append(item)
-    kept.sort(key=lambda item: _sub(item, "Enable").text.strip() != "true")         # stable: shown ones first
+    first = lambda item: _sub(item, "Enable").text.strip() != "true"                 # stable: shown ones first
+    kept = sorted(made.values(), key=first) + sorted(kept, key=first)
     if kept != settings:
         for item in settings:
             shown.remove(item)

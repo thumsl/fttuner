@@ -506,10 +506,27 @@ class AfterReadTest(unittest.TestCase):
         self.assertEqual([i.findtext("ChannelID") for i in read._root.find("Datalogger/FTManagerChannels")],
                          ["TPSIndex", "RPMIndex"])
 
-    def test_a_logged_channel_without_settings_is_not_covered(self):
+    @unittest.skipUnless(os.path.exists(os.path.join(TUNER, "fttune", "data", "log_channels.json")),
+                         "FT Manager's table of log channels (fttune/data/log_channels.json) is not here")
+    def test_a_logged_channel_without_settings_is_given_ft_managers_own_which_come_first(self):
+        tune = made(compat=189, **{"Config/MaxPress": "2.5"})
+        for _ in range(2):                                      # logged twice: its settings are made once
+            item = ET.SubElement(tune._root.find("Datalogger/Channels"), "DataloggerChannelItem")
+            ET.SubElement(item, "ChannelID").text = "MAPIndex"
+        read = tidy.after_read(tune, status(189))
+        shown = read._root.find("Datalogger/FTManagerChannels")
+        self.assertEqual([i.findtext("ChannelID") for i in shown], ["MAPIndex", "RPMIndex", "TPSIndex"])
+        self.assertEqual([child.tag for child in shown[0]], list(tidy._LOG_SETTINGS))
+        # the top of its scale is the tune's highest pressure, as FT Manager takes it
+        self.assertEqual((shown[0].findtext("MaxValue"), shown[0].findtext("MinAuto"), shown[0].findtext("TimeBased"),
+                          shown[0].findtext("DecimalPlaces")), ("2.5", "true", "false", "0"))
+        again = tidy.after_read(read, status(189))              # and then it has them: nothing more is made
+        self.assertEqual(ET.tostring(again._root), ET.tostring(read._root))
+
+    def test_a_logged_channel_ft_managers_table_does_not_know_is_not_covered(self):
         tune = made(compat=189)
         item = ET.SubElement(tune._root.find("Datalogger/Channels"), "DataloggerChannelItem")
-        ET.SubElement(item, "ChannelID").text = "MAPIndex"
+        ET.SubElement(item, "ChannelID").text = "NoSuchChannelIndex"
         with self.assertRaises(tidy.NotCovered):
             tidy.after_read(tune, status(189))
 

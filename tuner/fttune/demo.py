@@ -17,6 +17,7 @@ gives the same bytes back when asked; a real ECU may tidy up, limit or refuse wh
 It has a log memory too, holding a few drives of an engine of its own (demolog.py says what is assumed there).
 """
 import collections
+import hashlib
 import math
 import os
 import re
@@ -25,8 +26,8 @@ import time
 
 from . import autotune, catalog, layout, mapfile, scope, tables, tidy
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, END_WRITE, EP_IN, ERROR_PARAMETER_NOT_FOUND,
-                   NACK, READ_MEMORY, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
-from .unit import ACTIVE_SLOT, SLOT_NAMES, encode_name
+                   NACK, READ_HASH, READ_MEMORY, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
+from .unit import ACTIVE_SLOT, HASH_SIZE, SLOT_NAMES, encode_name
 from . import demolog
 from ftflash import model, packet                                   # noqa: E402
 from ftflash.bootmap import ECU                                     # noqa: E402
@@ -258,6 +259,13 @@ class DemoUnit(Transport):
         self.memory_deaf_after = None               # after this many more pieces it answers nothing (a pulled cable)
         self.memory_stale_once = False              # True: the next piece is answered with the address of another
         self._last_piece = None
+        # the hashes of its parameters (command 528), as a real FT550 on firmware 5.31 answers for them: the SHA-224 of
+        # what a slot keeps. These switch that off: an error number to refuse every such request with (2: a firmware
+        # that does not know the command), no answer at all, and the next answer sent after another, earlier one.
+        self.hash_refused = None
+        self.hash_silent = False
+        self.hash_stale_once = False
+        self._last_hashes = None
         self._due = []                              # answers that go out a little later: (when, the bytes)
 
     def note(self, text):
@@ -401,6 +409,8 @@ class DemoUnit(Transport):
             if table is None or table.empty:
                 return bytes([NACK, ERROR_PARAMETER_NOT_FOUND])
             return bytes([ACK]) + payload + tables.encode(table)
+        if command == READ_HASH and payload and len(payload) % (2 + HASH_SIZE) == 0:
+            return self._hashes(slot, payload)
         if command == START_WRITE and len(payload) == 2:
             return bytes([ACK])
         if command == END_WRITE:
@@ -449,6 +459,47 @@ class DemoUnit(Transport):
             self._broadcast_enabled = payload != b"\x00\x00"
             return bytes([ACK])
         return bytes([NACK, 2])                     # command not found
+
+    def _kept(self, slot, parameter):
+        """What it keeps for one parameter of one map slot, as a read gives it but for what is only in working
+        memory; None where it keeps nothing. (Called with the lock held.)"""
+        if parameter in self.same and (slot, parameter) in self.memory:
+            block, at = self.same[parameter]
+            return self.memory.get((slot, block), b"")[at:at + len(self.memory[(slot, parameter)])]
+        if (slot, parameter) in self.memory:
+            return self.memory[(slot, parameter)]
+        table = self.tune.table(parameter) if slot == self.tune_slot else None
+        return None if table is None or table.empty else tables.encode(table)
+
+    def _hashes(self, slot, payload):
+        """The answer to a request for hashes (Device.ReadRamHash): an acknowledgement, the first parameter asked, then
+        28 bytes for each parameter in the order asked. As a real FT550 on firmware 5.31 answered in the slots not in
+        use: the SHA-224 of what the slot keeps, the bytes it keeps beyond FT Manager's converter included (``tails``).
+        What is only in working memory is not in it. ASSUMPTION: in the slot in use a real one gave other hashes for
+        three parameters, likely of the tune as stored where a read gives the working copy; this one hashes what it
+        keeps there too. ASSUMPTION, nothing measured: for a parameter this "firmware" does not have (``unknown``) it
+        gives 28 zero bytes, which FT Manager counts as "the same" and so does not write (as it would skip a write
+        refused with "no such parameter"); for a parameter a slot keeps nothing of (a slot never written to) it gives
+        the hash of no bytes, which no sending's bytes have, so a sending writes it."""
+        count = len(payload) // (2 + HASH_SIZE)
+        asked = [int.from_bytes(payload[2 * i:2 * i + 2], "big") for i in range(count)]
+        if self.hash_silent:
+            return None
+        if self.hash_refused is not None:
+            return bytes([NACK, self.hash_refused])
+        found = b""
+        for parameter in asked:
+            kept = self._kept(slot, parameter)
+            found += bytes(HASH_SIZE) if parameter in self.unknown else hashlib.sha224(kept or b"").digest()
+        answer = bytes([ACK]) + payload[:2] + found
+        if self.hash_stale_once:                    # as a late answer to an earlier request would come before it
+            self.hash_stale_once = False
+            stale = self._last_hashes
+            if stale is None or stale[1:3] == answer[1:3]:
+                stale = bytes([ACK]) + (asked[0] ^ 0x8000).to_bytes(2, "big") + bytes(HASH_SIZE * count)
+            self._outgoing += _frame(READ_HASH, stale)
+        self._last_hashes = answer
+        return answer
 
     def _memory(self, payload):
         """A piece of one of its memories (Device.ReadMemoryPacket): of its log memory only. ASSUMPTION: what it
