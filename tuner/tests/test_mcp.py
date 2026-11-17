@@ -134,6 +134,11 @@ class McpTest(unittest.TestCase):
         turbo = next(entry["file"] for entry in logs if "single turbo" in entry["file"])
         found = self.call("log_on_table", file=turbo, parameter=46, channel=231, start=0, end=5).structured_content
         self.assertEqual((found["table"]["title"], found["readings"]), ("Main ignition table (by MAP)", 501))
+        self.assertEqual(found["bounds"]["from"], "autotune")
+        every = self.call("log_on_table", file=turbo, parameter=46, channel=231, start=0, end=5, every=True).structured_content
+        self.assertEqual((every["bounds"]["from"], every["left_out"]), ("every", 0))
+        given = self.call("log_on_table", file=turbo, parameter=46, channel=231, start=0, end=5, low=0.8).structured_content
+        self.assertEqual(given["bounds"], {"low": 0.8, "high": None, "from": "given"})
 
     def test_refusal_reaches_the_agent_in_plain_words(self):
         result = self.call("read_table", parameter=9999)

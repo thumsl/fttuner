@@ -166,6 +166,16 @@ def parameters(compat):
     return list(_load(compat).write_order)
 
 
+def whole_block(compat, parameter):
+    """Whether ``parameter`` is, on its own, a whole block of settings of map format ``compat``: not a table, and not
+    one of several parameters a block is held in. (An ECU may keep such a block longer than the format's converter
+    writes it: see decode.)"""
+    lay = _load(compat)
+    piece = lay.pieces.get(parameter)
+    return piece is not None and piece[0] in lay.blocks and \
+        sum(1 for other in lay.pieces.values() if other[0] == piece[0]) == 1
+
+
 def read_order(compat):
     """The same parameters in the order FT Manager reads them."""
     return list(_load(compat).read_order)
@@ -690,7 +700,9 @@ def decode(compat, held, header=None):
     and nothing after. ``header`` may say "product_id", "product_var", "firmware" and "name". The settings an ECU
     does not hold have the values of a fresh tune; those fttune does not reproduce exactly are listed in the
     result's ``unread`` and are not to be taken as read. A block of settings ``held`` lacks (any piece of it) keeps
-    the fresh tune's values, and its settings are in ``unread`` too; a table it lacks is Unknown."""
+    the fresh tune's values, and its settings are in ``unread`` too; a table it lacks is Unknown. A block of settings
+    given longer than the format's is read as far as the format goes, as the converter reads it; the result's
+    ``longer`` says which and by how many bytes ({block: bytes}). One given shorter is Unknown."""
     lay = _load(compat)
     return _decode(lay, held, header)
 
@@ -714,6 +726,7 @@ def _decode(lay, held, header=None, blocks=None):
     unread = set(p for p, e in lay.settings.items() if not e.get("exact", True)) | set(lay.data.get("decoded_only", ()))
     refused = set(lay.data.get("setdata_refuses", ()))     # blocks the converter's SetData throws on: not read
     unread |= {p for p, e in lay.settings.items() if any(f[0] in refused for f in e["fields"])}
+    longer = {}                                             # block -> how many bytes more the ECU gave than the format's
     for block in order:
         if block not in blocks:                     # not given: its settings stay as the fresh tune has them
             unread |= {p for p, e in lay.settings.items() if any(f[0] == block for f in e["fields"])}
@@ -724,10 +737,19 @@ def _decode(lay, held, header=None, blocks=None):
         if block in refused:
             continue
         if block in lay.blocks:
-            grown = any(l["block"] == block and l.get("grows") for l in lay.lists) and len(data) > len(lay.blocks[block])
-            if len(data) != len(lay.blocks[block]) and not grown:
-                raise Unknown("block %d of map format %d has %d bytes, not %d" % (block, lay.compat, len(data),
-                                                                                    len(lay.blocks[block])))
+            size = len(lay.blocks[block])
+            grown = any(l["block"] == block and l.get("grows") for l in lay.lists) and len(data) > size
+            if len(data) < size:
+                raise Unknown("block %d of map format %d has %d bytes, not %d" % (block, lay.compat, len(data), size))
+            if len(data) > size and not grown:
+                # An ECU may keep a block longer than FuelTech's converter for its map format knows (an FT550 on
+                # firmware 5.31, map format 182: four bytes more of 296, ten more of 856). The converter reads its own
+                # fields one after the other and never looks at what follows them, so that is not read here either.
+                # A block held in several parameters is another matter: which of them is the longer one is not known.
+                if sum(1 for piece in lay.pieces.values() if piece[0] == block) != 1:
+                    raise Unknown("block %d of map format %d has %d bytes, not %d" % (block, lay.compat, len(data), size))
+                longer[block] = len(data) - size
+                data = data[:size]
             later = []
             for path, (_, where, number) in lay.by_block.get(block, ()):
                 codec = lay.codecs[number]
@@ -769,6 +791,7 @@ def _decode(lay, held, header=None, blocks=None):
     tune._root = root
     tune.fields = {child.tag: (child.text or "").strip() for child in root if len(child) == 0}
     tune.unread = unread
+    tune.longer = longer
     return tune
 
 

@@ -444,7 +444,7 @@ class Session:
                 for listed in standing.values():
                     for path, entry in listed.items():
                         draft.set_setting(path, entry[1], named=True)
-                parts = sending.setting_bytes(draft.save(), edit.saved(tune))
+                parts = sending.setting_bytes(draft.tune, tune)
             except (sending.SendError, KeyError, ValueError):
                 pass                            # then they cannot be told from the rest of the block: left in the journal
         return {parameter: (listed,) + tuple(parts[parameter]) for parameter, listed in standing.items() if parameter in parts}, gone
@@ -496,19 +496,23 @@ class Session:
     def _read_unit_tune(self, unit, slot):
         tune = why = None
         unread = set()
+        with self._lock:
+            cache = self._tables                # the tables remembered now: dropped, it is a new dict (see _tables_read)
+        answers = {}
         try:
             simulated = self.demo
             if self.source == "demo" and simulated is not None and not simulated.whole:
                 try:
-                    simulated.load(sending.buffers_of([edit.saved(self.tune)])[0])      # so that it has settings to read
+                    simulated.load(sending.buffers_of([self.tune])[0])      # so that it has settings to read
                 except sending.SendError as exc:
                     raise sending.SendError(later(lambda detail=reason(exc): tr("the simulated ECU holds only the tables of "
                                                                                 "its tune file: %s") % said(detail)))
-            tune = sending.read_settings(unit, unit.status_payload, slot)
+            tune = sending.read_settings(unit, unit.status_payload, slot, kept=answers)
             unread = tune.unread
             tune.path = later(lambda: tr("the ECU's tune"))
         except Exception as exc:                # whatever it is, the tables do not depend on it
             why = later(lambda detail=reason(exc): tr("The ECU's settings could not be read: %s.") % said(detail).rstrip("."))
+        self._tables_read(unit, slot, answers, cache)
         with self._lock:
             live = self._live_changes() if self.unit is unit else None
             if live is not None and live.slot == slot:
@@ -594,7 +598,7 @@ class Session:
                 return {"before": before, "after": after}
             if check is not None:
                 check(what, before, after, base.setting(path))
-            files = edit.saved(tune), draft.save()
+            files = tune, draft.tune        # neither is changed in place: a changed tune is a new one (_settings_follow)
         try:
             changed = sending.setting_bytes(*files)     # a moment: not while everything waits
         except sending.SendError as exc:
@@ -906,13 +910,23 @@ class Session:
                                 for c in done["changed"]],
                     "engine": self._vitals_now()}
 
-    def live_on_table(self, parameter, channels, seconds=30.0):
+    def lambda_bounds(self):
+        """(lambda_min, lambda_max) of autotune's settings: the lambda readings it believes, which a lambda laid over a
+        table is kept within too (logfile.reading_bounds)."""
+        with self._lock:
+            chosen = autotune.clean(self.prefs.get("autotune"))
+        return chosen["lambda_min"], chosen["lambda_max"]
+
+    def live_on_table(self, parameter, channels, seconds=30.0, bounds=None):
         """Where on one of the ECU's tables the engine was in the last ``seconds``, and what some live values read
         there. Nothing is waited for: it is worked out from the live values the app has kept (ten minutes at most).
 
         Per visited cell: its row and column values, what the table holds there, how many readings fell nearest to
-        it and for how long, and each channel's lowest, mean and highest. KeyError for a table the ECU does not
-        have; ValueError where it is not known which live values run along the table's axes, or without an ECU.
+        it and for how long, and each channel's lowest, mean and highest (None where none was kept) and how many of
+        its readings were left out. A lambda reading (logfile.is_lambda_reading) is kept within ``bounds``, or
+        autotune's (lambda_bounds) when none are given, or not thinned at all with logfile.EVERY; any other channel
+        keeps every reading. KeyError for a table the ECU does not have; ValueError where it is not known which live
+        values run along the table's axes, or without an ECU.
         """
         with self._lock:
             unit, compat = self.unit, self.compat
@@ -928,8 +942,11 @@ class Session:
         along = (known[shown["row_channel"]], known[shown["column_channel"]])
         wanted = [known[int(number)] for number in channels if int(number) in known]
         shaped = tables_module.Table(None, shown["rows"], shown["columns"], shown["cells"])
+        lam = self.lambda_bounds()
+        kept = {channel.id: logfile.reading_bounds(channel, bounds if logfile.is_lambda_reading(channel) else logfile.EVERY,
+                                                   lam) for channel in wanted}
         frames = unit.live.history(float(seconds))
-        cells, readings = {}, 0
+        cells, readings, left_out = {}, 0, {channel.label: 0 for channel in wanted}
         for _, raw in frames:
             if along[0].id not in raw or along[1].id not in raw:
                 continue
@@ -939,9 +956,16 @@ class Session:
             readings += 1
             for channel in wanted:
                 if channel.id in raw:
-                    value = channel.value(raw[channel.id])
-                    stats = seen[1].setdefault(channel.label, [0, 0.0, value, value])
-                    stats[0], stats[1], stats[2], stats[3] = stats[0] + 1, stats[1] + value, min(stats[2], value), max(stats[3], value)
+                    value, within = channel.value(raw[channel.id]), kept[channel.id]
+                    stats = seen[1].setdefault(channel.label, [0, 0.0, None, None, 0])
+                    if (within["low"] is not None and not value >= within["low"]) or \
+                            (within["high"] is not None and not value <= within["high"]):
+                        stats[4] += 1
+                        left_out[channel.label] += 1
+                    elif not stats[0]:
+                        stats[:4] = [1, value, value, value]
+                    else:
+                        stats[0], stats[1], stats[2], stats[3] = stats[0] + 1, stats[1] + value, min(stats[2], value), max(stats[3], value)
         span = frames[0][0] - frames[-1][0] if len(frames) > 1 else 0.0
         each = span / (len(frames) - 1) if len(frames) > 1 else 0.0
         now = None
@@ -954,10 +978,13 @@ class Session:
         return {"table": {"parameter": shown["parameter"], "title": shown["title"], "value_unit": shown["value_unit"]},
                 "row_axis": axis(along[0], shown["row_unit"]), "column_axis": axis(along[1], shown["column_unit"]),
                 "seconds": round(span, 2), "readings": readings,
+                "bounds": {channel.label: kept[channel.id] for channel in wanted}, "left_out": left_out,
                 "cells": [{"row": shown["rows"][i], "column": shown["columns"][j], "table_value": shown["cells"][i][j],
                            "readings": n, "seconds": round(n * each, 2),
-                           "values": {label: {"min": round(low, 4), "mean": round(total / count, 4), "max": round(high, 4)}
-                                      for label, (count, total, low, high) in stats.items()}}
+                           "values": {label: {"min": None if not count else round(low, 4),
+                                              "mean": None if not count else round(total / count, 4),
+                                              "max": None if not count else round(high, 4), "left_out": out}
+                                      for label, (count, total, low, high, out) in stats.items()}}
                           for (i, j), (n, stats) in sorted(cells.items())],
                 "engine_now": now}
 
@@ -1767,6 +1794,7 @@ class Session:
             named = self._named
             result = {"slot": slot, "complete": outcome.complete, "verified": outcome.verified,
                       "written": len(outcome.written), "total": len(plan.writes), "unknown": named(outcome.unknown),
+                      "not_taken": named(entry["parameter"] for entry in outcome.not_taken),
                       "differing": named(entry["parameter"] for entry in outcome.differing), "unread": named(outcome.unread),
                       "tune_format": plan.tune_format, "unit_format": plan.unit_format,
                       "tidied": list(getattr(plan, "said", [])),
@@ -2142,6 +2170,35 @@ class Session:
                     "settings_known": tune is not None,
                     "help": catalog.fueltech_help(item),
                     "tables": [self._listed(k, tune) for k in kinds]}
+
+    def _tables_read(self, unit, slot, answers, cache):
+        """Remember the tables that reading the ECU's settings read (``answers``: {parameter: what read_kept gave}), as
+        if table() had read each: so that opening one does not ask the ECU for it again. Only tables not remembered
+        yet, and only where nothing remembered was dropped while the settings were read (``cache``: the dict of
+        remembered tables as it was when the reading began)."""
+        with self._lock:
+            compat = self.compat
+            if self.unit is not unit or self._tables is not cache or compat is None:
+                return
+            wanted = [(parameter, kind) for parameter, kind in catalog.tables(compat).items()
+                      if parameter in answers and (slot, parameter) not in self._tables]
+        found = {}
+        for parameter, kind in wanted:
+            answer = answers[parameter]
+            if answer is None or answer[1]:     # no such table; kept under a password (Protected): as table() has them
+                found[parameter] = None
+                continue
+            try:
+                described = tables_module.decode(kind, answer[0]).describe()
+            except Exception:                   # table() would not keep it either: it is read when it is opened
+                continue
+            described["slot"], described["read_at"] = slot, time.time()
+            found[parameter] = described
+        with self._lock:
+            if self.unit is not unit or self._tables is not cache:
+                return
+            for parameter, described in found.items():
+                self._tables.setdefault((slot, parameter), described)
 
     def table(self, parameter, slot=None, fresh=False):
         """One table as plain data, or None if this ECU or file has no such table.

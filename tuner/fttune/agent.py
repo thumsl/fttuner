@@ -34,6 +34,13 @@ _NOTES = {
 }
 
 
+def _bounds_query(low, high, every):
+    """The part of a request that says which readings of a channel laid over a table are kept (server._bounds)."""
+    if every:
+        return "&every=1"
+    return "".join("&%s=%r" % (name, float(bound)) for name, bound in (("low", low), ("high", high)) if bound is not None)
+
+
 class ToolError(Exception):
     """A tool cannot give an answer; the text says why, in words meant for whoever asked."""
 
@@ -611,7 +618,7 @@ class App:
                 "cells_still_changed": answer["not_kept"], "engine_now": answer.get("engine", {}),
                 "note": note}
 
-    def live_on_table(self, parameter, channels=None, seconds=30.0):
+    def live_on_table(self, parameter, channels=None, seconds=30.0, low=None, high=None, every=False):
         """Where on a table the engine has been in the last ``seconds`` (600 at most), and what live values read
         there. It answers at once, from the live values the app keeps: there is nothing to wait for, so this is
         the quick way to see where the engine runs lean or rich while it is being driven.
@@ -623,6 +630,14 @@ class App:
         (parameters 42 to 47), whose axes are known. A cell with few readings says little, and a lambda sensor
         lags behind the engine: readings taken while speed or load were changing quickly belong partly to the
         cells before.
+
+        A lambda sensor reads up to 9.99 while it measures nothing (engine stopped with the ignition on, just
+        after a cut), so the readings of a lambda sensor's channel outside autotune's lambda_min and lambda_max
+        (0.60 to 1.30 unless the owner changed them) are left out of the means by default, as autotune leaves
+        them out. ``low`` and ``high`` give other bounds for them (either alone for one bound); ``every`` keeps
+        every reading. The lambda target, the correction and other channels are never thinned. ``bounds`` and
+        ``left_out`` say per channel what was kept and how many readings were left out; each cell's value has
+        its own ``left_out``, and a mean of None where nothing was kept.
         """
         state = self._connected()
         if channels is None:
@@ -630,7 +645,8 @@ class App:
             channels = [numbers[key] for key in ("LambdaMF_Index", "LambdaTargetIndex", "LambdaCorrectionIndex") if key in numbers]
         try:
             seen = self._ask("/api/live/table?parameter=%d&channels=%s&seconds=%r" % (
-                int(parameter), ",".join(str(int(number)) for number in channels), min(600.0, float(seconds))))
+                int(parameter), ",".join(str(int(number)) for number in channels), min(600.0, float(seconds)))
+                + _bounds_query(low, high, every))
         except ToolError as exc:
             if "no such table" in str(exc):
                 raise ToolError("The ECU has no table %s. list_tables gives the parameter numbers." % parameter)
@@ -641,6 +657,7 @@ class App:
         now = seen["engine_now"]
         return {"table": seen["table"]["title"], "parameter": seen["table"]["parameter"],
                 "value_unit": seen["table"]["value_unit"], "seconds": seen["seconds"], "readings": seen["readings"],
+                "bounds": seen["bounds"], "left_out": seen["left_out"],
                 "cells": [{row_name: c["row"], column_name: c["column"], "table_value": c["table_value"],
                            "readings": c["readings"], "seconds": c["seconds"], "values": c["values"]} for c in seen["cells"]],
                 "engine_now": None if now is None else {row_name: now["row_value"], column_name: now["column_value"],
@@ -914,23 +931,32 @@ class App:
                                   **{key: s[key] for key in ("min", "max", "mean", "seconds", "values", "runs", "why") if key in s})
                              for s in answer["series"]]}
 
-    def log_on_table(self, file, parameter, channel, start=None, end=None):
+    def log_on_table(self, file, parameter, channel, start=None, end=None, low=None, high=None, every=False):
         """Where on a table the engine was during a log, and what one channel read there: the usual way to judge a
         fuel or ignition table against a log (for instance lambda over the main fuel table).
 
         The table is taken from the tune stored inside the log, which is the one that was in the ECU when it
         was recorded. For every reading of ``channel`` (between ``start`` and ``end`` seconds, if given) the
         nearest cell is found from the values along the table's two axes at that moment. Per visited cell:
-        its row and column values, what the table holds there, how many readings and seconds the engine
-        spent there, and the channel's lowest, mean and highest. Works for the six main tables (parameters
-        42 to 47), whose axes are known. Cells with few readings say little; so do readings taken while
-        the engine was changing quickly, since a sensor such as lambda lags behind.
+        its row and column values, what the table holds there, how many seconds the engine spent there, how
+        many readings were kept and how many left out, and the lowest, mean and highest of those kept. Works
+        for the six main tables (parameters 42 to 47), whose axes are known. Cells with few readings say
+        little; so do readings taken while the engine was changing quickly, since a sensor such as lambda lags
+        behind.
+
+        A lambda sensor reads up to 9.99 while it measures nothing (engine stopped with the ignition on, just
+        after a cut), and such readings would make cells look very lean. So for a lambda sensor's channel the
+        readings outside autotune's lambda_min and lambda_max (0.60 to 1.30 unless the owner changed them) are
+        left out by default, as autotune leaves them out; for any other channel nothing is. ``low`` and
+        ``high`` give other bounds (either alone for one bound), for any channel; ``every`` keeps every
+        reading. ``bounds`` says which were used, ``left_out`` how many readings were left out in all; a cell
+        where none was kept has a mean of None.
         """
         query = "/api/log/table?file=%s&parameter=%d&channel=%d" % (urllib.parse.quote(file), int(parameter), int(channel))
         for name, moment in (("start", start), ("end", end)):
             if moment is not None:
                 query += "&%s=%r" % (name, float(moment))
-        return self._log(query, file)
+        return self._log(query + _bounds_query(low, high, every), file)
 
     def list_ecu_logs(self):
         """The logs the connected ECU keeps in its own memory (its internal datalogger), newest first: number, name

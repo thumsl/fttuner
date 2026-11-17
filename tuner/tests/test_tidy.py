@@ -313,6 +313,36 @@ class FixUpsTest(unittest.TestCase):
         self.assertEqual([(p.findtext("Tension"), p.findtext("Value")) for p in points], [("0", "0"), ("5", "5")])
         self.assertIn("inputs 13 and 14 were set up for the strain gauge of the gear change", said)
 
+    def test_the_strain_gauge_rule_tells_where_each_calibration_ended_before(self):
+        tune = made(**{"Config/Gearchgmngr_Flags/Enabled": "true", "Config/Gearchgmngr_Flags/Mode": "StrainGauge",
+                       "IOSensors/Config_In_13/LineaTableSize": "2", "IOSensors/Config_In_14/LineaTableSize": "2"})
+        for number, upper in ((13, "5000"), (14, "5")):
+            points = tune._root.find("IOSensors/Config_In_%d/LineaTable/Tabela" % number)
+            for tension in ("0", upper):
+                point = ET.SubElement(points, "InSensorLineaItem")
+                ET.SubElement(point, "Tension").text = ET.SubElement(point, "Value").text = tension
+        fixed, said = tidy.fix_ups(mapfile.MapFile("t", text=ET.tostring(tune._root)))
+        self.assertIn("inputs 13 and 14 were set up for the strain gauge of the gear change", said)
+        self.assertIn("the calibration of input 13 now ends at 5 as 5, where it ended at 5000 as 5000 (FT Manager writes "
+                      "these numbers into a field the tune keeps in millivolts)", said)
+        self.assertFalse([told for told in said if "input 14 now" in told])        # it ended at 5 as 5 already
+        points = fixed._root.findall("IOSensors/Config_In_13/LineaTable/Tabela/InSensorLineaItem")
+        self.assertEqual([(p.findtext("Tension"), p.findtext("Value")) for p in points], [("0", "0"), ("5", "5")])
+
+    def test_what_the_idle_rule_would_take_is_told_output_by_output(self):
+        stepper = {"Config/IdleFlags/ActuatorType": "StepMotor", "Config/AuxOutFlags7/StepMotorModel": "Bipolar"}
+        self.assertEqual(tidy.idle_takes(made(**stepper)), [])                   # C1 to C4 free
+        used = dict(stepper, **{"IOSensors/Config_C1/OutputFunction": "MPasso_2", "IOSensors/Config_C2/OutputFunction": "Fan_1",
+                                "IOSensors/Config_C4/OutputFunction": "Boost"})
+        self.assertEqual(tidy.idle_takes(made(**used)), [("C2", "Fan_1"), ("C4", "Boost")])   # C1 is the stepper's already
+        fixed, _ = tidy.fix_ups(made(**used))
+        self.assertEqual(fixed.setting("IOSensors/Config_C2/OutputFunction"), "MPasso_2")    # what FT Manager's rule does
+        self.assertEqual(tidy.idle_takes(made(**dict(used, **{"Config/AuxOutFlags7/StepMotorModel": "Unipolar"}))), [])
+        valve = {"Config/IdleFlags/ActuatorType": "PWM", "IOSensors/Config_C1/OutputFunction": "Boost"}
+        self.assertEqual(tidy.idle_takes(made(**valve)), [("C1", "Boost")])
+        self.assertEqual(tidy.idle_takes(made(**dict(valve, **{"IOSensors/Config_B3/OutputFunction": "Lenta_PWM"}))), [])
+        self.assertEqual(tidy.idle_takes(made(**{"IOSensors/Config_C1/OutputFunction": "Boost"})), [])     # no idle actuator
+
     def test_gear_change_ignition_cuts_above_50_become_0(self):
         tune = made()
         tune._root.find("Config/GearCtrl_Cut_Ign")[2].text = "60"
@@ -515,6 +545,16 @@ class OnLoadTest(unittest.TestCase):
     def test_a_file_older_than_123_is_not_covered(self):
         with self.assertRaises(tidy.NotCovered):
             tidy.on_load(made(version=122))
+
+    def test_a_digital_input_set_to_a_period_is_refused_as_fueltechs_loader_cannot_read_it(self):
+        for value in ("RisingPeriod", "FallingPeriod"):
+            with self.subTest(value=value):
+                with self.assertRaises(tidy.NotCovered) as caught:
+                    tidy.on_load(made(**{"IOSensors/Config_In_5/ChConfig/DigitalConfig": value}))
+                self.assertIn("IOSensors/Config_In_5/ChConfig/DigitalConfig (%s)" % value, str(caught.exception))
+                self.assertIn("cannot read", str(caught.exception))
+        loaded = tidy.on_load(made(**{"IOSensors/Config_In_5/ChConfig/DigitalConfig": "Rising_Edge"}))
+        self.assertEqual(loaded.setting("IOSensors/Config_In_5/ChConfig/DigitalConfig"), "Rising")
 
 
 def _fresh_here():

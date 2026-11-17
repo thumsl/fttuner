@@ -359,13 +359,17 @@ class Logbook:
         return data
 
     def _tune(self, unit, status_payload, slot):
-        """The tune of one map slot of the ECU, read from it (sending.read_tune), as a mapfile.MapFile."""
+        """The tune of one map slot of the ECU, read from it (sending.read_tune), as a mapfile.MapFile. Its name is read
+        through the slot in use, as FT Manager reads a slot's name (through the log's own slot where the ECU has not
+        said which is in use)."""
         session = self.session
         simulated = session.demo
         if session.source == "demo" and simulated is not None and not simulated.whole:
             simulated.load(sending.buffers_of([edit.saved(session.tune)])[0])      # so that it has settings to read
+        in_use = unit.live.snapshot()[3]
         try:
-            return mapfile.MapFile(later(lambda: tr("the ECU's tune")), data=sending.read_tune(unit, status_payload, slot))
+            return mapfile.MapFile(later(lambda: tr("the ECU's tune")),
+                                   data=sending.read_tune(unit, status_payload, slot, active_slot=in_use))
         except (sending.SendError, ValueError) as exc:
             raise LogError(later(lambda detail=reason(exc), slot=slot + 1: tr("the tune of map slot %d, which the log was "
                                                                               "recorded on, could not be read: %s")

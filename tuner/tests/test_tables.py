@@ -202,6 +202,40 @@ class MapFileTest(unittest.TestCase):
             mapfile.MapFile(__file__)
 
 
+class CutKeyTest(unittest.TestCase):
+    """A cell kept under a column cut to two decimals (FT Manager's Probike templates keep the column -0.103's cells
+    under -0.1): the view of a tune file shows what the converter would send."""
+
+    def test_a_made_tune_shows_the_cell_kept_under_the_cut_key(self):
+        import xml.etree.ElementTree as ET
+        kind = catalog.tables(189)[43]
+        root = ET.Element("Adjust")
+        for name, text in (("Versao_COMPAT", "189"), ("ProductID", "550")):
+            ET.SubElement(root, name).text = text
+        groups = ET.SubElement(root, kind.path.split("/")[0])
+        groups.append(ET.fromstring(
+            "<%s><Linhas><double>500</double></Linhas><Colunas><double>-0.103</double><double>0</double></Colunas>"
+            "<Tabela><Item><Key><double>500</double></Key><Value><SerializableDictionaryOfDoubleDouble>"
+            "<Item><Key><double>-0.1</double></Key><Value><double>1.25</double></Value></Item>"
+            "<Item><Key><double>0</double></Key><Value><double>1.5</double></Value></Item>"
+            "</SerializableDictionaryOfDoubleDouble></Value></Item></Tabela></%s>" % ((kind.path.split("/")[1],) * 2)))
+        tune = mapfile.MapFile("made.ftm", text=ET.tostring(root))
+        self.assertEqual(tune.table(43).cells, [[1.25, 1.5]])
+
+    def test_the_probike_templates_read_as_the_converter_takes_them(self):
+        found = glob.glob(os.path.join(os.path.dirname(SAMPLES), "**", "Probike*.ftm"), recursive=True)
+        if not found:
+            self.skipTest("FT Manager's Probike sample tunes are not here")
+        for path in found:
+            tune = mapfile.MapFile(path)
+            fuel_b = tune.table(43)
+            self.assertIn(-0.103, fuel_b.columns, path)
+            for parameter, kind in catalog.tables(tune.compat).items():
+                ours, converter = tune.table(parameter), tables.from_xml(kind, tune._root.find(kind.path))
+                self.assertEqual((ours.rows, ours.columns, ours.cells), (converter.rows, converter.columns, converter.cells),
+                                 (path, kind.key))
+
+
 class EmptyTableOnTheWireTest(unittest.TestCase):
     def test_empty_table_is_sent_as_no_rows_and_no_columns(self):
         kind = catalog.tables(catalog.NEWEST)[42]

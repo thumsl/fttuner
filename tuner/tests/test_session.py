@@ -952,9 +952,18 @@ class AgentChangesTest(unittest.TestCase):
         self.assertGreater(seen["readings"], 12)
         cell = seen["cells"][0]
         self.assertEqual(set(cell), {"row", "column", "table_value", "readings", "seconds", "values"})
-        self.assertEqual(set(cell["values"]["O2 Closed Loop"]), {"min", "mean", "max"})
+        self.assertEqual(set(cell["values"]["O2 Closed Loop"]), {"min", "mean", "max", "left_out"})
         self.assertIn("O2 Target", cell["values"])
         self.assertEqual(sum(c["readings"] for c in seen["cells"]), seen["readings"])
+        self.assertEqual(seen["bounds"], {"O2 Closed Loop": {"low": 0.6, "high": 1.3, "from": "autotune"},
+                                          "O2 Target": {"low": None, "high": None, "from": "every"}})
+        self.assertEqual(seen["left_out"]["O2 Closed Loop"],
+                         sum(c["values"].get("O2 Closed Loop", {}).get("left_out", 0) for c in seen["cells"]))
+        self.assertEqual(seen["left_out"]["O2 Target"], 0)
+        # nothing of the simulated engine's lambda is between 0.10 and 0.11: every cell is left without a mean
+        narrow = self.session.live_on_table(42, [231], seconds=5, bounds=(0.10, 0.11))
+        self.assertTrue(all(c["values"]["O2 Closed Loop"]["mean"] is None for c in narrow["cells"] if c["values"]))
+        self.assertGreater(narrow["left_out"]["O2 Closed Loop"], 0)
         self.assertIsNotNone(seen["engine_now"])
 
     def test_table_whose_axes_are_not_known_cannot_have_live_values_laid_over_it(self):
@@ -1070,6 +1079,47 @@ class FileSessionTest(unittest.TestCase):
         self.assertEqual(state["map"]["name"], "VQ35DE 60-2")
         self.assertAlmostEqual(session.table(42)["cells"][0][0], 2.517)
         self.assertEqual(session.frame()["values"], {})
+
+
+@unittest.skipUnless(current.there(), "FT Manager's sample tune or the layout of map format 182 is not here")
+class TablesFromTheSettingsTest(unittest.TestCase):
+    """The tables read with the ECU's settings are not asked of the ECU again."""
+
+    def table_reads(self, device):
+        from fttune.link import READ_RAM
+        tables = catalog.tables(182)
+        return [payload for command, payload in list(device.requests)
+                if command == READ_RAM and len(payload) == 2 and int.from_bytes(payload, "big") in tables]
+
+    def test_after_the_settings_are_read_every_table_is_served_without_a_request_and_as_a_fresh_read(self):
+        session = Session(settings_from_unit=True)
+        self.addCleanup(session.close)
+        session.open_demo(current.path())
+        self.assertTrue(wait_for(lambda: session.unit_tune is not None, 60), session.state()["unit_settings"])
+        device, parameters = session.demo, sorted(catalog.tables(session.compat))
+        asked = len(self.table_reads(device))
+        served = {parameter: session.table(parameter) for parameter in parameters}
+        self.assertEqual(len(self.table_reads(device)), asked)
+        self.assertEqual(sum(found is None for found in served.values()), 0)
+        for parameter in parameters:
+            fresh = session.table(parameter, fresh=True)
+            self.assertEqual(dict(served[parameter], read_at=0), dict(fresh, read_at=0), parameter)
+        self.assertEqual(len(self.table_reads(device)), asked + len(parameters))
+
+    def test_a_table_remembered_already_is_kept_as_it_is(self):
+        session = Session()
+        self.addCleanup(session.close)
+        session.open_demo(current.path())
+        kept = {"cells": "as it was"}
+        with session._lock:
+            unit, cache = session.unit, session._tables
+            cache[(0, 42)] = kept
+        answers = {42: (b"", False), 43: None}
+        session._tables_read(unit, 0, answers, cache)
+        self.assertIs(session._tables[(0, 42)], kept)
+        self.assertIsNone(session._tables[(0, 43)])                     # the ECU has no such table: as table() has it
+        session._tables_read(unit, 0, {44: None}, {})                   # what was remembered was dropped meanwhile
+        self.assertNotIn((0, 44), session._tables)
 
 
 class NoSourceTest(unittest.TestCase):

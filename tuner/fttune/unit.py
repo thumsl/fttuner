@@ -20,7 +20,7 @@ import time
 from . import catalog, scope, tables
 from .i18n import later, tr
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_MEMORY, READ_RAM,
-                   REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, T_REPLY, Link)
+                   REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, T_REPLY, T_WRITTEN, Link)
 from ftflash import model, packet                                   # noqa: E402  (link made it importable)
 from ftflash.bootmap import ECU                                     # noqa: E402
 
@@ -204,10 +204,19 @@ class Unit:
         ``what()`` says what was asked for, in words, when that went wrong. What went wrong is kept for later: it is
         also met in threads of the session's own (a sending), and told on the page afterwards."""
         raw = packet.build(ECU, READ_RAM, int(parameter).to_bytes(2, "big"), adjust=slot)
-        answer = self.link.request(raw, READ_RAM)
-        if answer is None:
-            raise IOError(later(lambda: tr("the ECU did not answer the request for %s") % what()))
-        payload = answer.payload
+        named = int(parameter).to_bytes(2, "big")
+        # The answer that gives a parameter names it: one that names another is an earlier request's, come late,
+        # and is not this one's (a refusal names nothing, and is taken).
+        ours = lambda answer: answer.payload[:1] != bytes([ACK]) or answer.payload[1:3] == named
+        for tries_left in (2, 1, 0):
+            answer = self.link.request(raw, READ_RAM, taken=ours)
+            if answer is None:
+                raise IOError(later(lambda: tr("the ECU did not answer the request for %s") % what()))
+            payload = answer.payload
+            if payload[:2] == bytes([NACK, ERROR_BUSY]) and tries_left:
+                time.sleep(T_REPLY)                 # busy: asked again in a moment, as FT Manager asks again
+                continue
+            break
         if payload[:1] == bytes([NACK]):
             if payload[1:2] == bytes([ERROR_PARAMETER_NOT_FOUND]):
                 return None
@@ -243,7 +252,9 @@ class Unit:
         as "nothing to write here" and goes on. Refused: any other refusal. IOError: no answer at all.
         """
         command = packet.parse(raw).command
-        answer = self.link.request(raw, command, attempts=attempts)
+        # The answer to a write names nothing, so a late one cannot be told from the next write's: the first
+        # wait is a long one, and the request is sent again only when that passed without an answer.
+        answer = self.link.request(raw, command, attempts=attempts, first_s=T_WRITTEN)
         if answer is None:
             raise IOError(later(lambda: tr("the ECU did not answer a write request")))
         payload = answer.payload

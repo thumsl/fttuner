@@ -112,8 +112,9 @@ def build(url=agent.DEFAULT_URL):
         return await answer(app.sample_live, seconds, channels, series)
 
     @server.tool(description=_about(agent.App.live_on_table), annotations=READS)
-    async def live_on_table(parameter: int, channels: Optional[list[int]] = None, seconds: float = 30.0) -> dict[str, Any]:
-        return await answer(app.live_on_table, parameter, channels, seconds)
+    async def live_on_table(parameter: int, channels: Optional[list[int]] = None, seconds: float = 30.0,
+                            low: Optional[float] = None, high: Optional[float] = None, every: bool = False) -> dict[str, Any]:
+        return await answer(app.live_on_table, parameter, channels, seconds, low, high, every)
 
     @server.tool(description=_about(agent.App.list_channels), annotations=READS)
     async def list_channels(search: str = "", limit: int = 60) -> dict[str, Any]:
@@ -134,8 +135,9 @@ def build(url=agent.DEFAULT_URL):
 
     @server.tool(description=_about(agent.App.log_on_table), annotations=READS)
     async def log_on_table(file: str, parameter: int, channel: int, start: Optional[float] = None,
-                           end: Optional[float] = None) -> dict[str, Any]:
-        return await answer(app.log_on_table, file, parameter, channel, start, end)
+                           end: Optional[float] = None, low: Optional[float] = None, high: Optional[float] = None,
+                           every: bool = False) -> dict[str, Any]:
+        return await answer(app.log_on_table, file, parameter, channel, start, end, low, high, every)
 
     @server.tool(description=_about(agent.App.list_ecu_logs), annotations=READS)
     async def list_ecu_logs() -> dict[str, Any]:

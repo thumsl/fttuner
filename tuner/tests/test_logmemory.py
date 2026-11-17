@@ -419,6 +419,31 @@ class FetchFromAnEcuTakenForARealOneTest(unittest.TestCase):
         self.assertIn("stopped answering", entry["outcome"])
 
 
+@unittest.skipUnless(READY, NOT_READY)
+class ALogsTuneIsNamedThroughTheSlotInUseTest(unittest.TestCase):
+    """A log recorded on another map than the one in use: its slot's tune is read, and the slot's name through the slot
+    in use, as FT Manager reads a slot's name. The simulated ECU keeps the names with the slot in use."""
+
+    def setUp(self):
+        self.folder, self.journal = (tempfile.mkdtemp(prefix="fttune-test-") for _ in range(2))
+        for folder in (self.folder, self.journal):
+            self.addCleanup(shutil.rmtree, folder, True)
+        self.tune = mapfile.MapFile(sample_tune())
+        self.device = demo.DemoUnit(self.tune, active_slot=1)          # the tune and its name in map slot 2 ...
+        self.device.load(sending.buffers_of([edit.saved(self.tune)])[0])
+        self.device.active_slot = 0                                     # ... and map slot 1 in use since
+        self.session = Session(ecu_logs=self.folder, journal=self.journal)
+        self.addCleanup(self.session.close)
+        self.session.follow(lambda: self.device, "usb")
+        wait_for(lambda: self.session.frame()["age"] is not None and self.session.frame()["slot"] == 0)
+
+    def test_the_tune_of_the_logs_slot_has_its_name(self):
+        unit = self.session.unit
+        self.assertEqual(unit.slot_name(1, active_slot=1), "")         # asked through its own slot: it has none
+        read = self.session.logbook._tune(unit, unit.status_payload, 1)
+        self.assertEqual(read.name.strip(), self.tune.name.strip())
+
+
 @unittest.skipUnless(HARNESS, "FuelTech's code cannot be run here (dotnet and the built harness)")
 class AgainstFueltechsCodeTest(unittest.TestCase):
     """What fttune does itself, against FuelTech's own Device and converters run through the harness."""

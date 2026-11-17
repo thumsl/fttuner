@@ -26,6 +26,7 @@ SEND_RAM = 513                                                 # write one param
 UNSOLICITED = {256, REALTIME, BROADCAST, 270, STARTUP, 1024, 1285}      # never the answer to a request
 
 T_REPLY = 0.2                           # FT Manager's wait for an answer (TIMEOUTDATA)
+T_WRITTEN = 1.0                         # the wait for the answer to a write, before it is sent a second time
 
 
 class Link:
@@ -105,36 +106,56 @@ class Link:
             for offset in range(0, len(raw), WRITE_CHUNK):
                 self.transport.write(EP_OUT, raw[offset:offset + WRITE_CHUNK], 1000)
 
-    def request(self, raw, command, timeout_s=T_REPLY, attempts=3):
-        """Send one request; return the answering packet, or None after ``attempts`` tries without one."""
-        with self._asking:
-            return self._ask(raw, command, timeout_s, attempts)
+    def request(self, raw, command, timeout_s=T_REPLY, attempts=3, taken=None, first_s=None):
+        """Send one request; return the answering packet, or None after ``attempts`` tries without one.
 
-    def _ask(self, raw, command, timeout_s, attempts):
-        for _ in range(attempts):
-            while True:                             # an answer nobody is waiting for any more
-                try:
-                    self._answers.get_nowait()
-                except queue.Empty:
-                    break
+        ``taken(packet)``: whether an answer of this command is this request's (an answer names what was asked
+        for where the ECU's answers do: a parameter, an address). One that is not is an earlier request's, come
+        late: it is dropped and the waiting goes on, so that the answers do not fall one behind the requests.
+        ``first_s``: how long the first try waits, where that is to be longer than the others (a write, which is
+        not to be sent twice because its answer took a moment)."""
+        with self._asking:
+            return self._ask(raw, command, timeout_s, attempts, taken, first_s)
+
+    def _ask(self, raw, command, timeout_s, attempts, taken=None, first_s=None):
+        for attempt in range(attempts):
+            self._drop_waiting()                    # an answer nobody is waiting for any more
             try:
                 self.send(raw)
             except TransportError as exc:
                 self.error = str(exc)
                 time.sleep(timeout_s)
                 continue
-            deadline = time.monotonic() + timeout_s
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                try:
-                    answer = self._answers.get(timeout=remaining)
-                except queue.Empty:
-                    break
-                if answer.command == command:
-                    return answer
+            answer = self._wait(command, taken, first_s if attempt == 0 and first_s is not None else timeout_s)
+            if answer is not None:
+                if attempt and taken is None:
+                    # Sent more than once, and the answers do not say which request they are for: the ECU may
+                    # answer each. What is still on its way gets the time to arrive and is dropped here, and is
+                    # not taken for the next request's answer.
+                    self._wait(command, lambda late: False, min(timeout_s, T_REPLY))
+                return answer
         return None
+
+    def _drop_waiting(self):
+        while True:
+            try:
+                self._answers.get_nowait()
+            except queue.Empty:
+                return
+
+    def _wait(self, command, taken, seconds):
+        """The first answer of this command that is this request's, within ``seconds``; None if none came."""
+        deadline = time.monotonic() + seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                answer = self._answers.get(timeout=remaining)
+            except queue.Empty:
+                return None
+            if answer.command == command and (taken is None or taken(answer)):
+                return answer
 
     def stream(self, start, stop, command, seconds, sink):
         """Have the ECU send something that is not packets for a while: ``start`` is acknowledged, then all it

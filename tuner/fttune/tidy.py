@@ -26,6 +26,7 @@ import math
 import os
 import re
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 
 from . import mapfile
 from .i18n import later, tr
@@ -235,7 +236,10 @@ class _Tree:
     """A copy of a tune's XML, with what a rule needs: settings by their place, tables, and a count of changes."""
 
     def __init__(self, tune, root=None):
-        self.root = copy.deepcopy(tune._root) if root is None else root      # ``root``: an XML tree that is the copy already
+        if root is None:
+            with mapfile.no_collection():
+                root = copy.deepcopy(tune._root)
+        self.root = root                    # ``root``: an XML tree that is the copy already
         self.path = tune.path
         self.changes = 0
         self.said = []
@@ -307,11 +311,11 @@ class _Tree:
             self.said.append(later(words))
 
     def tune(self):
-        """The changed copy as a tune of its own."""
+        """The changed copy as a tune of its own (made of the tree itself: it is not written out and read again)."""
         for table in self._tables.values():
             if table.dirty:
                 table.write()
-        return mapfile.MapFile(self.path, text=ET.tostring(self.root))
+        return mapfile.MapFile(self.path, root=self.root)
 
 
 def _sub(node, path):
@@ -390,6 +394,29 @@ def _idle_outputs(tree):
             tree.put(_sub(output, "PWMTimeBase"), tree.text("Config/IdlePWMFrequency"))
 
 
+def idle_takes(tune):
+    """What _idle_outputs (FT Manager's rule, copied as it is) would take from a tune before a write: [(output, the
+    function it had in the tune)] for each output it gives to the idle stepper motor or the idle valve that was assigned
+    to something else. Empty where those outputs are free or the idle actuator's already. ``tune``: the tune as FT
+    Manager's loader leaves it (before_write's rules come after its fields from the ECU, which leave outputs alone)."""
+    setting = tune.setting
+    actuator = setting("Config/IdleFlags/ActuatorType")
+    if actuator == "StepMotor":
+        bipolar = setting("Config/AuxOutFlags7/StepMotorModel") == "Bipolar"
+        used = ("C1", "C2", "C3", "C4") if bipolar else ("A9", "A10", "A11", "A12")
+        own = lambda function: function.startswith("MPasso_")
+    elif actuator == "PWM" and not any(setting(path + "/OutputFunction") == "Lenta_PWM" for path in _OUTPUTS):
+        used, own = ("C1",), lambda function: function == "Lenta_PWM"
+    else:
+        return []
+    taken = []
+    for output in used:
+        function = setting("IOSensors/Config_%s/OutputFunction" % output)
+        if function not in (None, "", "Nenhum") and not own(function):
+            taken.append((output, function))
+    return taken
+
+
 def _gear_tables(tree):
     """Adjust.FixGearNumberTables: the tables by gear have a row for each gear (by gear change: one fewer; the
     automatic gearbox's shift table: an upshift and a downshift per gear change, its lock-up table two per gear);
@@ -412,33 +439,60 @@ def _gear_tables(tree):
 
 def _gear_inputs(tree):
     """Adjust.FixGearConfigInput. Where the gear controller or the gear change manager reads a strain gauge, two
-    inputs are set up for it (In 19 and 20 of an FT600, In 13 and 14 of an FT550): analog, a straight line from 0 V
-    to 5 V, 63 points averaged, no filter. A gear change's ignition cut above 50 becomes 0."""
+    inputs are set up for it (In 19 and 20 of an FT600, In 13 and 14 of an FT550): analog, a calibration of the two
+    points 0 as 0 and 5 as 5 (written as these numbers, into a field the tune keeps in millivolts: its upper point is
+    5 mV, where FT Manager's own tunes end an input at 5000 as 5000), 63 points averaged, no filter. What it tells names the inputs and, for each
+    whose calibration ended elsewhere, the upper point it had. A gear change's ignition cut above 50 becomes 0."""
     strain = ((tree.on("Config/AuxOutFlags2/GearController_EN") and
                tree.text("Config/AuxOutFlags3/GearController_SensorType") == "StrainGage") or
               (tree.on("Config/Gearchgmngr_Flags/Enabled") and tree.text("Config/Gearchgmngr_Flags/Mode") == "StrainGauge"))
     inputs = {"FT6_CLASS": (19, 20), "FT55_CLASS": (13, 14)}.get(tree.text("FT_CLASS")) if strain else None
     if inputs:
+        moved = []                              # (input, its calibration's upper point before) where that was not 5 as 5
         with tree.step(lambda: tr("inputs %d and %d were set up for the strain gauge of the gear change") % inputs):
             for number, measure in zip(inputs, ("StrainGaugePIndex", "StrainGaugeNIndex")):
                 sensor = tree.at("IOSensors/Config_In_%d" % number)
                 tree.put(_sub(sensor, "MeasureType"), measure)
                 tree.put(_sub(sensor, "SensorType"), "StrainGauge")
                 tree.put(_sub(sensor, "ChConfig/ChMode"), "Analog")
+                upper = _upper_point(sensor)
                 _straight_line(tree, sensor)
+                if upper != ("5", "5"):
+                    moved.append((number, upper))
                 for name, value in (("LineaTableSize", 2), ("AvrgPoints", 63), ("DeltaPercentSamples", 25), ("OffSet", 0.0),
                                     ("ChConfig/DigitalFilter_EN", False), ("ChConfig/ChOffSet", "Disabled"),
                                     ("ChConfig/LineaTableEnabled", False), ("ChConfig/MaxMinEnabled", False),
                                     ("ChConfig/PuSel", True)):
                     tree.put(_sub(sensor, name), value)
+        for number, upper in moved:
+            tree.said.append(later(lambda number=number, upper=upper: (
+                tr("the calibration of input %d now ends at 5 as 5, where it ended at %s as %s (FT Manager writes these "
+                   "numbers into a field the tune keeps in millivolts)") % (number, upper[0], upper[1]) if upper else
+                tr("the calibration of input %d now ends at 5 as 5, where it had no points (FT Manager writes these numbers "
+                   "into a field the tune keeps in millivolts)") % number)))
     with tree.step(lambda: tr("ignition cuts of the gear change above 50 were set to 0")):
         for node in tree.items("Config/GearCtrl_Cut_Ign"):
             if float(node.text) > 50.0:
                 tree.put(node, 0.0)
 
 
+def _upper_point(sensor):
+    """(Tension, Value) as the tune writes them of the last point an input's calibration uses (by its LineaTableSize;
+    the last it has where it has fewer); None where it has no points."""
+    points = sensor.findall("LineaTable/Tabela/InSensorLineaItem")
+    if not points:
+        return None
+    try:
+        size = int(float(sensor.findtext("LineaTableSize") or 0))
+    except ValueError:
+        size = 0
+    point = points[min(size, len(points)) - 1] if size > 0 else points[-1]
+    return (point.findtext("Tension") or "").strip(), (point.findtext("Value") or "").strip()
+
+
 def _straight_line(tree, sensor):
-    """An input's calibration made two points, 0 V as 0 and 5 V as 5."""
+    """An input's calibration made the two points 0 as 0 and 5 as 5, the numbers as FT Manager writes them (Tension
+    and Value; the tune keeps Tension in millivolts)."""
     points = _sub(sensor, "LineaTable/Tabela")
     was = [(p.findtext("Tension"), p.findtext("Value")) for p in points]
     if was != [("0", "0"), ("5", "5")]:
@@ -504,9 +558,10 @@ def _fix_all(tree):
 def fix_ups(tune):
     """(a copy of the tune as FT Manager's tidying-up before a write leaves it, what that changed), for any map
     format: Adjust.FixAllFunctions alone, without the conversions for an ECU."""
-    tree = _Tree(tune)
-    _fix_all(tree)
-    return tree.tune(), tree.said
+    with mapfile.no_collection():
+        tree = _Tree(tune)
+        _fix_all(tree)
+        return tree.tune(), tree.said
 
 
 # ---- FT Manager's conversions before a write, by the ECU's map format (Adjust.ConvOnWriteECU) -----------------------
@@ -1033,13 +1088,14 @@ def before_write(tune, status):
     if _class_of(tune.product_id) != _class_of(status.product_id):
         raise NotCovered(later(lambda: tr("FT Manager would rewrite this tune for another kind of ECU first, which fttune "
                                           "does not do")))
-    tree = _Tree(tune)
-    _from_ecu(tree, status)
-    tree.changes, tree.said = 0, []         # which ECU it is for is not a change to tell
-    _fix_all(tree)
-    _for_ecu_before_write(tree, status.compat)
-    _locks(tree, status.product_var)
-    return tree.tune(), tree.said
+    with mapfile.no_collection():
+        tree = _Tree(tune)
+        _from_ecu(tree, status)
+        tree.changes, tree.said = 0, []         # which ECU it is for is not a change to tell
+        _fix_all(tree)
+        _for_ecu_before_write(tree, status.compat)
+        _locks(tree, status.product_var)
+        return tree.tune(), tree.said
 
 
 # ---- FT Manager's conversions after a read, by the ECU's map format (Adjust.ConvOnReadECU) ------------------------------
@@ -1346,11 +1402,12 @@ def after_read(tune, status):
     status = _status(status)
     if not covers("after_read", status.compat, status.product_id, status.product_var):
         raise NotCovered(_refusal("after_read", status.compat, status.product_id, status.product_var))
-    tree = _Tree(tune)
-    _from_ecu(tree, status)
-    _for_ecu_after_read(tree, status.compat)
-    _log_channels(tree)
-    return tree.tune()
+    with mapfile.no_collection():
+        tree = _Tree(tune)
+        _from_ecu(tree, status)
+        _for_ecu_after_read(tree, status.compat)
+        _log_channels(tree)
+        return tree.tune()
 
 
 # ---- a tune file an older FT Manager saved (Adjust.LoadFromXML and SwVersionConverterAdjust) ---------------------------
@@ -1441,7 +1498,8 @@ def _fresh():
         else:
             raise NotCovered(later(lambda: tr("FT Manager's starting values are not on this computer (no layout data), "
                                               "so an older tune file is not brought up to date")))
-    return copy.deepcopy(_FRESH[0])
+    with mapfile.no_collection():
+        return copy.deepcopy(_FRESH[0])
 
 
 def _laid_over(fresh, given):
@@ -1569,33 +1627,184 @@ def on_load(tune):
     version = int(tune.fields.get("AdjustVersion") or 0)
     if not covers("on_load", tune.compat, tune.product_id, file_version=version):
         raise NotCovered(_refusal("on_load", tune.compat, tune.product_id, file_version=version))
-    text = ET.tostring(tune._root, encoding="unicode")
+    unreadable = _unreadable_choices(tune)
+    if unreadable:
+        raise NotCovered(later(lambda told=(", ".join("%s (%s)" % found for found in unreadable[:4]),):
+                               tr("FT Manager's own loader cannot read this tune file: it empties a digital input set to "
+                                  "RisingPeriod or FallingPeriod and then stops on it (%s)") % told))
+    with mapfile.no_collection():
+        # The names are replaced in the file's text. Where every one of them the tune holds is a whole element, as a
+        # rule, they are replaced in a copy of the tree instead, element by element (_by_element): the same tree, in
+        # a tenth of the time. Where they leave the text as it is, the tree is copied rather than read again.
+        root = copy.deepcopy(tune._root)
+        found = _by_element(root)
+        if found is not None:
+            renames = _rename_elements(found)
+        else:
+            text = ET.tostring(tune._root, encoding="unicode")
+            renamed = _renamed(text)
+            renames = renamed != text
+            root = copy.deepcopy(tune._root) if not renames else ET.fromstring(renamed)
+        as_it_was = not renames and version == FILE_VERSION     # so far, on_load has changed nothing
+        if version < FILE_VERSION:
+            fresh = _fresh()
+            _laid_over(fresh, root)
+            root = fresh
+        tree = _Tree(tune, root)
+        if version < FILE_VERSION:
+            _brought_up_to_date(tree, version)
+        flags = tree.at("Config/ProNitroFlags")
+        banks = flags.find("StageInjBank")
+        as_it_was = as_it_was and banks is not None and len(banks) >= 6
+        if banks is None:
+            banks = ET.Element("StageInjBank")
+            mode = flags.find("OutputMode")
+            flags.insert(list(flags).index(mode) + 1 if mode is not None else len(flags), banks)
+        while len(banks) < 6:
+            ET.SubElement(banks, "ProNitroStageInjBankEnum").text = "BankA"
+        if version < 137:
+            for node in banks[:6]:
+                tree.put(node, "BankA")
+        tree.put("AdjustVersion", FILE_VERSION)
+        loaded = tree.tune()
+    loaded.as_loaded = True
+    loaded.left_as_it_was = as_it_was and tree.changes == 0    # leaves_as_is
+    return loaded
+
+
+_UNREADABLE = ("RisingPeriod", "FallingPeriod")      # DigitalConfig values the loader replaces by an empty one, and fails on
+
+
+def _unreadable_choices(tune):
+    """[(place, value)] of every DigitalConfig the tune sets to a choice FT Manager's loader cannot read (_UNREADABLE)."""
+    if not any((node.text or "").strip() in _UNREADABLE for node in tune._root.iter("DigitalConfig")):
+        return []                               # as a rule: looked for in one go, the places are only made for a refusal
+    found, stack = [], [(child, child.tag) for child in tune._root]
+    while stack:
+        node, place = stack.pop()
+        if len(node):
+            stack.extend((child, place + "/" + child.tag) for child in node)
+        elif node.tag == "DigitalConfig" and (node.text or "").strip() in _UNREADABLE:
+            found.append((place, node.text.strip()))
+    return sorted(found)
+
+
+def _renamed(text):
+    """A tune file's text with the names FT Manager's loader reads otherwise replaced (_UNWRAPPED, _RENAMED); the
+    text itself where it has none of them (looked for in one go before anything is replaced)."""
+    if "<Tables>" not in text and not any(old in text for old, _ in _RENAMED):
+        return text
     if "<Tables>" in text:
         for old, new in _UNWRAPPED:
             text = text.replace(old, new)
     for old, new in _RENAMED:
         text = text.replace(old, new)
-    root = ET.fromstring(text)
-    if version < FILE_VERSION:
-        fresh = _fresh()
-        _laid_over(fresh, root)
-        root = fresh
-    tree = _Tree(tune, root)
-    if version < FILE_VERSION:
-        _brought_up_to_date(tree, version)
-    flags = tree.at("Config/ProNitroFlags")
-    banks = flags.find("StageInjBank")
-    if banks is None:
-        banks = ET.Element("StageInjBank")
-        mode = flags.find("OutputMode")
-        flags.insert(list(flags).index(mode) + 1 if mode is not None else len(flags), banks)
-    while len(banks) < 6:
-        ET.SubElement(banks, "ProNitroStageInjBankEnum").text = "BankA"
-    if version < 137:
-        for node in banks[:6]:
-            tree.put(node, "BankA")
-    tree.put("AdjustVersion", FILE_VERSION)
-    return tree.tune()
+    return text
+
+
+def leaves_as_is(tune):
+    """Whether on_load would give this tune back as it is, refusing nothing (an ECU's tune as tidy.after_read leaves
+    it, as a rule): such a tune can be marked as loaded (MapFile.as_loaded)."""
+    if tune.as_loaded:
+        return True
+    try:
+        return on_load(tune).left_as_it_was
+    except (NotCovered, ValueError):
+        return False
+
+
+# The names the loader replaces that are a whole element, "<Tag>Value</Tag>" (to "<Tag>Value</Tag>" or "<Tag />"):
+# {index in _RENAMED: (tag, value, new tag, new value or None)}. One of them is replaced element by element only where
+# what it becomes holds none of the names replaced after it that are not whole elements.
+_ELEMENT = re.compile(r"<([A-Za-z_][A-Za-z0-9_.-]*)>([^<>&\s][^<>&]*)</\1>")
+_EMPTY = re.compile(r"<([A-Za-z_][A-Za-z0-9_.-]*) />")
+
+
+def _element_renames():
+    whole = {}
+    for at, (old, new) in enumerate(_RENAMED):
+        was, now, empty = _ELEMENT.fullmatch(old), _ELEMENT.fullmatch(new), _EMPTY.fullmatch(new)
+        if was and was.group(2) == was.group(2).strip() and (now or empty):
+            whole[at] = (was.group(1), was.group(2)) + ((now.group(1), now.group(2)) if now else (empty.group(1), None))
+    dropped = True
+    while dropped:                  # what one becomes may hold a name that is then no whole element either
+        dropped = [at for at in whole if any(old in _RENAMED[at][1] for later, (old, _) in enumerate(_RENAMED)
+                                             if later > at and later not in whole)]
+        for at in dropped:
+            del whole[at]
+    return whole
+
+
+_WHOLE = _element_renames()
+_WHOLE_TAGS = {tag for tag, _, _, _ in _WHOLE.values()} | {tag for _, _, tag, _ in _WHOLE.values()}
+_SHORT = {_EMPTY.fullmatch(old).group(1) for old, _ in _RENAMED if _EMPTY.fullmatch(old)}     # "<Tag />" replaced
+
+
+def _could_occur(old, tags, empty, chars):
+    """Whether a name the loader replaces that is no whole element could be in the text of a tree: its tags (a set),
+    the tags of _SHORT it has an empty element of, its texts (``chars``: every text and tail, apart). Said yes where in
+    doubt."""
+    short = _EMPTY.fullmatch(old)
+    if short:                                       # "<Tag />": an element of that name with nothing in it
+        return short.group(1) in empty
+    tag = re.fullmatch(r"</?([A-Za-z_][A-Za-z0-9_.-]*)>", old)
+    if tag:                                         # "<Tag>", "</Tag>": an element of that name
+        return tag.group(1) in tags
+    element = _ELEMENT.fullmatch(old)
+    if element:
+        return element.group(1) in tags and element.group(2) in chars
+    if re.fullmatch(r"[A-Za-z0-9_]+", old):        # a word: in a text, or in the name of an element
+        return old in chars or any(old in name for name in tags)
+    return True
+
+
+def _by_element(root):
+    """{tag: [its elements]} of the tags of _WHOLE, where every name the loader replaces that the tree could hold is a
+    whole element (see _WHOLE), so that replacing them element by element is replacing them in the text; else None.
+    (A tree with attributes or comments is left to the text.)"""
+    tags, empty, found = set(), set(), {}
+    for node in root.iter():
+        tag = node.tag
+        if tag.__class__ is not str or node.keys():         # a comment, or attributes: left to the text
+            return None
+        tags.add(tag)
+        if tag in _WHOLE_TAGS:
+            found.setdefault(tag, []).append(node)
+        if tag in _SHORT and not node.text and not len(node):
+            empty.add(tag)
+    chars = "\x00".join(root.itertext())
+    if "Tables" in tags:
+        return None
+    for at, (old, _) in enumerate(_RENAMED):
+        if at not in _WHOLE and _could_occur(old, tags, empty, chars):
+            return None
+    return found
+
+
+def _rename_elements(found):
+    """The names of _WHOLE replaced in a tree (``found``: _by_element of it), in the loader's order, element by element;
+    how many were (an element whose text is the old value exactly, with nothing inside it, as "<Tag>Value</Tag>" is in
+    the text)."""
+    count = 0
+    for at in sorted(_WHOLE):
+        tag, value, new_tag, new_value = _WHOLE[at]
+        hit = [node for node in found.get(tag, ()) if node.tag == tag and node.text == value and len(node) == 0]
+        for node in hit:
+            node.tag, node.text = new_tag, new_value
+            found.setdefault(new_tag, []).append(node)
+        count += len(hit)
+    return count
+
+
+def keeps_loaded(path, text):
+    """Whether a tune that on_load leaves as it is still is one after the setting at ``path`` was given ``text``:
+    the setting is not the file's version, and none of the names the loader replaces is in it, as the file writes it.
+    (Where this says no, the tune is simply loaded again.)"""
+    if "AdjustVersion" in path:
+        return False
+    tag = path.split("/")[-1].split("[")[0]
+    written = "<%s>%s</%s>" % (tag, escape(text), tag) if text else "<%s />" % tag
+    return "<Tables>" not in written and not any(old in written for old, _ in _RENAMED)
 
 
 # ---- what is done here ------------------------------------------------------------------------------------------------

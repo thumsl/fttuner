@@ -8,8 +8,8 @@ import time
 import unittest
 
 from fttune import catalog, demo, mapfile
-from fttune.link import BROADCAST, BROADCAST_CONFIG, READ_RAM, STATUS, Link
-from fttune.unit import Live, Unit, broadcast_request
+from fttune.link import BROADCAST, BROADCAST_CONFIG, NACK, READ_RAM, SEND_RAM_EEPROM, STATUS, Link
+from fttune.unit import ERROR_BUSY, Live, Refused, Unit, broadcast_request, write_request
 from ftflash import packet
 
 SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -136,6 +136,82 @@ class UnitTest(unittest.TestCase):
         self.unit.watch([catalog.RPM])
         for _ in range(5):
             self.assertEqual(self.unit.status().product_id, 550)
+
+
+class _Unhurried(demo.DemoUnit):
+    """The simulated ECU taking its time: every answer about a parameter goes out ``every`` seconds after the request,
+    the next answers about a parameter named in ``late`` so many seconds later still, and the next reads of one named
+    in ``busy`` are refused as busy."""
+    every = 0.03
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.late, self.busy = {}, {}
+
+    def _answer(self, request):
+        answer = super()._answer(request)
+        if answer is None or request.command not in (READ_RAM, SEND_RAM_EEPROM):
+            return answer
+        parameter = int.from_bytes(request.payload[:2], "big")
+        if request.command == READ_RAM and self.busy.get(parameter):
+            self.busy[parameter] -= 1
+            answer = bytes([NACK, ERROR_BUSY])
+        waits = self.late.get(parameter)
+        self._due.append((self._clock() + self.every + (waits.pop(0) if waits else 0.0), demo._frame(request.command, answer)))
+        self._due.sort(key=lambda due: due[0])
+        return None
+
+
+class LateAnswersTest(unittest.TestCase):
+    """An answer that comes late is the answer to the request it was late for, and to no other."""
+
+    def setUp(self):
+        self.tune = mapfile.MapFile(SAMPLE)
+        self.demo = _Unhurried(self.tune, active_slot=1)
+        self.link = Link(self.demo, poll_ms=5).start()
+        self.addCleanup(self.link.close)
+        self.unit = Unit(self.link)
+        self.kinds = [kind for number, kind in sorted(catalog.tables(172).items()) if not self.tune.table(number).empty][:4]
+
+    def asked(self, command, parameter):
+        return sum(1 for asked, payload in self.demo.requests if asked == command and payload[:2] == parameter.to_bytes(2, "big"))
+
+    def test_a_late_answer_to_one_read_is_not_taken_for_the_next(self):
+        self.demo.late[self.kinds[0].parameter] = [0.25]        # later than the wait for an answer: it is asked again
+        for kind in self.kinds:
+            table = self.unit.read_table(kind, slot=1)
+            self.assertEqual(table.cells, self.tune.table(kind.parameter).cells, kind.key)
+        self.assertEqual(self.asked(READ_RAM, self.kinds[0].parameter), 2)
+        self.assertEqual([self.asked(READ_RAM, kind.parameter) for kind in self.kinds[1:]], [1, 1, 1])
+
+    def test_an_ecu_that_says_it_is_busy_is_asked_again(self):
+        kind = self.kinds[0]
+        self.demo.busy[kind.parameter] = 2
+        self.assertEqual(self.unit.read_table(kind, slot=1).cells, self.tune.table(kind.parameter).cells)
+        self.assertEqual(self.asked(READ_RAM, kind.parameter), 3)
+
+    def test_an_ecu_that_stays_busy_is_refused(self):
+        kind = self.kinds[0]
+        self.demo.busy[kind.parameter] = 9
+        with self.assertRaises(Refused):
+            self.unit.read_table(kind, slot=1)
+
+    def test_a_write_is_not_sent_twice_because_its_answer_took_a_moment(self):
+        number = self.kinds[0].parameter
+        held = self.unit.read_parameter(number, slot=1)
+        self.demo.late[number] = [0.3]                          # longer than a read is waited for
+        self.assertTrue(self.unit.acknowledged(write_request(number, held, 1)))
+        self.assertEqual(self.asked(SEND_RAM_EEPROM, number), 1)
+
+    def test_the_second_answer_to_a_write_sent_twice_is_not_taken_for_the_next_writes(self):
+        first, second = self.kinds[0].parameter, self.kinds[1].parameter
+        held = self.unit.read_parameter(first, slot=1), self.unit.read_parameter(second, slot=1)
+        self.demo.late[first] = [1.1]                           # past the long wait: it is sent again, and answered twice
+        self.assertTrue(self.unit.acknowledged(write_request(first, held[0], 1)))
+        self.assertEqual(self.asked(SEND_RAM_EEPROM, first), 2)
+        self.demo.refuse[second] = 5                            # the next write is refused, and is said to be
+        with self.assertRaises(Refused):
+            self.unit.acknowledged(write_request(second, held[1], 1))
 
 
 class SimulatedEngineTest(unittest.TestCase):

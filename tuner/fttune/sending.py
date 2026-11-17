@@ -2,13 +2,19 @@
 
 All of it is fttune's own code. A tune's settings become an ECU's bytes and the way back by the layout of the ECU's
 map format (layout.py), and FT Manager's own conduct around that, before it sends a tune and after it read one, is
-tidy.py's. What is sent is what FT Manager's Device.WriteAdjust sends, in its order: the tests compare the two byte
-for byte, where FuelTech's own code can be run. Where fttune's own code does not cover an ECU or a
+tidy.py's. A plan is what FT Manager's Device.WriteAdjust sends, in its order: the tests compare the two byte for
+byte, where FuelTech's own code can be run. FT Manager itself uses that routine only for ECUs of map formats below
+182. From 182 on (the owner's FT550 is 182) it asks the ECU for a hash of each parameter and writes only those that
+differ, with the same bytes; fttune writes them all. Where fttune's own code does not cover an ECU or a
 tune (a map format without a checked layout, a step of FT Manager's not done in tidy.py, a value that does not fit
-its field), nothing is guessed: SendError, with the reason.
+its field), nothing is guessed: SendError, with the reason. So also for what FT Manager's send dialog refuses (the
+automatic gearbox below map format 185) and for a tune whose idle actuator FT Manager's rules would give outputs
+that do something else. A tune locked to an ECU's serial number is not checked: FT Manager compares the number
+enciphered with a key of its own.
 
 Carrying a plan out adds what FT Manager does not do: what the slot held is read first and kept,
-and afterwards every parameter is read back and compared with what was sent.
+and afterwards every parameter is read back and compared with what was sent. As FT Manager, it carries on past
+a parameter the ECU says it does not have, and past the ECU's refusal of the security settings (CARRIED_ON).
 
 A plan can also be rehearsed: everything carrying it out would read is read, the map in use is
 compared with what the tune would send, and nothing is written.
@@ -70,6 +76,7 @@ class Outcome:
         self.before = {}                # parameter -> the bytes the slot held (None: it had no such parameter)
         self.written = []               # parameters the unit acknowledged, in order
         self.unknown = []               # parameters the firmware says it does not have (FT Manager skips these too)
+        self.not_taken = []             # refused, and carried on from as FT Manager does (CARRIED_ON): {"parameter", "error"}
         self.confirmed = []             # read back and found the same
         self.differing = []             # read back different: {"parameter", "sent", "read"}
         self.unread = []                # could not be read back
@@ -99,6 +106,20 @@ class Rehearsal:
         self.alike = []                 # those of them that read the same in both: all of them, and either the two
         #                                 slots hold the same tune or the unit does not keep its slots apart
         self.problem = None             # why it stopped early, if it did
+
+
+def _holds(plan, parameter, read, sent):
+    """Whether an ECU that gives ``read`` for a parameter holds what was, or would be, sent for it. A block of settings
+    it may keep longer than FT Manager's converter for its map format writes it (seen: an FT550 on firmware 5.31
+    keeps four bytes more of 296 and ten more of 856, and hashes them with the rest); what it gives then starts with
+    what was sent, and what follows is its own."""
+    if read == sent:
+        return True
+    try:
+        block = plan.unit_format is not None and layout.whole_block(plan.unit_format, parameter)
+    except layout.Unknown:
+        return False
+    return bool(block) and len(read) > len(sent) and read[:len(sent)] == sent
 
 
 TUNERS_PASSWORD = 183       # the parameter a tuner's password is kept in: never asked of an ECU here
@@ -149,7 +170,7 @@ def _named_as_in_file(tune):
     return "" if node is None or node.text is None else node.text
 
 
-def read_settings(unit, status_payload, slot, active_slot=None, progress=None):
+def read_settings(unit, status_payload, slot, active_slot=None, progress=None, kept=None):
     """The whole tune in one map slot of an ECU, settings and all, as FT Manager makes it of what the ECU holds
     (Device.ReadAdjust): a MapFile. Its ``unread`` are the settings fttune does not reproduce exactly from the ECU's
     bytes: they hold a fresh tune's values and are not to be taken as read.
@@ -161,7 +182,12 @@ def read_settings(unit, status_payload, slot, active_slot=None, progress=None):
     read). SendError if it cannot be had, if the ECU keeps any of it under a tuner's password, if it lacks a
     part the format has (FT Manager gives up then too, but for the log channels' settings, MAY_LACK), and where
     fttune's own code does not cover the ECU. ``progress(done, total)`` is called as
-    it goes."""
+    it goes. ``kept``, a dict, is given each parameter's answer as it comes, whatever comes of the rest: (its bytes,
+    whether they came enciphered), or None where the ECU has no such parameter; a parameter it did not answer for is
+    left out. (The session takes the tables from it, so that they are not read again.)
+
+    The tune is marked as loaded (MapFile.as_loaded) where FT Manager's loader would leave it as it is
+    (tidy.leaves_as_is), so that working out a change to it does not load it again."""
     status = _status(status_payload)
     why = missing_layout(status.compat)
     if why is not None:
@@ -171,9 +197,10 @@ def read_settings(unit, status_payload, slot, active_slot=None, progress=None):
                                          "fttune") % status.compat))
     order = [parameter for parameter in layout.read_order(status.compat) if parameter != TUNERS_PASSWORD]
     held, locked, unread, absent, unanswered = {}, [], [], [], 0
+    answers = kept
     for done, parameter in enumerate(order):
         try:
-            kept = unit.read_kept(parameter, slot=slot)
+            answer = unit.read_kept(parameter, slot=slot)
         except units.Refused:
             unread.append(parameter)
             unanswered = 0
@@ -186,12 +213,14 @@ def read_settings(unit, status_payload, slot, active_slot=None, progress=None):
                                                                     "(%s)") % said(detail)))
             continue
         unanswered = 0
-        if kept is None:
+        if answers is not None:
+            answers[parameter] = answer
+        if answer is None:
             absent.append(parameter)
-        elif kept[1]:
+        elif answer[1]:
             locked.append(parameter)                    # under a tuner's password: left alone
         else:
-            held[parameter] = kept[0]
+            held[parameter] = answer[0]
         if progress is not None:
             progress(done + 1, len(order))
     if locked:
@@ -209,9 +238,10 @@ def read_settings(unit, status_payload, slot, active_slot=None, progress=None):
     except IOError:
         name = ""
     try:
-        decoded = layout.decode(status.compat, held, {"product_id": status.product_id, "product_var": status.product_var,
-                                                      "firmware": status.version})
-        tune = tidy.after_read(decoded, status)
+        with mapfile.no_collection():
+            decoded = layout.decode(status.compat, held, {"product_id": status.product_id,
+                                                          "product_var": status.product_var, "firmware": status.version})
+            tune = tidy.after_read(decoded, status)
     except (layout.Unknown, tidy.NotCovered, ValueError) as exc:
         raise refusal(exc)
     root = tune._root
@@ -223,8 +253,10 @@ def read_settings(unit, status_payload, slot, active_slot=None, progress=None):
         if node is None:
             node = ET.SubElement(root, tag)
         node.text = text
-    tune = mapfile.MapFile(tune.path, text=ET.tostring(root))
+    tune = mapfile.MapFile(tune.path, root=root)
     tune.unread = set(getattr(decoded, "unread", ()))
+    tune.longer = dict(getattr(decoded, "longer", {}))      # blocks the ECU keeps longer than its map format's converter
+    tune.as_loaded = tidy.leaves_as_is(tune)
     return tune
 
 
@@ -244,6 +276,8 @@ def read_tune(unit, status_payload, slot, active_slot=None):
 
 
 def _tune_of(data):
+    if isinstance(data, mapfile.MapFile):
+        return data
     try:
         return mapfile.MapFile("tune", data=bytes(data))
     except Exception as exc:                        # not a tune file at all
@@ -267,8 +301,11 @@ def _whole_tune(tune, compat):
 
 
 def loaded(tune):
-    """A tune file as FT Manager's loader leaves it (tidy.on_load): what layout.encode takes. SendError where fttune does
-    not bring a tune file of its file version up to date."""
+    """A tune file as FT Manager's loader leaves it (tidy.on_load): what layout.encode takes. A tune marked as loaded
+    already (MapFile.as_loaded) is that as it is, and is handed back itself. SendError where fttune does not bring a
+    tune file of its file version up to date."""
+    if tune.as_loaded:
+        return tune
     try:
         return tidy.on_load(tune)
     except (tidy.NotCovered, ValueError) as exc:
@@ -296,7 +333,8 @@ def held_by(tune, compat=None):
 
 
 def buffers_of(tune_files):
-    """For each tune file (its bytes), what an ECU of its map format would hold for it: {parameter: bytes} (held_by)."""
+    """For each tune file (its bytes, or a MapFile), what an ECU of its map format would hold for it: {parameter:
+    bytes} (held_by)."""
     return [held_by(_tune_of(data)) for data in tune_files]
 
 
@@ -307,8 +345,8 @@ def _pieces(compat):
 
 
 def setting_bytes(before, after):
-    """What a change to a tune (the bytes of a tune file before and after) changes in an ECU's memory, by the layout of
-    the tune's map format: {parameter: ({position: byte before}, {position: byte after})}. A block of settings the ECU
+    """What a change to a tune (before and after: each a MapFile, or the bytes of a tune file) changes in an ECU's memory,
+    by the layout of the tune's map format: {parameter: ({position: byte before}, {position: byte after})}. A block of settings the ECU
     holds in pieces (parameter 460 as 460 and 1116) is given by its pieces, each as the ECU holds it. SendError where a
     setting is not reproduced exactly, a value does not fit, or a part would change its size."""
     old = _tune_of(before)
@@ -389,7 +427,32 @@ def cannot_send(status, tune):
         return later(lambda: tr("this tune file was saved by an older FT Manager (file version %d), and fttune does not "
                                 "bring such a file up to date: open it in FT Manager and save it again, then send that "
                                 "file") % version)
+    return _refused_in_ft_managers_dialog(status, tune)
+
+
+AUTO_GEARBOX_FROM = 185     # FT Manager's send dialog refuses a tune with the automatic gearbox on for an ECU below this
+
+
+def _refused_in_ft_managers_dialog(status, tune):
+    """Why FT Manager's own send dialog refuses this tune for this ECU before it writes anything, where fttune can tell
+    it as FT Manager does (kept for later); None otherwise. Of its checks, the automatic gearbox below map format 185.
+    StatusInfo.IsAdjustCompatible (a converter for the ECU's map format) is missing_layout's. A tune locked to a serial
+    number is not checked: FT Manager compares the ECU's serial number enciphered with a key of its own, which fttune
+    does not hold."""
+    if status.compat < AUTO_GEARBOX_FROM and tune.setting("Config/AutoGearboxFlags/Enabled") == "true":
+        return later(lambda: tr("the tune has the automatic gearbox switched on, and FT Manager does not send such a tune "
+                                "to an ECU of map format %d (only from %d on)") % (status.compat, AUTO_GEARBOX_FROM))
     return None
+
+
+def _idle_takes(tune):
+    """SendError where FT Manager's rule for the idle actuator (tidy.idle_takes) would take outputs that are in use."""
+    taken = tidy.idle_takes(tune)
+    if taken:
+        raise SendError(later(lambda told=", ".join("%s (%s)" % output for output in taken):
+                              tr("before sending, FT Manager's rules give the idle actuator outputs that do something else, "
+                                 "and these would lose what they do: %s. Assign the idle actuator's outputs by hand first, "
+                                 "then send the tune") % told))
 
 
 def plan_for(path, slot, status_payload, active_slot):
@@ -418,7 +481,12 @@ def plan_for(path, slot, status_payload, active_slot):
     if why is not None:
         raise SendError(why)
     try:
-        sent, told = tidy.before_write(loaded(tune), status)
+        ready = loaded(tune)
+        why = _refused_in_ft_managers_dialog(status, ready)
+        if why is not None:
+            raise SendError(why)
+        _idle_takes(ready)
+        sent, told = tidy.before_write(ready, status)
         _whole_tune(sent, status.compat)
         missing = _cell_missing(sent, status.compat)
         if missing is not None:
@@ -443,11 +511,17 @@ def plan_for(path, slot, status_payload, active_slot):
     return plan
 
 
+# FT Manager's write of one parameter (Device.WriteRam to flash) counts this refusal as done, for this parameter only:
+# error 11 (ERROR_OPERATION) on the security settings, 856. It goes on as after "no such parameter".
+CARRIED_ON = {856: 11}
+
+
 def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=time.sleep):
     """Write a plan to the ECU and check it; returns an Outcome. ValueError if the plan is not one to carry out.
 
     In order: what the slot holds is read and kept; the write is opened; each parameter is sent and must be
-    acknowledged (a parameter the firmware does not have is skipped, as FT Manager skips it; any other
+    acknowledged (a parameter the firmware does not have is skipped, as FT Manager skips it; the one refusal FT
+    Manager counts as done, CARRIED_ON, is carried on from and the parameter listed as not taken; any other
     refusal, or silence, stops everything); the write is closed; every written parameter is read back
     and compared. ``progress(stage, done, total)`` is called as it goes.
     """
@@ -476,10 +550,14 @@ def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=ti
     try:
         for done, write in enumerate(plan.writes):
             outcome.stopped_at = write.parameter
-            if unit.acknowledged(write.raw, attempts=attempts):
-                outcome.written.append(write.parameter)
+            try:
+                taken = unit.acknowledged(write.raw, attempts=attempts)
+            except units.Refused as exc:
+                if exc.code != CARRIED_ON.get(write.parameter):
+                    raise
+                outcome.not_taken.append({"parameter": write.parameter, "error": exc.code})
             else:
-                outcome.unknown.append(write.parameter)
+                (outcome.written if taken else outcome.unknown).append(write.parameter)
             tell(stage, done + 1, total)
         outcome.stopped_at = None
         outcome.complete = True
@@ -508,7 +586,7 @@ def carry_out(unit, plan, progress=None, settle_s=SETTLE_S, attempts=3, sleep=ti
             read = None
         if read is None:
             outcome.unread.append(parameter)
-        elif read == write.data:
+        elif _holds(plan, parameter, read, write.data):
             outcome.confirmed.append(parameter)
         else:
             outcome.differing.append({"parameter": parameter, "sent": write.data, "read": read})
@@ -570,7 +648,7 @@ def rehearse(unit, plan, progress=None, give_up_after=3):
             found.absent.append(write.parameter)
         elif kept is not False and kept[1]:
             found.locked.append(write.parameter)
-        elif kept is not False and kept[0] == write.data:
+        elif kept is not False and _holds(plan, write.parameter, kept[0], write.data):
             found.same.append(write.parameter)
         elif kept is not False:
             found.differing.append({"parameter": write.parameter, "tune": write.data, "unit": kept[0]})

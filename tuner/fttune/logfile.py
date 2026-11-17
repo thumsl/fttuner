@@ -27,7 +27,7 @@ import threading
 import time
 import zlib
 
-from . import catalog, mapfile, nrbf
+from . import autotune, catalog, mapfile, nrbf
 from .i18n import tr
 
 _KINDS = ("analog", "digital", "cut", "gear")           # DataloggerChannel.ChannelValueTypeEnum
@@ -38,6 +38,39 @@ _fixups = None
 CUTS = "cuts"                           # what the cut channels together are called where a channel's number goes
 _EVENTS = "StatusEventIndex"            # the channel of what the ECU noted: an event's number in its reading, else 0
 _SAFE_MODE = "CUT_SECURE_MODE_RPM_Index"        # the channel of the cut the safe mode makes
+
+
+# The lambda target the ECU sets (what autotune reads as its "target", session.AUTOTUNE_READS): measured in lambda
+# like a sensor, but no sensor reads it, and it is never 9.99 for want of a measurement.
+_SET_NOT_MEASURED = ("LambdaTargetIndex",)
+EVERY = "every"                         # where bounds go: every reading counts, none is left out
+
+
+def is_lambda_reading(described):
+    """Whether a channel (catalog.Channel) is a lambda sensor's reading, as the one autotune corrects from
+    (LambdaMF_Index): FT Manager measures it in lambda, over a lambda's range (from above zero, which leaves out
+    offsets such as the flex fuel compensation and the "undefined" O2 channel), and the ECU does not set it."""
+    return (described is not None and described.unit == "λ" and (described.minimum or 0) > 0
+            and described.key not in _SET_NOT_MEASURED)
+
+
+def reading_bounds(described, bounds=None, lambda_bounds=None):
+    """The bounds a channel's readings are kept within where they are summed up over a table, as
+    {"low", "high", "from"}: ``bounds`` as given ((low, high), either None for no bound), EVERY for every reading,
+    or None: for a lambda reading autotune's lambda_min and lambda_max (``lambda_bounds``: the owner's, else autotune's
+    defaults), since a lambda sensor reads up to 9.99 while it measures nothing (engine stopped with the ignition on,
+    just after a cut), and nothing left out for any other channel."""
+    if bounds == EVERY:
+        return {"low": None, "high": None, "from": "every"}
+    if bounds is not None:
+        low, high = bounds
+        if low is not None and high is not None and float(low) > float(high):
+            raise ValueError(tr("The lowest reading kept (%g) is above the highest (%g).") % (float(low), float(high)))
+        return {"low": None if low is None else float(low), "high": None if high is None else float(high), "from": "given"}
+    if is_lambda_reading(described):
+        low, high = lambda_bounds or (autotune.DEFAULTS["lambda_min"], autotune.DEFAULTS["lambda_max"])
+        return {"low": float(low), "high": float(high), "from": "autotune"}
+    return {"low": None, "high": None, "from": "every"}
 
 
 def current_channel_number(number, file_version):
@@ -345,13 +378,15 @@ class LogFile:
             answer.append(channel.stretch(self.zero_s, start, end, points))
         return answer
 
-    def on_table(self, parameter, number, start=None, end=None):
+    def on_table(self, parameter, number, start=None, end=None, bounds=None, lambda_bounds=None):
         """Where on one table of the log's own tune the engine was, and what a channel read there.
 
         For every reading of channel ``number`` (between two moments, if given): the values along the
-        table's two axes at that moment, the cell nearest to them, and per visited cell how many
-        readings fell there and their lowest, mean and highest. KeyError if the log has no such
-        table or channel; ValueError if this cannot be worked out for the table.
+        table's two axes at that moment, the cell nearest to them, and per visited cell how long the engine
+        was there, how many readings within the bounds fell there and their lowest, mean and highest (None
+        where none did), and how many were left out. The bounds are those of reading_bounds (``bounds``,
+        ``lambda_bounds``); "bounds" and "left_out" in the answer say which and how many. KeyError if the log
+        has no such table or channel; ValueError if this cannot be worked out for the table.
         """
         tune = self.tune
         if tune is None:
@@ -373,15 +408,20 @@ class LogFile:
             index = int(round((moment + self.zero_s) * 1000.0 / channel.every_ms)) - 1
             return channel.values[min(len(channel.values) - 1, max(0, index))]
 
+        kept = reading_bounds(what._described, bounds, lambda_bounds)
+        below = float("-inf") if kept["low"] is None else kept["low"]
+        above = float("inf") if kept["high"] is None else kept["high"]
         first, stop = what._between(self.zero_s, start, end)
-        cells = {}
+        cells, left_out = {}, 0
         for index in range(first, stop):
             moment, value = what.time(index, self.zero_s), what.values[index]
             r, c = table.locate(at(along[0], moment), at(along[1], moment))
-            place = (int(round(r)), int(round(c)))
-            seen = cells.get(place)
-            if seen is None:
-                cells[place] = [1, value, value, value]
+            seen = cells.setdefault((int(round(r)), int(round(c))), [0, 0.0, None, None, 0])
+            if not below <= value <= above:
+                seen[4] += 1
+                left_out += 1
+            elif not seen[0]:
+                seen[:4] = [1, value, value, value]
             else:
                 seen[0] += 1
                 seen[1] += value
@@ -392,11 +432,12 @@ class LogFile:
             "table": {"parameter": kind.parameter, "title": kind.title, "value_unit": kind.value_unit},
             "channel": {"id": what.id, "label": what.label, "unit": what.unit},
             "row_axis": axis(along[0], kind.row_unit), "column_axis": axis(along[1], kind.column_unit),
-            "readings": stop - first,
+            "readings": stop - first, "bounds": kept, "left_out": left_out,
             "cells": [{"row": table.rows[i], "column": table.columns[j], "table_value": table.cells[i][j],
-                       "readings": n, "seconds": round(n * what.every_ms / 1000.0, 3),
-                       "min": low, "mean": min(high, max(low, total / n)), "max": high}     # adding up can overshoot by a hair
-                      for (i, j), (n, total, low, high) in sorted(cells.items())],
+                       "readings": n, "left_out": out, "seconds": round((n + out) * what.every_ms / 1000.0, 3),
+                       "min": low, "max": high,
+                       "mean": min(high, max(low, total / n)) if n else None}      # adding up can overshoot by a hair
+                      for (i, j), (n, total, low, high, out) in sorted(cells.items())],
         }
 
     def describe(self):

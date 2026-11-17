@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from . import catalog, finding, i18n
 from .i18n import said, tr
-from .logfile import CUTS, Shelf
+from .logfile import CUTS, EVERY, Shelf
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 # Windows takes these from its registry, which can say text/plain for .js; a browser then refuses the page's modules
@@ -21,6 +21,17 @@ mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("application/json", ".json")
 LIVE_HZ = 20.0
 LARGEST_LOG = 256 * 1024 * 1024         # bytes; FT Manager's sample logs are under half a megabyte
+
+
+def _bounds(query):
+    """The bounds a channel laid over a table is kept within, as a request gives them: every=1 for every reading,
+    low and high (either alone for one bound), else None (logfile.reading_bounds then chooses). ValueError if not numbers."""
+    one = lambda name: query.get(name, [""])[0].strip()
+    if one("every") in ("1", "true"):
+        return EVERY
+    if one("low") or one("high"):
+        return (float(one("low")) if one("low") else None, float(one("high")) if one("high") else None)
+    return None
 
 
 def _handler(session, shelf, anyone=False):
@@ -76,11 +87,12 @@ def _handler(session, shelf, anyone=False):
                 end = float(one("end")) if one("end") else None
                 points = min(5000, max(2, int(one("points") or 600)))
                 parameter, channel = int(one("parameter") or 0), int(one("channel") or 0)
+                bounds = _bounds(query)
             except ValueError:
                 return self._json({"error": tr("channels and tables are numbers, start and end are seconds")}, 400)
             if path == "/api/log/table":
                 try:
-                    return self._json(log.on_table(parameter, channel, start, end))
+                    return self._json(log.on_table(parameter, channel, start, end, bounds, session.lambda_bounds()))
                 except KeyError as exc:
                     return self._json({"error": tr("the log has no table or channel %s") % exc.args[0]}, 404)
                 except ValueError as exc:
@@ -166,7 +178,7 @@ def _handler(session, shelf, anyone=False):
                 try:
                     wanted = [int(number) for number in query.get("channels", [""])[0].split(",") if number.strip()]
                     return self._json(session.live_on_table(int(query.get("parameter", ["0"])[0]), wanted,
-                                                            float(query.get("seconds", ["30"])[0])))
+                                                            float(query.get("seconds", ["30"])[0]), _bounds(query)))
                 except KeyError:
                     return self._json({"error": tr("no such table")}, 404)
                 except ValueError as exc:

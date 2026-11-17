@@ -22,7 +22,6 @@ import os
 import re
 import threading
 import time
-import xml.etree.ElementTree as ET
 
 from . import autotune, catalog, layout, mapfile, scope, tables, tidy
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, END_WRITE, EP_IN, ERROR_PARAMETER_NOT_FOUND,
@@ -202,13 +201,13 @@ def tune_for(tune):
         return tune
     try:
         current = tidy.on_load(tune)
-        aimed = ET.fromstring(ET.tostring(current._root))
-        aimed.find("Versao_COMPAT").text = str(target)
-        ecu = DemoUnit(mapfile.MapFile(tune.path, text=ET.tostring(aimed)))      # what such an ECU says about itself
+        aimed = current.copy()
+        aimed._root.find("Versao_COMPAT").text = str(target)
+        ecu = DemoUnit(mapfile.MapFile(tune.path, root=aimed._root))      # what such an ECU says about itself
         sent = tidy.before_write(current, bytes(ecu._status()))[0]
     except (tidy.NotCovered, layout.Unknown, ValueError, AttributeError):
         return tune
-    return mapfile.MapFile(tune.path, text=ET.tostring(sent._root))
+    return mapfile.MapFile(tune.path, root=sent._root)
 
 
 class DemoUnit(Transport):
@@ -240,6 +239,9 @@ class DemoUnit(Transport):
         self.refuse = {}                            # parameter -> error number to refuse a write of it with
         self.deaf_after = None                      # after this many more writes it stops answering (a pulled cable)
         self.keeps = {}                             # parameter -> what it keeps in place of what it is sent
+        # parameter -> the bytes it keeps after those of FT Manager's converter: a real FT550 on firmware 5.31 keeps
+        # four more of 296 and ten more of 856 than the converter of its map format writes. Set before load().
+        self.tails = {}
         self.makes = {}                             # parameter -> function: what it makes of the bytes it is sent
         # parameter -> (block, position): a setting's own parameter that is another name for those bytes of a block
         # of settings, so that writing either changes both
@@ -309,7 +311,7 @@ class DemoUnit(Transport):
         those as fttune encodes them."""
         with self._lock:
             for parameter, data in held.items():
-                self.memory[(self.tune_slot, parameter)] = bytes(data)
+                self.memory[(self.tune_slot, parameter)] = bytes(data) + self.tails.get(parameter, b"")
             self.whole = True
             self._engine_runs_on()
 
@@ -378,7 +380,12 @@ class DemoUnit(Transport):
         slot = (request.flags >> 3) & 0x0F
         if command == READ_RAM and len(payload) == 2:
             parameter = int.from_bytes(payload, "big")
-            if parameter in SLOT_NAMES:                 # asked through whichever slot: they are kept in one place
+            if parameter in SLOT_NAMES:
+                # ASSUMPTION: the names are kept with the slot in use, as FT Manager reads them (through that slot);
+                # asked through another slot, the ECU has no such parameter. They stay in one place when another map is
+                # selected. What a real ECU answers through another slot is not known.
+                if slot != self.active_slot:
+                    return bytes([NACK, ERROR_PARAMETER_NOT_FOUND])
                 slot = next((s for s, p in self.memory if p == parameter), slot)
             if parameter in self.same and (slot, parameter) in self.memory:
                 block, at = self.same[parameter]
@@ -414,6 +421,11 @@ class DemoUnit(Transport):
             if parameter in SLOT_NAMES:
                 slot = next((s for s, p in self.memory if p == parameter), slot)
             data = self._made(parameter, payload[4:])
+            if parameter in self.tails:
+                # ASSUMPTION: a write shorter than what it keeps of such a block leaves the rest as it was. What a real
+                # ECU does with the rest is not known; FT Manager writes these blocks short every time.
+                kept = self.working.get((slot, parameter), self.memory.get((slot, parameter), b""))
+                data = data + (kept[len(data):] if kept else self.tails[parameter])
             if parameter in self.same:                  # written under its other name: it is the block that changes
                 parameter, at = self.same[parameter]
                 whole = bytearray(self.working.get((slot, parameter), self.memory.get((slot, parameter), b"")))

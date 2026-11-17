@@ -16,7 +16,7 @@ import gzip
 import re
 import xml.etree.ElementTree as ET
 
-from . import catalog, mapfile
+from . import catalog, tidy
 from .i18n import reason, said, tr
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")      # one of a setting's named choices, as a tune file writes them
@@ -153,7 +153,7 @@ class Draft:
 
     def revert(self):
         """Throw every change away."""
-        self.tune = mapfile.MapFile(self.original.path, text=ET.tostring(self.original._root))
+        self.tune = self.original.copy()        # marked as loaded where the original is (MapFile.as_loaded)
         self._settings, self._cells, self._touched = [], [], set()      # what was touched, in the order it was touched
         self._undo = []                                                 # how to take each change back, the latest last
 
@@ -182,6 +182,8 @@ class Draft:
         fresh = path not in self._settings
         self._undo.append(("setting", path, node.text, fresh))
         node.text = value
+        if self.tune.as_loaded and not tidy.keeps_loaded(path, value):
+            self.tune.as_loaded = False         # FT Manager's loader would change it: it is loaded again when it is encoded
         self.tune._leaves = None                # what the tune remembers of its settings is read again
         self.tune.stamp += 1
         if fresh:

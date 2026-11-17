@@ -221,16 +221,20 @@ class OnTableTest(unittest.TestCase):
         self.assertEqual((found["row_axis"]["label"], found["column_axis"]["label"]), ("RPM", "MAP"))
 
     def test_every_reading_lands_in_exactly_one_cell(self):
-        self.assertEqual(sum(cell["readings"] for cell in self.found["cells"]), len(self.log.channel(231).values))
+        self.assertEqual(sum(cell["readings"] + cell["left_out"] for cell in self.found["cells"]),
+                         len(self.log.channel(231).values))
         self.assertEqual(self.found["readings"], len(self.log.channel(231).values))
+        self.assertEqual(self.found["left_out"], sum(cell["left_out"] for cell in self.found["cells"]))
+        self.assertEqual(self.found["bounds"], {"low": 0.6, "high": 1.3, "from": "autotune"})
 
     def test_cell_says_what_the_table_holds_there_and_what_the_channel_read(self):
         tune_table = self.log.tune.table(46)
         for cell in self.found["cells"]:
             i, j = tune_table.rows.index(cell["row"]), tune_table.columns.index(cell["column"])
             self.assertEqual(cell["table_value"], tune_table.cells[i][j])
-            self.assertTrue(cell["min"] <= cell["mean"] <= cell["max"])
-            self.assertAlmostEqual(cell["seconds"], cell["readings"] * 0.01)
+            if cell["readings"]:
+                self.assertTrue(0.6 <= cell["min"] <= cell["mean"] <= cell["max"] <= 1.3)
+            self.assertAlmostEqual(cell["seconds"], (cell["readings"] + cell["left_out"]) * 0.01)
 
     def test_a_cell_matches_counting_by_hand(self):
         log, table = self.log, self.log.tune.table(46)
@@ -239,7 +243,8 @@ class OnTableTest(unittest.TestCase):
         mine = []
         for index, value in enumerate(lam.values):          # all three are sampled every 10 ms, so index for index
             r, c = table.locate(speed.values[index], pressure.values[index])
-            if (table.rows[int(round(r))], table.columns[int(round(c))]) == (busiest["row"], busiest["column"]):
+            if (table.rows[int(round(r))], table.columns[int(round(c))]) == (busiest["row"], busiest["column"]) \
+                    and 0.6 <= value <= 1.3:
                 mine.append(value)
         self.assertEqual((busiest["readings"], busiest["min"], busiest["max"]), (len(mine), min(mine), max(mine)))
         self.assertAlmostEqual(busiest["mean"], sum(mine) / len(mine), places=9)
@@ -259,6 +264,95 @@ class OnTableTest(unittest.TestCase):
             self.log.on_table(46, 999999)
         with self.assertRaises(KeyError):
             self.log.on_table(99999, 231)
+
+
+class _Tune:
+    """A log's tune with one table in it."""
+
+    def __init__(self, table):
+        self._table = table
+
+    def table(self, parameter):
+        return self._table if parameter == self._table.kind.parameter else None
+
+
+def _made_up_log(readings):
+    """A log of our own, sampled every 100 ms: engine speed, MAP and channels' readings ({number: [values]}), over
+    a main fuel table (by MAP) of two by two cells: 1000 and 3000 rpm, 0 and 1 bar."""
+    from fttune import tables
+    known = catalog.channels(catalog.NEWEST)
+    log = logfile.LogFile.__new__(logfile.LogFile)
+    log.zero_s = 0.0
+    log.channels = [logfile.Channel(number, "analog", 100, values, True, known.get(number))
+                    for number, values in readings.items()]
+    log._by_number = {channel.id: channel for channel in log.channels}
+    log._tune = _Tune(tables.Table(catalog.tables(catalog.NEWEST)[42], [1000.0, 3000.0], [0.0, 1.0], [[1.0, 2.0], [3.0, 4.0]]))
+    return log
+
+
+class OnTableBoundsTest(unittest.TestCase):
+    """What a lambda sensor reads while it measures nothing (up to 9.99) is left out of a log laid over a table."""
+
+    def setUp(self):
+        # the first three readings in the cell 1000 rpm, 0 bar; the last three in 3000 rpm, 1 bar
+        self.log = _made_up_log({24: [1000.0, 1000.0, 1000.0, 3000.0, 3000.0, 3000.0], 1: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                                 231: [0.9, 1.1, 9.99, 9.99, 0.5, 9.99],          # lambda as the closed loop reads it
+                                 204: [0.95, 9.99, 1.0, 1.4, 1.4, 1.4],           # the general O2 sensor
+                                 151: [0.55, 0.55, 0.55, 0.9, 0.9, 0.9],          # the lambda target the ECU sets
+                                 152: [-50.0, 5.0, 60.0, 0.0, 0.0, 0.0]})         # the correction (%)
+
+    def cell(self, found, row, column):
+        return next(cell for cell in found["cells"] if (cell["row"], cell["column"]) == (row, column))
+
+    def test_readings_outside_autotunes_bounds_are_left_out_of_a_lambda_channels_means(self):
+        found = self.log.on_table(42, 231)
+        self.assertEqual((found["readings"], found["left_out"]), (6, 4))
+        self.assertEqual(found["bounds"], {"low": 0.6, "high": 1.3, "from": "autotune"})
+        first = self.cell(found, 1000.0, 0.0)
+        self.assertEqual((first["readings"], first["left_out"], first["min"], first["max"]), (2, 1, 0.9, 1.1))
+        self.assertAlmostEqual(first["mean"], 1.0)
+        self.assertAlmostEqual(first["seconds"], 0.3)        # the engine was there all along
+
+    def test_a_cell_with_nothing_kept_has_no_mean(self):
+        last = self.cell(self.log.on_table(42, 231), 3000.0, 1.0)
+        self.assertEqual((last["readings"], last["left_out"], last["min"], last["mean"], last["max"]), (0, 3, None, None, None))
+
+    def test_the_owners_bounds_for_autotune_are_taken(self):
+        found = self.log.on_table(42, 204, lambda_bounds=(0.6, 1.5))
+        self.assertEqual((found["left_out"], found["bounds"]["high"]), (1, 1.5))
+        self.assertAlmostEqual(self.cell(found, 3000.0, 1.0)["mean"], 1.4)
+
+    def test_bounds_given_by_the_caller_are_kept_to(self):
+        found = self.log.on_table(42, 231, bounds=(None, 1.0), lambda_bounds=(0.6, 1.5))
+        self.assertEqual((found["bounds"], found["left_out"]), ({"low": None, "high": 1.0, "from": "given"}, 4))
+        self.assertEqual(self.cell(found, 3000.0, 1.0)["mean"], 0.5)
+        with self.assertRaises(ValueError):
+            self.log.on_table(42, 231, bounds=(1.2, 0.8))
+
+    def test_every_reading_can_be_asked_for(self):
+        found = self.log.on_table(42, 231, bounds=logfile.EVERY)
+        self.assertEqual((found["left_out"], found["bounds"]["from"]), (0, "every"))
+        self.assertAlmostEqual(self.cell(found, 1000.0, 0.0)["mean"], (0.9 + 1.1 + 9.99) / 3)
+
+    def test_a_channel_that_is_no_lambda_sensor_keeps_every_reading_unless_bounds_are_given(self):
+        for number in (151, 152):                           # the target is set by the ECU, the correction is in %
+            found = self.log.on_table(42, number)
+            self.assertEqual((found["left_out"], found["bounds"]["from"]), (0, "every"), number)
+        self.assertAlmostEqual(self.cell(self.log.on_table(42, 151), 1000.0, 0.0)["mean"], 0.55)
+        found = self.log.on_table(42, 152, bounds=(-20, 20))
+        self.assertEqual(found["left_out"], 2)
+        self.assertEqual(self.cell(found, 1000.0, 0.0)["mean"], 5.0)
+
+    def test_lambda_sensors_are_told_by_the_catalogs_unit_and_range_and_not_by_a_name(self):
+        from fttune import session
+        known = catalog.channels(catalog.NEWEST)
+        reads = dict(session.AUTOTUNE_READS)
+        by_key = {channel.key: channel for channel in known.values()}
+        self.assertTrue(logfile.is_lambda_reading(by_key[reads["lam"]]))           # the one autotune corrects from
+        self.assertFalse(logfile.is_lambda_reading(by_key[reads["target"]]))       # the one it compares with
+        self.assertTrue(all(logfile.is_lambda_reading(known[n]) for n in (9, 10, 186, 202, 203, 204)))
+        self.assertFalse(any(logfile.is_lambda_reading(known[n]) for n in (24, 152, 185, 225, 531)))
+        self.assertFalse(logfile.is_lambda_reading(None))
 
 
 @unittest.skipUnless(os.path.exists(TURBO), "FT Manager's sample logs are not here")

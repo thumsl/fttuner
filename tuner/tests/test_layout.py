@@ -185,6 +185,18 @@ class HandMade(unittest.TestCase):
         self.assertTrue(any(path.startswith("Log/Items/") for path in back.unread), sorted(back.unread))
         self.assertNotIn("Config/MaxRPM", back.unread)
 
+    def test_block_an_ecu_keeps_longer_is_read_as_far_as_the_format_goes_and_a_shorter_one_is_refused(self):
+        held = layout.encode(self.tune, 999)
+        plain = layout.decode(999, held, {"product_id": 450})
+        back = layout.decode(999, {**held, 2: held[2] + b"\xa1\x40\x0f"}, {"product_id": 450})
+        self.assertEqual(ET.tostring(back._root), ET.tostring(plain._root))
+        self.assertEqual((back.longer, plain.longer), ({2: 3}, {}))
+        with self.assertRaises(layout.Unknown):
+            layout.decode(999, {**held, 2: held[2][:-1]})
+        with self.assertRaises(layout.Unknown):                 # a block held in two parameters: which one grew?
+            layout.decode(999, {**held, 3: held[3] + b"\x00"})
+        self.assertEqual([layout.whole_block(999, parameter) for parameter in (1, 2, 3, 4)], [True, True, False, False])
+
     def test_decode_list_length_from_its_count(self):
         held = layout.encode(self.tune, 999)
         held[3] = bytes([3]) + held[3][1:]                      # three items: the third is the filler's

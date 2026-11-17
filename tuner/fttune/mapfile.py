@@ -7,13 +7,17 @@ AES-encrypted with a key that every such file names itself, followed by the part
 with a password, and a trailer. That wrapping is not a password protection: FT Manager opens it
 without asking for anything. Tests compare what is read here with FuelTech's own loader.
 """
+import contextlib
+import copy
+import gc
 import gzip
 import hashlib
+import threading
 import xml.etree.ElementTree as ET
 
 from . import aes, catalog
 from .i18n import later, said, tr
-from .tables import Table
+from .tables import Table, from_xml
 
 # ProcessFile.ID1: the mark near the end of a wrapped file; the key is its SHA-256 (AES128.Decrypt's fixed IV below)
 _WRAPPED_MARK = bytes([47, 110, 199, 58, 144, 140, 246, 170, 99, 123, 149, 245, 155, 203, 243, 78])
@@ -31,11 +35,60 @@ def _unwrap(raw, path):
     return gzip.decompress(plain) if plain[:2] == b"\x1f\x8b" else plain
 
 
+_PAUSE = threading.Lock()
+_paused = [0, False]            # how many are inside no_collection, and whether the collector was on before the first
+
+
+@contextlib.contextmanager
+def no_collection():
+    """Python's garbage collector paused while a tune is copied or converted, and put back as it was afterwards.
+    Copying a tune makes some 460,000 objects, which set off full collections; an XML tree has no cycles for them
+    to find. Nested and from several threads at once, the collector is put back when the last one leaves."""
+    with _PAUSE:
+        if _paused[0] == 0:
+            _paused[1] = gc.isenabled()
+            gc.disable()
+        _paused[0] += 1
+    try:
+        yield
+    finally:
+        with _PAUSE:
+            _paused[0] -= 1
+            if _paused[0] == 0 and _paused[1]:
+                gc.enable()
+
+
 class MapFile:
-    def __init__(self, path, text=None, data=None):
+    # True: the tune is as FT Manager's loader leaves it (tidy.on_load gave it, or it was read out of an ECU and
+    # on_load would leave it as it is), so it is not loaded again (sending.loaded)
+    as_loaded = False
+
+    def __init__(self, path, text=None, data=None, root=None):
         """The map in the file at ``path``. Given ``data`` (a file's bytes) or ``text`` (its XML), the map in
-        those; ``path`` then only names it. Why a map cannot be read is kept for later (i18n.later): an ECU's
-        tune is read in a thread of the session's own."""
+        those; ``path`` then only names it. Given ``root`` (an XML tree, which the map then is: it is not copied),
+        the map that tree is, without writing it out and reading it in again. Why a map cannot be read is kept for
+        later (i18n.later): an ECU's tune is read in a thread of the session's own."""
+        if root is not None:
+            self._root = root
+        else:
+            self._root = self._parsed(path, text, data)
+        if self._root.tag != "Adjust":
+            raise ValueError(later(lambda: tr("%s is not a FuelTech map file") % said(path)))
+        self.path = path
+        self.fields = {child.tag: (child.text or "").strip() for child in self._root if len(child) == 0}
+        self._tables = {}               # parameter -> Table, read when first asked for
+        self._leaves = None             # place -> a setting's text, made when first asked for (see setting)
+        self.stamp = 0                  # goes up whenever a setting of this tune is changed in place (edit.Draft does)
+
+    def copy(self):
+        """A map of its own with this one's tree copied (the collector paused: see no_collection), as loaded as this."""
+        with no_collection():
+            made = MapFile(self.path, root=copy.deepcopy(self._root))
+        made.as_loaded = self.as_loaded
+        return made
+
+    @staticmethod
+    def _parsed(path, text, data):
         if text is None:
             raw = data
             if raw is None:
@@ -50,16 +103,9 @@ class MapFile:
             else:
                 raise ValueError(later(lambda: tr("%s is not a FuelTech map file") % said(path)))
         try:
-            self._root = ET.fromstring(text)
+            return ET.fromstring(text)
         except ET.ParseError as exc:
             raise ValueError(later(lambda detail=str(exc): tr("%s is not a readable map file (%s)") % (said(path), detail)))
-        if self._root.tag != "Adjust":
-            raise ValueError(later(lambda: tr("%s is not a FuelTech map file") % said(path)))
-        self.path = path
-        self.fields = {child.tag: (child.text or "").strip() for child in self._root if len(child) == 0}
-        self._tables = {}               # parameter -> Table, read when first asked for
-        self._leaves = None             # place -> a setting's text, made when first asked for (see setting)
-        self.stamp = 0                  # goes up whenever a setting of this tune is changed in place (edit.Draft does)
 
     def _number(self, name, default=0):
         try:
@@ -173,12 +219,6 @@ class MapFile:
 
     @staticmethod
     def _table(kind, node):
-        numbers = lambda name: [float(d.text) for d in node.findall("%s/double" % name)]
-        rows, columns = numbers("Linhas"), numbers("Colunas")
-        by_row = {}
-        for item in node.findall("Tabela/Item"):
-            by_row[float(item.find("Key/double").text)] = {
-                float(cell.find("Key/double").text): float(cell.find("Value/double").text)
-                for cell in item.findall("Value/*/Item")}
-        cells = [[by_row.get(row, {}).get(column, 0.0) for column in columns] for row in rows]
-        return Table(kind, rows, columns, cells)
+        """A table as the converter takes it to send it (tables.from_xml): a cell kept under a row or column cut to two
+        decimals is found there, as what would be sent has it."""
+        return from_xml(kind, node)

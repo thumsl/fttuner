@@ -77,7 +77,7 @@ function choose() {
     <div class="send-slots" role="group" aria-label="${t('The slot to send the tune to')}">${slots}</div>
     <ul class="send-how">
       <li>${t('What the chosen slot holds now is saved to a file first.')}</li>
-      <li>${t('The tune is tidied up and turned into what is sent as FT Manager’s own code does it, byte for byte.')}</li>
+      <li>${t('The tune is tidied up and encoded the way FT Manager does it, and every parameter is written.')}</li>
       <li>${t('Everything written is then read back and compared.')}</li>
       <li>${t('The ECU goes on running its present map until you choose otherwise.')}</li>
     </ul>
@@ -180,7 +180,8 @@ function result(sending) {
     show(`<p><b>${t('The tune was not sent.')}</b> ${esc(sending.problem || '')}</p>${kept}`, close);
     return;
   }
-  const skipped = listed(t('The ECU says it has no such thing, so these were left out, as FT Manager leaves them out:'), found.unknown);
+  const skipped = listed(t('The ECU says it has no such thing, so these were left out, as FT Manager leaves them out:'), found.unknown) +
+    listed(t('The ECU refused these and keeps what it had, which FT Manager counts as done too:'), found.not_taken || []);
   if (!found.verified) {
     show(`<p><b>${t('Map {slot} was written, but it could not all be confirmed.', { slot })}</b> ${
       t('{written} of {total} parameters were taken by the ECU.', { written: found.written, total: found.total })}</p>

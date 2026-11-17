@@ -271,6 +271,12 @@ class ChangingTablesTest(Served):
         self.assertIn("bar", cell)
         self.assertIn("O2 Closed Loop", cell["values"])
         self.assertIn("lag", seen["note"])
+        self.assertEqual(seen["bounds"]["O2 Closed Loop"], {"low": 0.6, "high": 1.3, "from": "autotune"})
+        self.assertEqual(seen["bounds"]["O2 Target"]["from"], "every")
+        self.assertIn("O2 Closed Loop", seen["left_out"])
+        given = self.app.live_on_table(42, seconds=5, low=0.7, high=0.8)
+        self.assertEqual(given["bounds"]["O2 Closed Loop"], {"low": 0.7, "high": 0.8, "from": "given"})
+        self.assertEqual(self.app.live_on_table(42, seconds=5, every=True)["left_out"]["O2 Closed Loop"], 0)
 
     def test_status_names_the_tables_when_the_agent_is_kept_to_some(self):
         self.session.agent_allow(True, tables=[42, 46])
@@ -339,7 +345,22 @@ class LogsTest(Served):
         found = self.app.log_on_table(TURBO, 46, 231, start=0, end=5)
         self.assertEqual((found["table"]["title"], found["channel"]["label"], found["readings"]),
                          ("Main ignition table (by MAP)", "O2 Closed Loop", 501))
-        self.assertEqual(sum(cell["readings"] for cell in found["cells"]), 501)
+        self.assertEqual(sum(cell["readings"] + cell["left_out"] for cell in found["cells"]), 501)
+        self.assertEqual(found["bounds"], {"low": 0.6, "high": 1.3, "from": "autotune"})
+        self.assertEqual(found["left_out"], sum(cell["left_out"] for cell in found["cells"]))
+
+    def test_readings_kept_over_a_table_can_be_chosen(self):
+        every = self.app.log_on_table(TURBO, 46, 231, start=0, end=5, every=True)
+        self.assertEqual((every["bounds"]["from"], every["left_out"]), ("every", 0))
+        self.assertEqual(sum(cell["readings"] for cell in every["cells"]), 501)
+        given = self.app.log_on_table(TURBO, 46, 231, start=0, end=5, low=0.8, high=0.9)
+        self.assertEqual(given["bounds"], {"low": 0.8, "high": 0.9, "from": "given"})
+        kept = [cell for cell in given["cells"] if cell["readings"]]
+        self.assertTrue(all(0.8 <= cell["min"] <= cell["max"] <= 0.9 for cell in kept))
+        self.assertEqual(self.app.log_on_table(TURBO, 46, 24, start=0, end=5)["left_out"], 0)     # engine speed
+        with self.assertRaises(agent.ToolError) as caught:
+            self.app.log_on_table(TURBO, 46, 231, low=1.2, high=0.8)
+        self.assertIn("above the highest", str(caught.exception))
 
     def test_log_that_is_not_there_is_refused_in_plain_words(self):
         for ask in (lambda: self.app.read_log("nothing.ftml"), lambda: self.app.log_readings("nothing.ftml", [24]),

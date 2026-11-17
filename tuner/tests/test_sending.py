@@ -9,9 +9,10 @@ import os
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest import mock
 
-from fttune import demo, edit, layout, mapfile, sending, tables, unit
+from fttune import demo, edit, layout, mapfile, sending, tables, tidy, unit
 from fttune.link import Link
 from ftflash import packet
 from tests import current
@@ -81,6 +82,25 @@ class CarryingOutTest(unittest.TestCase):
         self.assertEqual([command for command, _ in self.device.requests if command in (520, 521)], [520, 521])
         self.assertNotIn((1, 2002), self.device.memory)                 # nothing after the refusal was sent
         self.assertEqual(self.device.active_slot, 0)
+
+    def test_refusal_11_of_the_security_settings_is_carried_on_from_as_ft_manager_does(self):
+        self.device.refuse[856] = 11                                    # Device.WriteRam counts this one as done
+        outcome = self.send(small_plan(parameters=((2000, b"\x01\x02"), (856, b"\x03"), (2002, b"\x04\x05\x06"))))
+        self.assertTrue(outcome.complete, outcome.problem)
+        self.assertEqual(outcome.not_taken, [{"parameter": 856, "error": 11}])
+        self.assertEqual(outcome.written, [2000, 2002, unit.SLOT_NAMES[1]])
+        self.assertEqual(outcome.confirmed, outcome.written)            # it is not read back, so not "differing" either
+        self.assertEqual((outcome.differing, outcome.unread, outcome.unknown), ([], [], []))
+        self.assertTrue(outcome.verified)
+        self.assertEqual(self.device.memory[(1, 2002)], b"\x04\x05\x06")   # what came after it was written
+
+    def test_any_other_refusal_stops_the_write_even_of_the_security_settings_or_with_error_11(self):
+        for parameter, error in ((856, 5), (2001, 11)):
+            with self.subTest(parameter=parameter, error=error):
+                self.device.refuse = {parameter: error}
+                outcome = self.send(small_plan(parameters=((2000, b"\x01\x02"), (parameter, b"\x03"), (2002, b"\x04"))))
+                self.assertFalse(outcome.complete)
+                self.assertEqual((outcome.written, outcome.not_taken, outcome.stopped_at), ([2000], [], parameter))
 
     def test_unit_that_stops_answering_stops_the_write(self):
         self.device.deaf_after = 1                                      # answers one write, then nothing
@@ -336,6 +356,31 @@ class PlanTest(unittest.TestCase):
         self.assertIn("no cell", str(caught.exception))
         self.assertEqual(len(sending.plan_for(where, 1, status(157), active_slot=0).writes), len(layout.parameters(157)) + 1)
 
+    def test_automatic_gearbox_below_map_format_185_is_refused_as_ft_managers_send_dialog_refuses_it(self):
+        where = edited(current.path(), {"Config/AutoGearboxFlags/Enabled": "true"})
+        with self.assertRaises(sending.SendError) as caught:
+            sending.plan_for(where, 1, self.status, active_slot=0)
+        self.assertIn("automatic gearbox", str(caught.exception))
+        self.assertIn("automatic gearbox", sending.cannot_send(self.status, mapfile.MapFile(where)))
+        self.assertNotIn("automatic gearbox", str(sending.cannot_send(status(189), mapfile.MapFile(where))))
+        self.assertIsNone(sending.cannot_send(self.status, self.tune))
+
+    def test_idle_actuator_that_would_take_outputs_in_use_is_refused_naming_each_and_what_it_did(self):
+        where = edited(current.path(), {"Config/IdleFlags/ActuatorType": "StepMotor"})    # a bipolar one: C1 to C4
+        with self.assertRaises(sending.SendError) as caught:
+            sending.plan_for(where, 1, self.status, active_slot=0)
+        told = str(caught.exception)
+        for output in ("C1 (Lenta_PWM)", "C3 (VVTI_Exaust_1)", "C4 (VVTI_Intake_1)"):
+            self.assertIn(output, told)
+        self.assertNotIn("C2", told)                                    # it was free
+        self.assertIn("by hand", told)
+
+    def test_idle_actuator_whose_outputs_are_free_is_planned_as_ft_manager_tidies_it(self):
+        where = edited(current.path(), {"Config/IdleFlags/ActuatorType": "StepMotor",
+                                        "Config/AuxOutFlags7/StepMotorModel": "Unipolar"})     # A9 to A12, all free
+        plan = sending.plan_for(where, 1, self.status, active_slot=0)
+        self.assertIn("outputs A9 to A12 were given to the idle stepper motor", plan.said)
+
     def test_tune_that_lacks_settings_of_the_format_is_refused(self):
         with self.assertRaises(sending.SendError) as caught:
             sending.buffers_of([edit.saved(layout.fresh(182))])
@@ -405,6 +450,28 @@ class Locked:
 
     def slot_name(self, index, active_slot):
         return ""
+
+
+    def test_ecu_that_keeps_blocks_longer_than_the_converter_writes_them_confirms_a_sending_and_reads_as_the_file(self):
+        # as a real FT550 on firmware 5.31 does: four bytes more of 296, ten more of 856
+        device = demo.DemoUnit(self.tune, active_slot=0)
+        device.tails = {296: bytes(4), 856: bytes.fromhex("a1400fa00064002800c8")}
+        device.load(sending.buffers_of([current.data()])[0])
+        link = Link(device, poll_ms=2).start()
+        self.addCleanup(link.close)
+        simulated = unit.Unit(link)
+        self.assertEqual(len(simulated.read_parameter(296, 0)), 576)
+        found = sending.rehearse(simulated, self.plan)
+        self.assertEqual((found.problem, found.differing), (None, []))
+        self.assertIn(296, found.same)
+        outcome = sending.carry_out(simulated, self.plan, settle_s=0)
+        self.assertTrue(outcome.verified, (outcome.problem, [entry["parameter"] for entry in outcome.differing]))
+        self.assertEqual((len(simulated.read_parameter(296, 1)), len(simulated.read_parameter(856, 1))), (576, 100))
+        for slot in (0, 1):
+            read = sending.read_settings(simulated, device._status(), slot, active_slot=0)
+            self.assertEqual(read.longer, {296: 4, 856: 10})
+            self.assertEqual(read.setting("Config/IdlePID_KP"), self.tune.setting("Config/IdlePID_KP"))
+            self.assertEqual(read.setting("Interface/UnitDensity"), self.tune.setting("Interface/UnitDensity"))
 
 
 @unittest.skipUnless(current.there(), "FT Manager's sample tune or the layout of map format 182 is not here")
@@ -619,6 +686,113 @@ class SingleParameterWritesAreFtManagersTest(unittest.TestCase):
     def test_write_of_one_parameter_to_flash_is_byte_for_byte_ft_managers(self):
         data = bytes(range(60))
         self.assertEqual(self.sent_by_ft_manager("write_ram_and_flash", 46, data, 0), [unit.write_request(46, data, 0)])
+
+
+def as_file(tune):
+    """A tune as the bytes of a tune file (not compressed: edit.saved would take longer than the rest)."""
+    return b'<?xml version="1.0"?>\n' + ET.tostring(tune._root)
+
+
+def as_today(before, after):
+    """A setting change worked out as it was before tunes were handed over as they are: both written out as tune
+    files, read in again and loaded by on_load through the file's text, never element by element."""
+    with mock.patch.object(tidy, "_by_element", lambda root: None):
+        try:
+            return sending.setting_bytes(as_file(before), as_file(after))
+        except sending.SendError as exc:
+            return ("refused", str(exc))
+
+
+def other_value(rng, tune, path):
+    """A value to give a setting: on and off swapped, numbers near and far (some too large to fit), named choices of
+    the format and one it does not have."""
+    before = tune.setting(path)
+    if before in ("true", "false"):
+        return "false" if before == "true" else "true"
+    if edit._is_number(before):
+        number = float(before)
+        return rng.choice([str(int(number) + 1), str(int(number) - 1), "%g" % (number * 2 + 0.5), "0", "99999999",
+                           "-1", "%g" % (number / 3)])
+    choices = [c for c in (layout.choices(tune.compat, path) or []) if c != before]
+    return rng.choice(choices + ["NotAChoiceOfIt"]) if choices else "NotAChoiceOfIt"
+
+
+@unittest.skipUnless(current.there(), "FT Manager's sample tune or the layout of map format 182 is not here")
+class SameResultsTest(unittest.TestCase):
+    """A setting change worked out from the tunes held (MapFiles, marked as loaded or not) gives what it gave through
+    tune files and on_load: the same bytes, or the same refusal. (When this was written the comparison was made for
+    200 changes on each of three tunes, and on the owner's own; the old way takes over a second a change, so the
+    test keeps a sample.)"""
+
+    COUNT = 30
+
+    @classmethod
+    def setUpClass(cls):
+        import random
+        cls.file = current.tune()
+        cls.loaded = tidy.on_load(cls.file)
+        device = demo.DemoUnit(cls.file, active_slot=0)
+        device.load(sending.buffers_of([cls.file])[0])
+        link = Link(device, poll_ms=2).start()
+        try:
+            cls.read = sending.read_settings(unit.Unit(link), device._status(), 0)
+        finally:
+            link.close()
+        settings = sorted(p for p in layout._load(current.FORMAT).settings if cls.file.setting(p) is not None
+                          and "AdjustVersion" not in p)
+        rng = random.Random(182)
+        cls.changes = [(path, other_value(rng, cls.file, path)) for path in rng.sample(settings, cls.COUNT)]
+
+    def compare(self, base, changes):
+        refused = 0
+        for path, value in changes:
+            draft = edit.Draft(base)
+            draft.set_setting(path, value, named=True)
+            try:
+                ours = sending.setting_bytes(base, draft.tune)
+            except sending.SendError as exc:
+                ours = ("refused", str(exc))
+                refused += 1
+            self.assertEqual(ours, as_today(base, draft.tune), (path, value))
+        return refused
+
+    def test_marked_tune_and_its_drafts_give_what_their_files_give(self):
+        self.assertTrue(self.loaded.as_loaded)
+        refused = self.compare(self.loaded, self.changes)
+        self.assertTrue(0 < refused < self.COUNT, refused)          # both kinds of outcome were compared
+
+    def test_tune_file_and_tune_read_from_an_ecu_give_what_their_files_give(self):
+        self.assertFalse(self.file.as_loaded)
+        self.compare(self.file, self.changes[:6])
+        self.compare(self.read, self.changes[6:12])
+
+    def test_ecus_tune_is_marked_only_where_on_load_would_leave_it_as_it_is(self):
+        self.assertEqual(self.read.as_loaded, tidy.leaves_as_is(mapfile.MapFile("x", data=as_file(self.read))))
+        if not self.read.as_loaded:     # the fresh tune's values it holds where the ECU keeps nothing have old names
+            again = tidy.on_load(self.read)
+            self.assertNotEqual(as_file(again), as_file(self.read))
+
+    def test_draft_given_a_name_the_loader_replaces_is_loaded_again(self):
+        draft = edit.Draft(self.loaded)
+        self.assertTrue(draft.tune.as_loaded)
+        path = next(place for place, _ in draft.tune.every_setting() if place.endswith("/SecurityItem"))
+        draft.set_setting(path, "SEC_ITEM_NENHUM", named=True)
+        self.assertTrue(draft.tune.as_loaded)
+        draft.set_setting(path, "SEC_ITEM_SENSOR_CAMS", named=True)
+        self.assertFalse(draft.tune.as_loaded)
+        self.assertEqual(sending.loaded(draft.tune)._root.find(path).text, "SEC_ITEM_NENHUM")
+
+    def test_check_gives_what_it_gave_through_files(self):
+        import random
+        rng = random.Random(7)
+        for path, value in rng.sample(self.changes, 6):
+            draft = edit.Draft(self.loaded)
+            draft.set_setting(path, value, named=True)
+            today = edit.Draft(mapfile.MapFile("tune", data=as_file(self.loaded)))
+            today.tune = mapfile.MapFile("tune", data=as_file(draft.tune))
+            with mock.patch.object(tidy, "_by_element", lambda root: None):
+                expected = edit.check(today)
+            self.assertEqual(edit.check(draft), expected, (path, value))
 
 
 class NoFuelTechCodeTest(unittest.TestCase):
