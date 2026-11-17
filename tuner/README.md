@@ -19,6 +19,9 @@ map format 182, so the simulated ECU has settings as well as tables. It serves t
 and opens it. `--logs FOLDER` sets the folder of log files,
 `--port N` the port, `--no-browser` keeps the browser shut, `--prefs FILE` sets where preferences are kept, and
 `--allow-writes` unlocks writing to a real ECU (see [Writing to an ECU](#writing-to-an-ecu)).
+`--demo --share` answers requests from elsewhere, so the simulator can be shown through a tunnel
+(`cloudflared tunnel --url http://127.0.0.1:8765`); shared, preferences are kept only while it runs and the logs read
+out of your ECU are not offered. Without `--share`, and always for a real ECU or a map file, only this computer is answered.
 
 Each start opens one more tab. Tabs from earlier starts keep working with the new run: a tab not on show
 holds no connection to fttune and resumes its live values when looked at (a browser keeps only six

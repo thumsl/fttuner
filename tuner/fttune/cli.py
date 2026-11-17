@@ -2,6 +2,7 @@
 import argparse
 import os
 import sys
+import tempfile
 import threading
 import webbrowser
 
@@ -39,6 +40,10 @@ def _parser():
                              "tune file to a spare map slot. Neither has ever been tried on a real ECU: read "
                              "\"Changing the tune an ECU runs\" and \"Sending a tune to an ECU\" in the README first. "
                              "Without this a real ECU is only ever read.")
+    parser.add_argument("--share", action="store_true",
+                        help="with --demo only: answer requests that come from elsewhere, so the page can be shown "
+                             "through a tunnel (cloudflared, ngrok). Your preferences file and the logs read out of "
+                             "your ECU are kept out of it.")
     return parser
 
 
@@ -61,8 +66,12 @@ def start(argv=None, session=None):
     args = parser.parse_args(argv)
     if args.logs and not os.path.isdir(args.logs):
         parser.error("%s is not a folder" % args.logs)
-    # the app reads an ECU's settings too, and keeps what a person chose in a file
-    session = session or Session(settings_from_unit=True, prefs=Prefs(args.prefs))
+    if args.share and not args.demo:
+        parser.error("--share is only for --demo: a real ECU or a map file is answered only on this computer")
+    # the app reads an ECU's settings too, and keeps what a person chose in a file. Shared, choices are kept only
+    # while it runs, and logs it reads out go to an empty folder, so that the ones read out of the car are not offered.
+    session = session or (Session(settings_from_unit=True, prefs=Prefs(None), ecu_logs=tempfile.mkdtemp(prefix="fttune-"))
+                          if args.share else Session(settings_from_unit=True, prefs=Prefs(args.prefs)))
     # the folder's log files, and beside them those read out of an ECU's own log memory (tuner/logs)
     shelf = Shelf(args.logs or (SAMPLE_LOGS if os.path.isdir(SAMPLE_LOGS) else None), ecu_folder=session.shelf.ecu_folder)
     session.allow_writes = args.allow_writes        # a real unit is written to only when fttune was started so
@@ -77,7 +86,7 @@ def start(argv=None, session=None):
         session.close()
         parser.error(str(exc) if isinstance(exc, ValueError) else "%s: %s" % (args.demo or args.map, exc.strerror or exc))
     try:
-        server = serve(session, port=args.port, shelf=shelf)
+        server = serve(session, port=args.port, shelf=shelf, anyone=args.share)
     except OSError as exc:
         session.close()
         parser.error("port %d cannot be used (%s). Is fttune already running? Try --port." % (args.port, exc.strerror or exc))
@@ -86,6 +95,8 @@ def start(argv=None, session=None):
     print("        %s" % url)
     print("        Ctrl-C stops it. %s" % ("WRITING TO THE UNIT IS UNLOCKED (--allow-writes)." if args.allow_writes
                                                else "A real ECU is only read, never written to."))
+    if args.share:
+        print("        SHARED: answered from anywhere, e.g. cloudflared tunnel --url %s" % url)
     sys.stdout.flush()
     if not args.no_browser:
         webbrowser.open(url)

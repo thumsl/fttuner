@@ -77,6 +77,25 @@ class StartTest(unittest.TestCase):
         self.assertTrue(session.allow_writes)
         self.assertIn("WRITING TO THE UNIT IS UNLOCKED", self.said)
 
+    def from_elsewhere(self):
+        request = urllib.request.Request(self.url + "/api/state", headers={"Host": "friends.trycloudflare.com",
+                                                                           "Origin": "https://friends.trycloudflare.com"})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as reply:
+                return reply.status
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            return exc.code
+
+    def test_a_shared_demo_is_answered_from_elsewhere(self):
+        self.start("--demo", SAMPLE, "--share")
+        self.assertEqual(self.from_elsewhere(), 200)
+        self.assertIn("SHARED", self.said)
+
+    def test_without_share_a_demo_is_answered_only_on_this_computer(self):
+        self.start("--demo", SAMPLE)
+        self.assertEqual(self.from_elsewhere(), 403)
+
 
 class RefusalTest(unittest.TestCase):
     def refused(self, *arguments):
@@ -86,6 +105,12 @@ class RefusalTest(unittest.TestCase):
             server.shutdown()
             session.close()
         return caught.exception.code, err.getvalue()
+
+    def test_share_is_only_for_a_simulated_ecu(self):
+        for arguments in (("--map", SAMPLE, "--share"), ("--share",)):
+            code, said = self.refused(*arguments)
+            self.assertEqual(code, 2)
+            self.assertIn("--share is only for --demo", said)
 
     def test_missing_map_file_is_refused_in_plain_words(self):
         code, said = self.refused("--map", "/nonexistent/tune.ftm")

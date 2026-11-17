@@ -23,7 +23,7 @@ LIVE_HZ = 20.0
 LARGEST_LOG = 256 * 1024 * 1024         # bytes; FT Manager's sample logs are under half a megabyte
 
 
-def _handler(session, shelf):
+def _handler(session, shelf, anyone=False):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -124,7 +124,10 @@ def _handler(session, shelf):
             runs on. Two things give such a request away: the name it calls this computer by (a page that had its
             own name pointed at 127.0.0.1 uses that name), and, when the browser says so, where the page that sent
             it came from. Tools on this computer (the agent tools, curl) name 127.0.0.1 and send no origin.
+            Started with --share, which only a simulated ECU can be, anyone who reaches the port is answered.
             """
+            if anyone and session.source == "demo":     # --share: a simulated ECU shown to friends, through a tunnel
+                return False
             here = {"%s:%d" % (name, self.server.server_address[1]) for name in ("127.0.0.1", "localhost", "[::1]")}
             origin = self.headers.get("Origin")
             if (self.headers.get("Host") or "").strip().lower() in here and \
@@ -418,16 +421,17 @@ def _handler(session, shelf):
     return Handler
 
 
-def serve(session, port=8765, host="127.0.0.1", shelf=None):
+def serve(session, port=8765, host="127.0.0.1", shelf=None, anyone=False):
     """Start serving in a background thread; returns the server (``shutdown()`` stops it).
 
     ``shelf`` is the folder of log files to offer (a logfile.Shelf); without one, only the logs read out of an ECU.
-    The session puts the logs it reads out of a simulated ECU on it.
+    The session puts the logs it reads out of a simulated ECU on it. ``anyone``: requests are answered whatever
+    name they call this computer by and wherever the page that sent them came from, while the ECU is a simulated one.
     """
     shelf = shelf or Shelf(None)
     shelf.ecu_folder = shelf.ecu_folder or session.shelf.ecu_folder      # the logs read out of a real ECU are listed too
     session.shelf = shelf
-    server = ThreadingHTTPServer((host, port), _handler(session, shelf))
+    server = ThreadingHTTPServer((host, port), _handler(session, shelf, anyone))
     server.daemon_threads = True
     server.stopping = threading.Event()
     stop = server.shutdown
