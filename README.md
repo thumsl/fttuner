@@ -10,53 +10,40 @@ and a small backend you run on your own computer to talk to the ECU over USB.
 
 ## Features
 
-- **Live data**: every value the ECU sends, each with its range and a short trend line.
-- **Logs**: open FT Manager log files (`.ftml`), or read out the logs the ECU keeps in its own memory. All
-  channels share one time axis, with drag, zoom and a strip of the whole log. Every engine cut (rev limiter,
-  2-step, safe mode…) shows on one strip, along with what set it off.
-- **Tables** as a grid, lines or a 3D surface, with a ring where the engine is running right now. You can select
-  cells and interpolate, smooth, set, add or multiply, and undo any change.
-- **Editing the tune**: change a tune file and save it. Or change the tune the ECU is running, live, and save it
-  to the ECU.
-- **Auto-tune**: compare the measured lambda with its target cell by cell, from a drive or a log, and correct
-  the fuel table to match.
-- **AI integration (MCP)**: an AI agent such as Claude can read the tune, live data and logs, and tune the car
-  within limits you set.
-- **Fewer menus**: a feature's settings and tables are on one page, and small features that are set up together
-  share a page. You browse far less than in FT Manager.
-- **Search everything** (Ctrl+K or ⌘K): find any page, table, setting, live value, log or menu entry. Search by
-  its name, by FT Manager's internal name, or by any word in its help text.
-- **English, Portuguese and Spanish.**
-- **Dash**: full-screen gauges for a laptop or a screen in the car.
-- **Scope**: the ECU's oscilloscope, to look at the crank and cam signals.
+- **Live data**: every value the ECU sends, with its range and a short trend line.
+- **Logs**: open `.ftml` log files or read the logs out of the ECU's memory. All channels share one time axis,
+  and every engine cut (rev limiter, 2-step, safe mode…) is marked with what set it off.
+- **Tables** as a grid, lines or a 3D surface, with a ring where the engine is running right now. Select cells
+  and interpolate, smooth, set, add or multiply; every change can be undone.
+- **Editing the tune**: in a tune file, or live in the ECU.
+- **Autotune**: corrects the main fuel table from measured lambda while the engine runs, or only proposes the
+  changes for you to apply.
+- **AI integration (MCP)**: an agent such as Claude reads the tune, live data and logs, and tunes within limits
+  you set.
+- **Search everything** (Ctrl+K or ⌘K): any page, table, setting, live value or log.
+- **Dash** and **Scope**: full-screen gauges, and the ECU's oscilloscope for crank and cam signals.
 - **Simulated ECU** (`--demo`): try all of it without a car.
+- English, Portuguese and Spanish.
 
-| Logs | Live data | Dash |
-|---|---|---|
-| ![A drag-race log with engine speed, throttle, boost, lambda, timing and injection, and the 2-step cut marked](docs/screenshots/logs.webp) | ![Live data: a card per channel with its value, range and trend](docs/screenshots/live.webp) | ![The dash: tachometer with gear and speed, boost, oil, lambda and water gauges](docs/screenshots/dash.webp) |
+| Autotune | Logs |
+|---|---|
+| ![Autotune: the main fuel table as a heat map of the cells corrected so far, lambda against its target below, and the latest changes listed](docs/screenshots/autotune.webp) | ![A drag-race log with engine speed, throttle, boost, lambda, timing and injection, and the 2-step cut marked](docs/screenshots/logs.webp) |
+
+| Live data | Dash |
+|---|---|
+| ![Live data: a card per channel with its value, range and trend](docs/screenshots/live.webp) | ![The dash: tachometer with gear and speed, boost, oil, lambda and water gauges](docs/screenshots/dash.webp) |
 
 ## How it works
 
-fttuner has two parts:
-
-- the **page**, which runs in your browser;
-- the **backend** (`tuner/`), a small Python program on your computer that talks to the ECU over USB.
-
-For now the backend also serves the page, at http://127.0.0.1:8765. A hosted version of the page is on its way.
-Once it is up, the backend is the only thing you install.
-
-The backend listens on your computer only. It only reads from a real ECU, unless you start it with
-`--allow-writes`.
-
-fttuner does all of its work with code of its own and never runs FuelTech's software. What it knows of
-FuelTech's formats (channels, tables, screens, how each map format keeps a tune's settings) is data read once out
-of your own copy of FT Manager by the generators in `tuner/tools/`; that data is not in the repository
-([docs/INSTALL.md](docs/INSTALL.md#ft-managers-data-made-once)).
+The **page** runs in your browser. The **backend** (`tuner/`) is a small Python program on your computer that
+talks to the ECU over USB and, for now, also serves the page at http://127.0.0.1:8765. It listens on your
+computer only, and only reads from a real ECU unless started with `--allow-writes`.
 
 ## Quick start
 
 You need Python 3.9 or newer (no packages) and libusb 1.0. [docs/INSTALL.md](docs/INSTALL.md) has the steps for
-macOS, Linux and Windows, plus the setup for AI agents.
+macOS, Linux and Windows, the one-time data setup a fresh copy needs before it starts, and the setup for AI
+agents.
 
 ```sh
 git clone https://github.com/thumsl/fttuner.git
