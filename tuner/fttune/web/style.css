@@ -265,6 +265,7 @@ h2 { margin: 0; font-size: 14px; font-weight: 650; }
   display: flex; align-items: center; gap: 9px; margin: 0; padding-top: 14px; border-top: 1px solid var(--line);
   color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums;
 }
+.away-note { margin: 6px 0 0 17px; color: var(--ink-3); font-size: 11.5px; line-height: 1.45; }
 .away-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--series-1); animation: away-pulse 1.6s ease-out infinite; }
 /* Advanced: folded at first under the line that looks for fttune; the port to look at, for one started with --port */
 .away-more { margin-top: 10px; }

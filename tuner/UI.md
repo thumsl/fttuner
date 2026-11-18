@@ -95,7 +95,8 @@ A change to the page keeps all of them.
 - A modal sits in the middle of the window and blurs what is behind.
 - While fttune does not answer, nothing empty is shown: the page lies blurred under a card that says how to start
   fttune and that the page connects by itself, looking for it meanwhile; for the page served from the web, what the
-  browser asks first, or that it keeps the page out. The layer is there from the first paint, so the page is never
+  browser asks first, or that it keeps the page out, and while it has not let it in, to allow it if asked (a
+  question closed unanswered refuses nothing, and looks like an fttune not running). The layer is there from the first paint, so the page is never
   seen sharp and then blurred; only the card fades in. The port of an fttune started with --port is set under
   Advanced on the card (kept in the browser), not only in the address.
 - "N changes not saved" opens the list of those changes. "Agent on" opens the agent's panel: one click there

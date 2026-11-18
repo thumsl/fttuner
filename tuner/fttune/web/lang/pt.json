@@ -1348,5 +1348,6 @@
 "Advanced": "Avançado",
 "fttune’s port": "Porta do fttune",
 "Connect": "Conectar",
-"For an fttune started with --port. Kept in this browser.": "Para um fttune iniciado com --port. Fica guardada neste navegador."
+"For an fttune started with --port. Kept in this browser.": "Para um fttune iniciado com --port. Fica guardada neste navegador.",
+"If your browser asked whether this site may reach apps and services on this device, allow it. Reload the page to be asked again.": "Se o seu navegador perguntou se este site pode acessar apps e serviços deste dispositivo, permita. Recarregue a página para ele perguntar de novo."
 }

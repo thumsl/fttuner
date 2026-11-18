@@ -116,7 +116,10 @@ export function renderAway() {
   const command = windows ? 'py tuner\\bin\\fttune' : './tuner/bin/fttune';
   const ways = reach === 'denied' && BACKEND ? '' : [[command, t('the ECU on the USB cable')], [`${command} --demo`, t('a simulated ECU, to look around')]]
     .map(([line, what]) => `<li><code translate="no">${esc(line)}</code><span>${esc(what)}</span></li>`).join('');
-  const html = `${esc(title)}|${esc(lead)}|${ways}|${where}`;
+  // Chrome not yet allowed to let this page reach this computer: a question closed without an answer is no refusal,
+  // and fttune is then out of reach as if it were not running, so the card says both
+  const unasked = Boolean(BACKEND) && reach === 'prompt' && app.down && Boolean(ways);
+  const html = `${esc(title)}|${esc(lead)}|${ways}|${where}|${unasked}`;
   if (away.dataset.html === html) return;
   away.dataset.html = html;
   $('away-title').textContent = title;
@@ -125,6 +128,7 @@ export function renderAway() {
   $('away-ways').hidden = !ways;
   $('away-look').hidden = !ways;
   $('away-where').textContent = t('Looking for fttune at {address}', { address: where });
+  $('away-note').hidden = !unasked;
   $('away-more').hidden = !BACKEND || !ways;
   if (document.activeElement !== $('away-port')) $('away-port').value = new URL(BACKEND || window.location.href).port || String(DEFAULT_PORT);
 }
