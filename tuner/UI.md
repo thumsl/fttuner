@@ -128,6 +128,12 @@ A change to the page keeps all of them.
   unit, the one FT Manager lists nearest (each cylinder's EGT, spark, injection; a unit alone does not tell, the
   engine's and the air's temperature are °C too); ⊖ gives it its own again. One drawn in another's strip is
   listed under that strip's first; under the pointer each says its value in its colour.
+- Channels FT Manager's keys make one family but for a number (each cylinder's EGT, spark, injection; each bank's;
+  #1 and #2), of one unit and kind, are one row of the list, called as most of them are with their numbers as a
+  range ("Sonda cil 1–16"): ticked, all of them are shown in one strip; ▸ lists each under it, ▾ folds them again;
+  dragged, all of them go. A strip that is a whole family is one row among those shown too, and a member ticked
+  alone joins its family's strip. A strip of more than four of one family says the family's name, and under the
+  pointer how far apart they are: the lowest and the highest, each in its colour.
 - Views keep the channels shown, their order and shared strips, under a name (prefs); their list lies over the
   channels. A log opens with what the last one showed, as far as it has those channels.
 - A log is called by its file's name, ".ftml" left out: one read out of an ECU is "Log 5, 2026-11-18 21h40" until

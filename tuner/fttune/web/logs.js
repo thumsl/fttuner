@@ -40,7 +40,8 @@ const RESTS = 1 / 3;                   // a channel at nought for this share of 
 // channels drawn in the strip of the one before them in ``picked`` (see groups).
 export const logs = { list: null, folder: null, file: null, summary: null, picked: [], joined: new Set(), cutsOn: false, range: null,
   whole: null, detail: null, strips: [], hover: null, drag: null, asked: 0, finer: 0, timer: 0, frame: 0, opening: null,
-  hues: new Map(), tight: false, tab: store.get('fttune-log-tab') === 'files' ? 'files' : 'ecu', ecuThere: false, ecuCount: 0 };
+  hues: new Map(), tight: false, tab: store.get('fttune-log-tab') === 'files' ? 'files' : 'ecu', ecuThere: false, ecuCount: 0,
+  families: new Map(), familyOf: new Map(), unfolded: new Set() };      // (unfolded: the families listed one by one)
 
 const channelOf = (id) => (logs.summary ? logs.summary.channels.find((channel) => channel.id === id) : null);
 
@@ -116,6 +117,80 @@ function place(id, { into = null, before = null, inside = false }) {
   for (const hue of logs.hues.values()) taken[hue] += 1;
   const free = taken.map((count, hue) => [count, hue]).filter(([, hue]) => !theirs.includes(hue)).sort((a, b) => a[0] - b[0]);
   if (free.length) logs.hues.set(id, free[0][1]);
+}
+
+// ---- families: channels FT Manager's keys make one of a kind but for a number ------------------------------------
+
+/** What a family of channels is called: the name most of them have (FT Manager's names are not alike: "S Cil. 01"
+ *  beside "Sonda cil 02"), the number that counts them written as their range ("Sonda cil 1–16"). */
+function familyLabel(members) {
+  const runs = (text) => text.match(/\d+/g) || [];
+  const keyRuns = members.map((member) => runs(member.key));
+  const at = Math.max(0, keyRuns[0].findIndex((run, i) => keyRuns.some((other) => other[i] !== run)));
+  const numbers = keyRuns.map((found) => Number(found[at]));
+  const range = members.length > 1 ? `${Math.min(...numbers)}–${Math.max(...numbers)}` : String(numbers[0]);
+  const shapes = new Map();
+  for (const member of members) {
+    const shape = member.label.replace(/\d+/g, '#');
+    shapes.set(shape, [...(shapes.get(shape) || []), member]);
+  }
+  const common = [...shapes.values()].sort((a, b) => b.length - a.length)[0];
+  const labelRuns = common.map((member) => runs(member.label));
+  const varying = labelRuns[0].findIndex((run, i) => labelRuns.some((other) => other[i] !== run));
+  if (members.length === 1) return members[0].label;
+  if (varying < 0) return `${common[0].label} ${range}`;
+  let index = -1;
+  return common[0].label.replace(/\d+/g, (run) => { index += 1; return index === varying ? range : run; });
+}
+
+/** The families of a log's channels: two or more with readings whose FT Manager key is the same but for a number
+ *  (each cylinder's, each bank's, #1 and #2), of one unit and kind. Map key -> {key, ids (by their number), unit}. */
+function familiesOf(channels) {
+  const by = new Map();
+  for (const channel of channels) {
+    if (!channel.samples || !/\d/.test(channel.key)) continue;
+    const key = `${channel.key.replace(/\d+/g, '#')}|${channel.unit}|${channel.kind}`;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(channel);
+  }
+  const found = new Map();
+  for (const [key, members] of by) {
+    if (members.length < 2) continue;
+    const runs = members.map((member) => member.key.match(/\d+/g));
+    const at = Math.max(0, runs[0].findIndex((run, i) => runs.some((other) => other[i] !== run)));
+    const number = (member) => Number(member.key.match(/\d+/g)[at]);
+    members.sort((a, b) => number(a) - number(b));
+    found.set(key, { key, ids: members.map((member) => member.id), unit: members[0].unit });
+  }
+  return found;
+}
+
+/** The family a strip is, where it is a whole one and nothing else (shown as one row of the list), or null. */
+function wholeFamily(members) {
+  const family = logs.families.get(logs.familyOf.get(members[0]));
+  return family && members.length === family.ids.length && members.every((id) => family.ids.includes(id)) ? family : null;
+}
+
+/** Show these channels (of a family) in one strip: in the strip some of the family is in already, else in a new one last. */
+function showAll(ids) {
+  const family = logs.families.get(logs.familyOf.get(ids[0])), kin = family ? family.ids : ids;
+  const host = groups().filter((members) => members.some((id) => kin.includes(id)))
+    .sort((a, b) => b.filter((id) => kin.includes(id)).length - a.filter((id) => kin.includes(id)).length)[0];
+  const missing = ids.filter((id) => !logs.picked.includes(id));
+  if (!missing.length) return;
+  const first = host ? host[0] : missing[0];
+  if (!host) place(first, { before: null });
+  for (const id of missing) if (id !== first) place(id, { into: first });
+}
+
+/** Stop showing these channels. */
+function hideAll(ids) {
+  for (const id of ids) {
+    if (!logs.picked.includes(id)) continue;
+    release(id);
+    logs.picked = logs.picked.filter((other) => other !== id);
+  }
+  colour();
 }
 
 /** ⊕: draw a channel in the strip stripFor gives it; ⊖ (``apart``): in a strip of its own, after the one it leaves. */
@@ -306,7 +381,8 @@ export async function openLog(file, { again = false } = {}) {
   if (logs.opening !== opening) return;
   logs.opening = null;
   Object.assign(logs, { file, summary, picked, joined, cutsOn, range, whole, hues, detail: null, hover: null, drag: null,
-    name: summary.name || name });
+    name: summary.name || name, families: familiesOf(summary.channels) });
+  logs.familyOf = new Map([...logs.families.values()].flatMap((family) => family.ids.map((id) => [id, family.key])));
   colour();
   renderLogList();
   $('log-title').textContent = logs.name;
@@ -456,10 +532,27 @@ export function renderLogChannels() {
   if (!summary) { $('log-channels').innerHTML = ''; return; }
   const filter = $('log-search').value.trim().toLowerCase();
   const picked = new Set(logs.picked), known = new Map(summary.channels.map((channel) => [channel.id, channel]));
-  const row = (channel, { joined = false, tool = '' } = {}) => `<label data-id="${channel.id}"${picked.has(channel.id) ? ' data-shown="1"' : ''}${joined ? ' class="joined"' : ''} title="${
+  const fold = (key, open) => `<button type="button" class="fold" data-fold="${esc(key)}" aria-expanded="${open}" ` +
+    `data-tip="${esc(open ? t('Fold them into one row') : t('Show each of them'))}">${open ? '▾' : '▸'}</button>`;
+  const row = (channel, { joined = false, member = false, tool = '', folds = null } = {}) => `<label data-id="${channel.id}"${picked.has(channel.id) ? ' data-shown="1"' : ''}${
+    joined || member ? ` class="${joined ? 'joined' : 'member'}"` : ''} title="${
     t('{key}, channel {id}, every {ms} ms', { key: esc(channel.key), id: channel.id, ms: channel.every_ms })}">
     <input type="checkbox" value="${channel.id}"${picked.has(channel.id) ? ` checked style="accent-color:${lineToken(channel.id)}"` : ''}>
-    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span>${tool}<span class="more">${esc(channel.unit)}</span></label>`;
+    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span>${folds ? fold(folds, true) : ''}${tool}<span class="more">${esc(channel.unit)}</span></label>`;
+  // a family as one row: ticked, all of it is shown in one strip; ▸ lists each of them under it
+  const familyRow = (key, ids, shown) => `<label class="family" data-family="${esc(key)}" data-ids="${ids.join(',')}"${shown ? ` data-id="${ids[0]}" data-shown="1"` : ''}>
+    <input type="checkbox" value="family"${shown ? ` checked style="accent-color:${lineToken(ids[0])}"` : ''}>
+    <span class="name">${esc(familyLabel(ids.map((id) => known.get(id))))}</span>${fold(key, logs.unfolded.has(key))}<span class="more">${
+    t('{count} channels', { count: ids.length })}${known.get(ids[0]).unit ? ` · ${esc(known.get(ids[0]).unit)}` : ''}</span></label>`;
+  const listed = new Set();
+  const list = (channels) => channels.flatMap((channel) => {
+    if (listed.has(channel.id)) return [];
+    const key = logs.familyOf.get(channel.id), rest = key ? logs.families.get(key).ids.filter((id) => !picked.has(id)) : [];
+    if (rest.length < 2) return [row(channel)];
+    for (const id of rest) listed.add(id);
+    const each = logs.unfolded.has(key) || filter ? channels.filter((other) => rest.includes(other.id)).map((other) => row(other, { member: true })) : [];
+    return [familyRow(key, rest, false), ...each];
+  });
   const tool = (id, apart) => {
     const into = apart ? null : stripFor(id), said = apart ? t('Draw it in a strip of its own')
       : into && t('Draw it in the strip of {name}, on one scale', { name: (known.get(into[0]) || {}).label });
@@ -472,11 +565,14 @@ export function renderLogChannels() {
   const cuts = `<label class="cuts-entry" data-id="${CUTS}"${logs.cutsOn ? ' data-shown="1"' : ''} data-tip="${esc(cut ? t('Everything that cut the engine, in one strip: what cut, how much and for how long')
     : t('Nothing cut the engine during this log'))}"><input type="checkbox" value="${CUTS}" style="accent-color:${CUT_HUES[0]}"${logs.cutsOn ? ' checked' : ''}${cut ? '' : ' disabled'}>
     <span class="name">${t('Cuts')}</span><span class="more">${cut ? (cut === 1 ? t('1 cause') : t('{count} causes', { count: cut })) : t('none')}</span></label>`;
-  const shown = [...(logs.cutsOn ? [cuts] : []), ...groups().flatMap((members) => members.filter((id) => known.has(id))
-    .map((id, place) => row(known.get(id), { joined: place > 0, tool: tool(id, place > 0) })))];
+  const shown = [...(logs.cutsOn ? [cuts] : []), ...groups().flatMap((members) => {
+    const present = members.filter((id) => known.has(id)), family = present.length > 1 ? wholeFamily(present) : null;
+    if (family && !logs.unfolded.has(family.key)) return [familyRow(family.key, present, true)];
+    return present.map((id, place) => row(known.get(id), { joined: place > 0, tool: tool(id, place > 0), folds: family && place === 0 ? family.key : null }));
+  })];
   const rest = (!logs.cutsOn && matches(filter, [t('Cuts'), 'cuts'], []) ? cuts : '') +
-    (measured.length ? `<h3>${t('Measured')} <span class="quiet">${measured.length}</span></h3>${measured.map(row).join('')}` : '') +
-    (flags.length ? `<h3>${t('Switches and states')} <span class="quiet">${flags.length}</span></h3>${flags.map(row).join('')}` : '');
+    (measured.length ? `<h3>${t('Measured')} <span class="quiet">${measured.length}</span></h3>${list(measured).join('')}` : '') +
+    (flags.length ? `<h3>${t('Switches and states')} <span class="quiet">${flags.length}</span></h3>${list(flags).join('')}` : '');
   // the heading of those shown is there even when none is (a channel is dragged up to it), with the views at its end
   const opener = `<button type="button" id="log-views-open" aria-haspopup="true" aria-expanded="${!$('log-views').hidden}" ` +
     `data-tip="${esc(t('Channels saved to be shown together again'))}">${t('Views')} ▾</button>`;
@@ -617,7 +713,9 @@ function layout() {
       return `<div class="strip cuts"><div class="head"><span class="label">${t('Cuts')}</span><span class="causes">${causes}</span>` +
         '<span class="now"></span></div><canvas></canvas></div>';
     }
-    const names = ids.length === 1 ? `<span class="label">${esc(series.label)}</span>` : ids.map((one) => {
+    const many = ids.length > 4 && ids.every((one) => logs.familyOf.get(one) && logs.familyOf.get(one) === logs.familyOf.get(ids[0]));
+    const names = ids.length === 1 ? `<span class="label">${esc(series.label)}</span>`
+      : many ? `<span class="label">${esc(familyLabel(ids.map(channelOf)))}</span>` : ids.map((one) => {
       const member = logs.whole.series.get(one);
       return `<span class="label member"><i style="background:${lineToken(one)}"></i>${esc(member.label)}${scale.own && member.unit ? ` <span class="unit">${esc(member.unit)}</span>` : ''}</span>`;
     }).join('');
@@ -861,11 +959,17 @@ export function drawStrips() {
           ctx.strokeStyle = colours.surface;
           ctx.lineWidth = 2;
           ctx.stroke();
-          said.push([id, fmt(series.values[index], strip.decimals.get(id)), series.unit]);
+          said.push([id, fmt(series.values[index], strip.decimals.get(id)), series.unit, series.values[index]]);
         }
       }
       // the value of each of its channels there; several each in its colour, the unit said once
       if (said.length === 1) strip.now.textContent = withUnit(said[0][1], said[0][2]);
+      else if (said.length > 4 && !strip.own) {
+        // many of one kind (each cylinder's): how far apart they are, the lowest and the highest, each in its colour
+        const order = [...said].sort((a, b) => a[3] - b[3]), [low, high] = [order[0], order[order.length - 1]];
+        strip.now.innerHTML = `<b style="color:${lineToken(low[0])}">${esc(low[1])}</b> … <b style="color:${lineToken(high[0])}">${esc(high[1])}</b>` +
+          `${low[2] ? ` <span class="unit">${esc(low[2])}</span>` : ''}`;
+      }
       else if (said.length && strip.own) {
         strip.now.innerHTML = said.map(([id, value, unit]) => `<b style="color:${lineToken(id)}">${esc(withUnit(value, unit))}</b>`).join(' · ');
       } else if (said.length) {
@@ -990,7 +1094,7 @@ function onOverview(event) {
 const DRAG_FROM = 4;                                  // px a press moves before it is a drag
 const INTO = [0.3, 0.7], STAY = [0.18, 0.82];          // shares of a row's height: where joining begins, and holds
 const EDGE = 32;                                      // px from the list's top or bottom where it scrolls by itself
-const dragging = { id: null, row: null, x: 0, y: 0, moved: false, ghost: null, target: null, frame: 0, ended: 0 };
+const dragging = { id: null, ids: [], label: '', row: null, x: 0, y: 0, moved: false, ghost: null, target: null, frame: 0, ended: 0 };
 
 /** The rows of the channels shown (not the cuts), in the order of their strips. */
 const shownRows = () => [...$('log-channels').querySelectorAll('label[data-shown]')].filter((row) => row.dataset.id !== CUTS);
@@ -1006,7 +1110,7 @@ function dropAt(x, y) {
   if (row && row.dataset.shown && row.dataset.id !== CUTS) {
     const r = row.getBoundingClientRect(), share = (y - r.top) / r.height, index = rows.indexOf(row);
     const [a, b] = dragging.target && dragging.target.how === 'into' && dragging.target.row === row ? STAY : INTO;
-    if (Number(row.dataset.id) !== dragging.id && share >= a && share <= b) return { how: 'into', row };
+    if (!dragging.ids.includes(Number(row.dataset.id)) && share >= a && share <= b) return { how: 'into', row };
     return { how: 'at', index: share < 0.5 ? index : index + 1 };
   }
   const last = rows[rows.length - 1], heading = list.querySelector('h3.shown');
@@ -1046,10 +1150,10 @@ function paintDrag() {
     line.style.top = `${next ? next.offsetTop - 1 : previous ? previous.offsetTop + previous.offsetHeight - 1 : 0}px`;
     line.classList.toggle('inside', inside);
   }
-  const channel = channelOf(dragging.id), into = target && target.how === 'into' ? channelOf(Number(target.row.dataset.id)) : null;
-  const said = !target ? '' : into ? t('Draw it with {name}', { name: into.label }) : target.how === 'hide' ? t('Stop showing it')
+  const into = target && target.how === 'into' ? target.row.querySelector('.name').textContent : null;
+  const said = !target ? '' : into ? t('Draw it with {name}', { name: into }) : target.how === 'hide' ? t('Stop showing it')
     : logs.picked.includes(dragging.id) ? t('Move it here') : t('Show it here');
-  dragging.ghost.innerHTML = `<b>${esc(channel ? channel.label : '')}</b>${said ? `<span>${esc(said)}</span>` : ''}`;
+  dragging.ghost.innerHTML = `<b>${esc(dragging.label)}</b>${said ? `<span>${esc(said)}</span>` : ''}`;
   dragging.ghost.style.left = `${dragging.x + 14}px`;
   dragging.ghost.style.top = `${dragging.y + 10}px`;
 }
@@ -1070,7 +1174,7 @@ function scrollWhileDragging() {
 
 /** The drag ends: dropped (``drop``), it does what its line or ring said; let go of with Escape, nothing. */
 function endDrag(drop) {
-  const { id, target, moved } = dragging;
+  const { ids, target, moved } = dragging;
   // what it does is read off the list as it is, before anything of the drag is put away
   const does = drop && moved && dropChanges(target) ? (target.how === 'at' ? { ...target, place: dropPlace(target.index) } : target) : null;
   cancelAnimationFrame(dragging.frame);
@@ -1079,15 +1183,17 @@ function endDrag(drop) {
   for (const row of $('log-channels').querySelectorAll('.drop-into')) row.classList.remove('drop-into');
   if ($('drop-line')) $('drop-line').hidden = true;
   document.body.classList.remove('dragging-channel');
-  Object.assign(dragging, { id: null, row: null, moved: false, ghost: null, target: null, frame: 0, ended: moved ? performance.now() : dragging.ended });
+  Object.assign(dragging, { id: null, ids: [], label: '', row: null, moved: false, ghost: null, target: null, frame: 0,
+    ended: moved ? performance.now() : dragging.ended });
   if (!does) return;
-  const ticking = !logs.picked.includes(id);
-  if (does.how === 'hide') {
-    release(id);
-    logs.picked = logs.picked.filter((other) => other !== id);
-    colour();
-  } else if (does.how === 'into') place(id, { into: Number(does.row.dataset.id) });
-  else place(id, does.place);
+  // a channel, or a family dragged as one: all of it goes where it is dropped, in one strip
+  const ticking = ids.some((id) => !logs.picked.includes(id));
+  if (does.how === 'hide') hideAll(ids);
+  else if (does.how === 'into') for (const id of ids) place(id, { into: Number(does.row.dataset.id) });
+  else {
+    place(ids[0], does.place);
+    for (const id of ids.slice(1)) place(id, { into: ids[0] });
+  }
   remember();
   renderLogChannels();
   if (ticking || does.how === 'hide') fetchLogSeries(); else if (logs.whole) layout();
@@ -1149,7 +1255,14 @@ export function wireLogs() {
   $('log-title').addEventListener('dblclick', startRename);
   // the views: the list opens over the channels (nothing moves), and goes with a press elsewhere, Escape, or when
   // the channels are scrolled
-  $('log-channels').addEventListener('click', (event) => { if (event.target.closest('#log-views-open')) toggleViews(); });
+  $('log-channels').addEventListener('click', (event) => {
+    if (event.target.closest('#log-views-open')) { toggleViews(); return; }
+    const folding = event.target.closest('button[data-fold]');
+    if (!folding) return;
+    event.preventDefault();                            // (not a press on the row's tick)
+    if (!logs.unfolded.delete(folding.dataset.fold)) logs.unfolded.add(folding.dataset.fold);
+    renderLogChannels();
+  });
   $('log-channels').addEventListener('scroll', () => { if (!$('log-views').hidden) toggleViews(false); });
   window.addEventListener('resize', () => { if (!$('log-views').hidden) toggleViews(false); });
   $('log-views').addEventListener('click', (event) => {
@@ -1169,11 +1282,17 @@ export function wireLogs() {
   $('log-search').addEventListener('input', renderLogChannels);
   $('log-channels').addEventListener('change', (event) => {
     if (event.target.value === CUTS) logs.cutsOn = event.target.checked;
-    else {
+    else if (event.target.value === 'family') {
+      const ids = event.target.closest('label').dataset.ids.split(',').map(Number);
+      if (event.target.checked) showAll(ids); else hideAll(ids);
+    } else {
       const id = Number(event.target.value);
-      if (!event.target.checked) release(id);
-      logs.picked = event.target.checked ? [...logs.picked, id] : logs.picked.filter((other) => other !== id);
-      colour();
+      if (event.target.checked && logs.familyOf.has(id)) showAll([id]);       // into the strip its family is in, if one is
+      else {
+        if (!event.target.checked) release(id);
+        logs.picked = event.target.checked ? [...logs.picked, id] : logs.picked.filter((other) => other !== id);
+        colour();
+      }
     }
     remember();
     renderLogChannels();                               // what is shown goes to the top of the list, in its colour
@@ -1181,9 +1300,11 @@ export function wireLogs() {
   });
   // a row pressed and moved is dragged (see dropAt); a press that does not move ticks it, as a press does
   $('log-channels').addEventListener('mousedown', (event) => {
-    const row = event.target.closest('label[data-id]');
+    const row = event.target.closest('label[data-id], label[data-family]');
     if (event.button !== 0 || !row || row.dataset.id === CUTS || event.target.closest('button') || !logs.summary) return;
-    Object.assign(dragging, { id: Number(row.dataset.id), row, x: event.clientX, y: event.clientY, moved: false, target: null });
+    const ids = row.dataset.ids ? row.dataset.ids.split(',').map(Number) : [Number(row.dataset.id)];
+    Object.assign(dragging, { id: ids[0], ids, label: row.querySelector('.name').textContent, row, x: event.clientX, y: event.clientY,
+      moved: false, target: null });
   });
   window.addEventListener('mousemove', (event) => {
     if (dragging.id == null) return;

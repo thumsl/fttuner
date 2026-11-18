@@ -750,6 +750,13 @@ body.grabbing #strips canvas { cursor: grabbing !important; }
 }
 .checks .join:hover { background: var(--plane); color: var(--ink-1); }
 /* ⊕ shows with the pointer on its row (its room kept: nothing moves); ⊖ of one drawn in another's strip always */
+/* a family (each cylinder's, each bank's) as one row, ▸ to list each of them under it; ▾ folds them again */
+.checks label.member { margin-left: 12px; }
+.checks .fold {
+  flex: none; align-self: center; padding: 0 4px; border: 0; border-radius: 4px; background: none; font: inherit;
+  font-size: 13px; line-height: 16px; color: var(--ink-3); cursor: pointer;
+}
+.checks .fold:hover { background: var(--plane); color: var(--ink-1); }
 .checks .join[data-join] { opacity: 0; }
 .checks label:hover .join[data-join], .checks .join[data-join]:focus-visible { opacity: 1; }
 /* rows are dragged (logs.js: dropAt): nothing in the list moves meanwhile; the row dragged is faint, the row whose

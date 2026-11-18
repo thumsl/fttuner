@@ -527,6 +527,8 @@
 "Delete the view {name}": "Borrar la vista {name}",
 "Name of a new view": "Nombre de una nueva vista",
 "Save view": "Guardar",
+"Fold them into one row": "Juntarlos en una sola fila",
+"Show each of them": "Mostrar cada uno",
 "Draw it with {name}": "Dibujarlo con {name}",
 "Stop showing it": "Dejar de mostrarlo",
 "Move it here": "Moverlo aquí",
