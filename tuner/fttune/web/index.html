@@ -10,6 +10,17 @@
 </head>
 <body>
 <div class="busy" id="busy" hidden></div>
+<!-- over the page from the first paint until fttune answers, so that it is never seen empty first (connection.js) -->
+<div class="away" id="away">
+  <div class="away-card" role="dialog" hidden aria-modal="true" aria-labelledby="away-title" aria-describedby="away-lead">
+    <img class="away-mark" src="logo.svg" alt="" width="40" height="40">
+    <h1 id="away-title"></h1>
+    <p class="away-lead" id="away-lead"></p>
+    <ul class="away-ways" id="away-ways"></ul>
+    <p class="away-look" id="away-look"><span class="away-pulse" aria-hidden="true"></span><span id="away-where"></span></p>
+    <p class="away-port" id="away-port" hidden></p>
+  </div>
+</div>
 <header class="top">
   <div class="bar">
     <a class="brand" href="#tables" title="fttune" translate="no"><svg class="mark" aria-hidden="true" viewBox="0 0 24 24"><mask id="mark-cut"><rect width="24" height="24" fill="#fff"/><circle cx="15.875" cy="8.125" r="5.900" fill="#000"/></mask><g mask="url(#mark-cut)"><rect x="1.000" y="1.000" width="6.500" height="6.500" rx="1.50" fill="#5598e7"/><rect x="8.750" y="1.000" width="6.500" height="6.500" rx="1.50" fill="#2a78d6"/><rect x="16.500" y="1.000" width="6.500" height="6.500" rx="1.50" fill="#1e5fae"/><rect x="1.000" y="8.750" width="6.500" height="6.500" rx="1.50" fill="#7fb2ee"/><rect x="8.750" y="8.750" width="6.500" height="6.500" rx="1.50" fill="#5598e7"/><rect x="16.500" y="8.750" width="6.500" height="6.500" rx="1.50" fill="#2a78d6"/><rect x="1.000" y="16.500" width="6.500" height="6.500" rx="1.50" fill="#a9ccf5"/><rect x="8.750" y="16.500" width="6.500" height="6.500" rx="1.50" fill="#7fb2ee"/><rect x="16.500" y="16.500" width="6.500" height="6.500" rx="1.50" fill="#5598e7"/></g><circle cx="15.875" cy="8.125" r="3.500" fill="none" stroke="#eb6834" stroke-width="2.20"/></svg><span><span class="ft">ft</span>tune</span></a><!-- the name goes in a narrow window: see the style sheet -->
@@ -314,16 +325,6 @@
     <h2 id="sheet-title"></h2>
     <div id="sheet-body"></div>
     <div class="send-actions" id="sheet-actions"></div>
-  </div>
-</div>
-<div class="away" id="away" hidden>
-  <div class="away-card" role="dialog" aria-modal="true" aria-labelledby="away-title" aria-describedby="away-lead">
-    <img class="away-mark" src="logo.svg" alt="" width="40" height="40">
-    <h1 id="away-title"></h1>
-    <p class="away-lead" id="away-lead"></p>
-    <ul class="away-ways" id="away-ways"></ul>
-    <p class="away-look" id="away-look"><span class="away-pulse" aria-hidden="true"></span><span id="away-where"></span></p>
-    <p class="away-port" id="away-port" hidden></p>
   </div>
 </div>
 <div class="panel" id="agent-panel" role="dialog" aria-label="What an agent may do" hidden></div>

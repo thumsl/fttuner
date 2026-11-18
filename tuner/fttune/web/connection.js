@@ -92,10 +92,14 @@ function askReach() {
 }
 
 export function renderAway() {
-  const away = $('away');
-  const shown = app.down || (app.slow && !app.info);
+  // the layer lies over the page from the first paint (index.html) until fttune first answers, the card on it once
+  // fttune is late or gone: the page is never seen empty, nor sharp before it blurs
+  const away = $('away'), card = away.querySelector('.away-card');
+  const shown = app.down || !app.info;
   if (away.hidden !== !shown) away.hidden = !shown;
-  if (!shown) return;
+  const said = shown && (app.down || app.slow);
+  if (card.hidden !== !said) card.hidden = !said;
+  if (!said) return;
   askReach();
   const windows = /Win/.test(navigator.platform);
   const where = BACKEND ? BACKEND.replace(/^https?:\/\//, '') : window.location.host;
