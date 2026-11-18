@@ -33,7 +33,7 @@ export function buildTiles() {
   // then the rest, as FT Manager orders them.
   const first = info ? info.vitals : [], starred = prefs().favourites || [];
   const place = (channel) => (first.includes(channel.id) ? first.indexOf(channel.id) : starred.includes(channel.id) ? 1000 + starred.indexOf(channel.id) : 100000);
-  const shown = watched.filter((channel) => matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []))
+  const shown = watched.filter((channel) => matches(filter, [channel.label, channel.key, ...(channel.names || [])], channel.hidden ? ['extra'] : []))
     .sort((a, b) => place(a) - place(b) || a.group - b.group || a.order - b.order || a.id - b.id);
   const star = (channel) => (first.includes(channel.id) ? '' : `<button type="button" class="star${starred.includes(channel.id) ? ' on' : ''}" data-star="${channel.id}" ` +
     `aria-pressed="${starred.includes(channel.id)}" aria-label="${t('Keep {name} at the front', { name: esc(channel.label) })}" title="${
@@ -149,7 +149,7 @@ export function renderPicker() {
   const filter = $('picker-search').value.trim().toLowerCase();
   const standard = new Set(app.standard || []), watched = new Set(app.info.watching.map((channel) => channel.id));
   const rows = [...app.channels.values()]
-    .filter((channel) => matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []))
+    .filter((channel) => matches(filter, [channel.label, channel.key, ...(channel.names || [])], channel.hidden ? ['extra'] : []))
     .sort((a, b) => Number(standard.has(b.id)) - Number(standard.has(a.id)) || a.label.localeCompare(b.label));
   $('picker-list').innerHTML = rows.map((channel) => `<label title="${t('{key}, channel {id}', { key: esc(channel.key), id: channel.id })}">
     <input type="checkbox" value="${channel.id}"${watched.has(channel.id) ? ' checked' : ''}${standard.has(channel.id) ? ' disabled' : ''}>

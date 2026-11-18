@@ -10,6 +10,7 @@ import json
 import os
 import re
 
+from . import i18n
 from .i18n import lang, tr
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
@@ -193,6 +194,12 @@ class Channel:
         """What the channel is called, in the language of the request."""
         return tr(self._label)
 
+    @property
+    def names(self):
+        """What the channel is called in each language the page is said in, as FT Manager's program calls it (and
+        this project where it says nothing): not always alike, so that it is found by any of them."""
+        return list(dict.fromkeys([self._label] + [i18n.words(code).get(self._label, self._label) for code in i18n.LANGUAGES if code != "en"]))
+
     def value(self, raw):
         """The raw 16-bit number from the ECU, in this channel's unit."""
         if self.floor and raw < 0:
@@ -200,8 +207,8 @@ class Channel:
         return raw * self.factor
 
     def describe(self):
-        return {"id": self.id, "key": self.key, "label": self.label, "unit": self.unit, "decimals": self.decimals,
-                "min": self.minimum, "max": self.maximum, "group": self.group, "order": self.order,
+        return {"id": self.id, "key": self.key, "label": self.label, "names": self.names, "unit": self.unit,
+                "decimals": self.decimals, "min": self.minimum, "max": self.maximum, "group": self.group, "order": self.order,
                 "shown_by_default": self.shown_by_default, "hidden": self.hidden}
 
 

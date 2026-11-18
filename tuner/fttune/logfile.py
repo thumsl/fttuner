@@ -156,9 +156,9 @@ class Channel:
 
     def describe(self):
         values = self.values
-        answer = {"id": self.id, "label": self.label, "key": self.key, "unit": self.unit, "kind": self.kind,
-                  "every_ms": self.every_ms, "samples": len(values), "decimals": self.decimals, "shown": self.shown,
-                  "hidden": self.hidden}
+        answer = {"id": self.id, "label": self.label, "names": self._described.names if self._described else [self.label],
+                  "key": self.key, "unit": self.unit, "kind": self.kind, "every_ms": self.every_ms, "samples": len(values),
+                  "decimals": self.decimals, "shown": self.shown, "hidden": self.hidden}
         if len(values):
             answer.update(min=min(values), max=max(values))
         return answer

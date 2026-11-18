@@ -466,7 +466,7 @@ export function renderLogChannels() {
     return said ? `<button type="button" class="join" data-${apart ? 'apart' : 'join'}="${id}" aria-label="${esc(said)}" data-tip="${esc(said)}">${apart ? '⊖' : '⊕'}</button>` : '';
   };
   const wantedHere = summary.channels.filter((channel) => channel.samples && !picked.has(channel.id) &&
-    matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []));
+    matches(filter, [channel.label, channel.key, ...(channel.names || [])], channel.hidden ? ['extra'] : []));
   const measured = wantedHere.filter((channel) => channel.kind === 'analog'), flags = wantedHere.filter((channel) => channel.kind !== 'analog');
   const cut = summary.cuts.length;
   const cuts = `<label class="cuts-entry" data-id="${CUTS}"${logs.cutsOn ? ' data-shown="1"' : ''} data-tip="${esc(cut ? t('Everything that cut the engine, in one strip: what cut, how much and for how long')

@@ -2263,6 +2263,7 @@ class Session:
             things.append(finding.Thing("channel", channel.label,
                                         tr("live value") + (", " + channel.unit if channel.unit else "") + (tr(", extra") if channel.hidden else ""),
                                         "#live/%d" % channel.id, keys=[channel.key, str(channel.id)],
+                                        names=[name for name in channel.names if name != channel.label],
                                         place=[channel.unit] + (["extra", tr("extra")] if channel.hidden else []),
                                         worth=-25 if channel.hidden else 0))
         self._found[i18n.lang()] = (key, finding.Index(things))

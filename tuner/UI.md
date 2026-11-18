@@ -41,6 +41,9 @@ A change to the page keeps all of them.
 - Anything can be searched for: names, FT Manager's own names (InjFastDecayPulse, a setting's path, a
   channel's key), where things are, the views and the menu. The best dozen come first, a few of each kind;
   "Show all" adds the rest below without moving them. A word in a name counts more than one in the help.
+- A channel is found by its name in each of the three languages, as FT Manager's program says it, and by its key:
+  FT Manager's names are not alike from one language to another (the O2 target is "Sonda objetivo" in Spanish and
+  "Alvo do malha fechada" in Portuguese; "S Cil. 01" beside "Sonda cil 02"), so that "sonda" or "o2" finds them all.
 - What the view on show shows comes first, then a few of the rest: the Tables view's pages, tables and
   settings; Live data's live values; the Logs view's log files. The views and the menu rank among the view's own.
 

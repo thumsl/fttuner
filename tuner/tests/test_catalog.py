@@ -1,7 +1,8 @@
 """The catalogues of live channels and tables, generated from FT Manager's own code."""
+import os
 import unittest
 
-from fttune import catalog
+from fttune import catalog, finding, i18n
 
 
 class ChannelCatalogTest(unittest.TestCase):
@@ -53,6 +54,16 @@ class ChannelCatalogTest(unittest.TestCase):
         self.assertEqual(channels[1].unit, "bar")
         wet = next(c for c in channels.values() if c.key == "WetNitro1Index")
         self.assertEqual(wet.label, "Wet Nitro1")                       # FT Manager has no name for it: from its key
+
+    @unittest.skipUnless(os.path.exists(i18n.FUELTECH), "FT Manager's words were not read out here")
+    def test_a_channel_says_its_name_in_each_language_found_by_any(self):
+        # FT Manager's names differ from language to language: the O2 target is "sonda" in Spanish, not in Portuguese
+        target = catalog.channels(189)[151]
+        self.assertEqual(target.names, ["O2 Target", "Sonda objetivo", "Alvo do malha fechada"])
+        self.assertEqual(target.describe()["names"], target.names)
+        found = finding.Index([finding.Thing("channel", "Alvo do malha fechada", "live value", "#live/151",
+                                             names=[name for name in target.names if name != "Alvo do malha fechada"])])
+        self.assertEqual([result["title"] for result in found.rank("sonda")["results"]], ["Alvo do malha fechada"])
 
     def test_ft_managers_standard_set_of_broadcast_channels_is_known(self):
         self.assertEqual(catalog.STANDARD_BROADCAST[:4], [0, 1, 8, 24])
