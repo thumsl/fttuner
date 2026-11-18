@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import catalog, finding, i18n
+from . import catalog, computed, finding, i18n
 from .i18n import said, tr
 from .logfile import CUTS, EVERY, Shelf
 
@@ -78,8 +78,10 @@ def _handler(session, shelf, anyone=False):
                 return self._json({"error": tr("no such log")}, 404)
             except ValueError as exc:
                 return self._json({"error": said(exc)}, 422)
+            computed.attach(log, session.prefs.get("computed_channels"), session.prefs.get("power_estimate"))
             if path == "/api/log":
-                return self._json(dict(log.describe(), name=shelf.title(one("file"))))
+                return self._json(dict(log.describe(), name=shelf.title(one("file")), display=computed.display(log.tune),
+                                       estimate=computed.effective(log, session.prefs.get("power_estimate"))))
             try:
                 numbers = [CUTS if number.strip() == CUTS else int(number) for number in one("channels").split(",")
                            if number.strip()]
@@ -300,7 +302,8 @@ def _handler(session, shelf, anyone=False):
                 except ValueError as exc:
                     return self._json({"error": said(exc)}, 422)
                 return self._json(entry, 201)
-            if url.path.startswith("/api/autotune/") or url.path == "/api/logs/rename":
+            if url.path.startswith("/api/autotune/") or url.path in ("/api/logs/rename", "/api/log/formula", "/api/log/computed",
+                                                                     "/api/log/power"):
                 # only as JSON, as the changes below: a form on another web page cannot send that unasked
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                     return self._json({"error": tr("send JSON")}, 415)
@@ -319,6 +322,23 @@ def _handler(session, shelf, anyone=False):
                     return self._json({"error": said(exc)}, 422)
                 session.logbook.renamed(old, entry["file"])
                 return self._json(entry)
+            if url.path in ("/api/log/formula", "/api/log/computed", "/api/log/power"):
+                asked = body if isinstance(body, dict) else {}
+                try:
+                    if url.path == "/api/log/power":        # the estimate's settings: what is wrong is said, not left out
+                        settings = computed.clean_power(asked.get("changes"), session.prefs.get("power_estimate"), strict=True)
+                        return self._json(session.set_prefs({"power_estimate": settings})["power_estimate"])
+                    if url.path == "/api/log/computed":     # a person's channel added, changed or dropped
+                        kept = computed.change_custom(session.prefs.get("computed_channels"), asked.get("channel"), asked.get("drop"))
+                        return self._json(session.set_prefs({"computed_channels": kept})["computed_channels"])
+                    log = shelf.open(str(asked.get("file", "")))       # what a formula gives over a log
+                    computed.attach(log, session.prefs.get("computed_channels"), session.prefs.get("power_estimate"))
+                    before = asked.get("id")
+                    return self._json(computed.check(log, str(asked.get("formula", "")), int(before) if before is not None else None))
+                except KeyError:
+                    return self._json({"error": tr("no such log")}, 404)
+                except (ValueError, TypeError) as exc:
+                    return self._json({"error": said(exc)}, 422)
             if url.path.startswith("/api/autotune/"):
                 action = url.path[len("/api/autotune/"):]
                 try:

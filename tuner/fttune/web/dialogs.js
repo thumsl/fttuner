@@ -6,6 +6,7 @@ import { LANGUAGES, systemLanguage, t } from './i18n.js';
 import { refresh } from './connection.js';
 import { afterEdit, sendEdit, undoEdit } from './editing.js';
 import { howFar, notify, paintMenu, saveTune } from './menu.js';
+import { KINDS, unitSaid } from './units.js';
 
 const sheet = { kind: null, sure: false };
 // (said when shown, so that they are in the page's language)
@@ -38,6 +39,7 @@ export function repaintOpen() {
   describeChanged();                                      // (so that the list of changes has its units when it is opened)
   if (sheet.kind === 'changes') paintChanges();
   if (sheet.kind === 'prefs') paintPrefs();
+  if (sheet.kind === 'units') paintUnits();
   if (!$('agent-panel').hidden) paintAgent();
 }
 
@@ -147,6 +149,37 @@ function paintPrefs() {
     `<button class="primary" data-do="close" type="button">${t('Done')}</button>`);
 }
 
+// ---- units ---------------------------------------------------------------------------------------------
+
+// each kind of value a person may see in other units (units.js), as FT Manager offers them for the ECU's own screen
+const UNIT_KINDS = () => [['pressure', t('Pressure')], ['temperature', t('Temperature')], ['speed', t('Speed')], ['lambda', t('Lambda')],
+  ['power', t('Power')], ['torque', t('Torque')], ['fuel_flow', t('Fuel flow')], ['air_flow', t('Air flow')]];
+
+export function openUnits() {
+  paintUnits();
+}
+
+/** The units values are shown in, a kind on each line with one list, every list of one width: first what the ECU's own
+ *  screen shows (its tune's measurement units), then each unit FT Manager offers for it. */
+function paintUnits() {
+  const chosen = prefs().units || {}, display = app.info && app.info.display, known = Boolean(display && display.ecu);
+  const rows = UNIT_KINDS().map(([kind, name]) => {
+    const now = chosen[kind] || 'ecu', ecu = known ? display.ecu[kind] : null;
+    const options = [['ecu', ecu ? t('Same as the ECU ({unit})', { unit: unitSaid(ecu) }) : t('Same as the ECU')],
+      ...Object.keys(KINDS[kind].units).map((unit) => [unit, unitSaid(unit)])];
+    return `<label class="unit-row"><span>${esc(name)}</span><select data-units="${kind}">${options.map(([value, said]) =>
+      `<option value="${esc(value)}"${value === now ? ' selected' : ''}>${esc(said)}</option>`).join('')}</select></label>`;
+  }).join('');
+  showSheet('units', t('Units'),
+    `<p class="sheet-lead">${t('The live data, the logs, the top row and the dash show values in these. Tables and settings stay in the ECU’s own units.')}</p>` +
+    `<div class="unit-rows">${rows}</div>` +
+    `<p class="why">${known ? t('“Same as the ECU” is what its own screen shows, as its tune sets it. A log shows what the tune it holds sets.')
+      : t('No ECU is connected: until its settings are read, “Same as the ECU” shows values as the ECU keeps them. A log shows what the tune it holds sets.')}</p>`,
+    `<button class="primary" data-do="close" type="button">${t('Done')}</button>`);
+}
+
+const setUnit = (kind, value) => setPrefs({ units: { ...(prefs().units || {}), [kind]: value } });
+
 export async function setPrefs(changes) {
   try {
     await post('/api/prefs', changes);
@@ -212,8 +245,9 @@ export function wireDialogs() {
     }
   });
   $('sheet').addEventListener('change', (event) => {
-    const box = event.target.closest('input[data-pref]');
+    const box = event.target.closest('input[data-pref]'), list = event.target.closest('select[data-units]');
     if (box) setPrefs({ [box.dataset.pref]: box.checked });
+    if (list) setUnit(list.dataset.units, list.value);
   });
   $('agent-panel').addEventListener('click', async (event) => {
     const flip = event.target.closest('button[data-agent]');

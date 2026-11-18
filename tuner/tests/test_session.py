@@ -1,6 +1,7 @@
 """The application state behind the UI and the agent tools, and its HTTP interface."""
 import json
 import os
+import tempfile
 import time
 import unittest
 import urllib.parse
@@ -1150,7 +1151,7 @@ class NoSourceTest(unittest.TestCase):
 @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class HttpTest(unittest.TestCase):
     def setUp(self):
-        self.session = Session()
+        self.session = Session(ecu_logs=tempfile.mkdtemp())        # (not the logs read out of the owner's ECU)
         self.session.open_demo(SAMPLE)
         self.server = serve(self.session, port=0, shelf=Shelf(LOGS))
         self.addCleanup(self.session.close)
@@ -1256,7 +1257,7 @@ class HttpTest(unittest.TestCase):
         _, _, body = self.get("/api/search?q=idle+actuator")
         self.assertEqual(json.loads(body)["results"][0]["title"], "Idle actuator")
         _, _, body = self.get("/api/search?q=single+turbo")
-        self.assertIn(("log", TURBO_LOG), [(r["kind"], r["title"]) for r in json.loads(body)["results"]])
+        self.assertIn(("log", os.path.splitext(TURBO_LOG)[0]), [(r["kind"], r["title"]) for r in json.loads(body)["results"]])     # ".ftml" left out
 
     def test_feature_page_is_served(self):
         _, _, body = self.get("/api/feature?item=" + TRACTION)

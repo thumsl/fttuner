@@ -895,6 +895,12 @@ class App:
         High Temperature"), which is the alert that set it off where the ECU noted one. A cut that is the log's
         first reading and no more is left out: it is no cut of the engine.
         log_readings with the channel "cuts" gives every cut of a stretch as [from s, to s, cause, per cent].
+        Channels fttune works out from the recorded ones say so in ``computed`` ('ftmanager': FT Manager's math
+        channels, such as base fuel pressure (differential); 'fttune': lambda error and the power estimate; 'custom':
+        the owner's formula) and what each is in ``about``. The power estimate (crank and wheel power, crank torque,
+        air flow, power at best mixture and timing, what mixture and timing cost, best timing) is worked out from
+        fuel flow, lambda and ignition timing with the owner's settings: an estimate, never a measurement. Power is in
+        kW, torque in Nm and air flow in g/s, whatever units the page shows them in.
         """
         summary = self._log("/api/log?file=%s" % urllib.parse.quote(file), file)
         return {
@@ -903,8 +909,9 @@ class App:
             "starts_at_s": summary["start_s"], "ends_at_s": summary["end_s"], "duration_s": summary["duration_s"],
             "run": {"from_s": summary["run"][0], "to_s": summary["run"][1]},
             "cuts": summary.get("cuts", []),
-            "channels": [{"channel": c["id"], "name": c["label"], "unit": c["unit"], "kind": c["kind"],
-                          "every_ms": c["every_ms"], "samples": c["samples"], "min": c["min"], "max": c["max"]}
+            "channels": [dict({"channel": c["id"], "name": c["label"], "unit": c["unit"], "kind": c["kind"],
+                               "every_ms": c["every_ms"], "samples": c["samples"], "min": c["min"], "max": c["max"]},
+                              **({"computed": c["computed"], "about": c.get("formula") or c.get("about")} if c.get("computed") else {}))
                          for c in summary["channels"] if c["samples"]],
         }
 

@@ -7,6 +7,7 @@ import { setPrefs } from './dialogs.js';
 import { paintNumbers, refresh } from './connection.js';
 import { TAGS } from './tables.js';
 import { matches } from './search.js';
+import { shownAs } from './units.js';
 
 export function record(frame) {
   if (frame.age == null || frame.age > 0.5) return;       // nothing new arrived: do not draw it as if it had
@@ -41,7 +42,7 @@ export function buildTiles() {
   box.innerHTML = shown.map((channel) => `<div class="tile${starred.includes(channel.id) && !first.includes(channel.id) ? ' fav' : ''}" data-id="${channel.id}" title="${
     t('{key}, channel {id}', { key: esc(channel.key), id: channel.id })}">
     ${star(channel)}<div class="label">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</div>
-    <div class="value"><span class="number">–</span><span class="unit">${esc(channel.unit)}</span></div>
+    <div class="value"><span class="number">–</span><span class="unit">${esc(shownAs(channel.unit, info && info.display).unit)}</span></div>
     <div class="range">&nbsp;</div><canvas></canvas></div>`).join('');
   app.tiles = shown.map((channel, i) => {
     const node = box.children[i];
@@ -98,7 +99,8 @@ export function paintTiles(withSparks) {
   for (const tile of app.tiles) {
     const kept = app.history.get(String(tile.channel.id));
     if (kept) {
-      const low = fmt(kept.low, tile.channel.decimals), high = fmt(kept.high, tile.channel.decimals);
+      const view = shownAs(tile.channel.unit, app.info && app.info.display), decimals = view.decimals(tile.channel.decimals);
+      const low = fmt(view.value(kept.low), decimals), high = fmt(view.value(kept.high), decimals);
       const span = low === high ? '\u00a0' : t('{low} to {high}', { low, high });      // a value that never moved has no range worth showing
       if (span !== tile.span) { tile.span = span; tile.range.textContent = span; }
     }
@@ -153,7 +155,7 @@ export function renderPicker() {
     .sort((a, b) => Number(standard.has(b.id)) - Number(standard.has(a.id)) || a.label.localeCompare(b.label));
   $('picker-list').innerHTML = rows.map((channel) => `<label title="${t('{key}, channel {id}', { key: esc(channel.key), id: channel.id })}">
     <input type="checkbox" value="${channel.id}"${watched.has(channel.id) ? ' checked' : ''}${standard.has(channel.id) ? ' disabled' : ''}>
-    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span><span class="more">${standard.has(channel.id) ? t('always sent') : esc(channel.unit)}</span></label>`).join('') ||
+    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span><span class="more">${standard.has(channel.id) ? t('always sent') : esc(shownAs(channel.unit, app.info && app.info.display).unit)}</span></label>`).join('') ||
     `<p class="sub" style="padding:12px 8px">${t('No channel matches.')}</p>`;
 }
 

@@ -8,6 +8,7 @@ import { paintMenu } from './menu.js';
 import { buildTiles, renderDebug } from './live.js';
 import { route } from './app.js';
 import { refreshDash } from './dash.js';
+import { shownAs } from './units.js';
 
 export function liveIsFresh() {
   const frame = app.frame;
@@ -84,6 +85,9 @@ export async function refresh() {
     info.viewing && info.viewing.file].join('|');
   const watching = info.watching.map((channel) => channel.id).join(',');
   const changed = signature !== app.signature, rewatched = watching !== app.watching;
+  // the units values are shown in: a person's choice, or the ECU's own screen's (units.js)
+  const units = JSON.stringify([info.prefs && info.prefs.units, info.display]), reunit = units !== app.units;
+  app.units = units;
   app.info = info;
   app.revision = info.revision;           // what the live values say when someone else changed the unit's tune (app.js)
   app.signature = signature;
@@ -97,8 +101,9 @@ export async function refresh() {
     buildVitals();
     buildTableList();
     route();
-  }
-  if (changed || rewatched) buildTiles();
+  } else if (reunit) buildVitals();
+  if (changed || rewatched || reunit) buildTiles();
+  if (reunit) window.dispatchEvent(new CustomEvent('fttune-units'));
   paintMenu();
   $('tune-close').hidden = !info.viewing;
   renderConnection();
@@ -111,18 +116,20 @@ export async function refresh() {
 export function buildVitals() {
   const box = $('vitals');
   const info = app.info;
+  const unit = (channel) => shownAs(channel.unit, info.display).unit;        // in the units chosen (units.js)
   const shown = info.connected ? info.vitals.map((id) => app.channels.get(id)).filter(Boolean) : [];
   box.hidden = shown.length === 0;
   box.innerHTML = shown.map((channel) => `<div class="vital" title="${esc(channel.label)}">
     <div class="label">${esc(channel.label)}</div>
-    <div class="value"><span class="number">–</span><span class="unit">${esc(channel.unit)}</span></div></div>`).join('');
+    <div class="value"><span class="number">–</span><span class="unit">${esc(unit(channel))}</span></div></div>`).join('');
   app.vitals = shown.map((channel, i) => ({ channel, number: box.children[i].querySelector('.number'), text: '' }));
 }
 
 export function paintNumbers(items) {
-  const values = app.frame ? app.frame.values : {};
+  const values = app.frame ? app.frame.values : {}, display = app.info && app.info.display;
   for (const item of items) {
-    const text = fmt(values[item.channel.id], item.channel.decimals);
+    const view = shownAs(item.channel.unit, display);                        // in the units chosen (units.js)
+    const text = fmt(view.value(values[item.channel.id]), view.decimals(item.channel.decimals));
     if (text !== item.text) {
       item.text = text;
       item.number.textContent = text;

@@ -111,7 +111,20 @@ A change to the page keeps all of them.
 - The logs on the ECU and on this computer are two tabs over one list, so that the channels under it keep the
   room; the ECU's is greyed while there is none, and the tab chosen is remembered.
 - The channels ticked are listed first, in the order of their strips, whatever is looked for; a tick moves its row
-  there, and the rows under it stay where they are.
+  there, and the rows under it stay where they are. A row ticked or let go of keeps its place while the pointer is
+  on it (a channel is shown and hidden again to see what it does); it moves once the pointer leaves it, and the
+  row then under the pointer stays where it is.
+- Channels worked out from the log's are listed under *Computed*, after the cuts: FT Manager's math channels, the
+  power estimate and channels of one's own (✎ with the pointer on the row). Its heading holds *⚙ Estimate* (the
+  estimate's settings, a sheet laid out as autotune's), and so does each of the estimate's rows with the pointer on
+  it; its last row is *＋ New channel from a formula* (a sheet: name, unit, decimals, the formula, the log's channels
+  offered after `[` in a room of fixed height, and what it gives over the log, said as it is typed). Where a channel
+  worked out has no number, its line has a gap and the pointer's value is "–".
+- Values are shown in the units chosen in their own sheet (menu, *Units…*): a kind on each line, one list of one
+  width each, first *Same as the ECU* (what its own screen shows; a log follows its tune). Live data, logs, the top
+  row and the dash convert; tables and settings stay in the ECU's units.
+- An option or button that takes something from the ECU or the tune says so plainly: "Same as the ECU (bar)", "Same
+  as the tune (Ethanol)"; a box that may be left blank says what is used then ("Left blank, …"), never "Empty:".
 - A log's strips share the window's height: every ticked channel is in sight, nothing scrolls vertically, so
   the wheel over a strip only ever zooms. A line takes its strip's whole height: its name, unit and range lie over
   it, each on a little of the surface. With many ticked the strips are low and names say less. Never a strip out

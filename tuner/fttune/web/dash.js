@@ -13,14 +13,32 @@ import { liveIsFresh } from './connection.js';
 import { dash, FACE, KEYS } from './dash-kit.js';
 import { MODERN } from './dash-designs.js';
 import { CARS } from './dash-cars.js';
+import { shownAs } from './units.js';
 
 const DESIGNS = { ...MODERN, ...CARS };
+// what each value is written with on a gauge in the units the ECU keeps it in; FACE holds it in the units it is shown in
+const KEPT = Object.fromEntries(Object.entries(FACE).map(([name, face]) => [name, { unit: face.unit, lo: face.lo, hi: face.hi,
+  decimals: face.decimals, middle: face.middle, label: Object.getOwnPropertyDescriptor(face, 'label') }]));
+
+/** Put each gauge in the unit its value is shown in (units.js): its unit, range, decimals and middle. */
+function inUnits() {
+  dash.views = {};
+  dash.shown = {};                                      // (eased towards in the units they were in: begun again)
+  for (const [name, kept] of Object.entries(KEPT)) {
+    const view = shownAs(kept.unit, app.info && app.info.display);
+    dash.views[name] = view;
+    Object.assign(FACE[name], { unit: view.unit, lo: view.value(kept.lo), hi: view.value(kept.hi), decimals: view.decimals(kept.decimals) });
+    if (kept.middle !== undefined) FACE[name].middle = view.value(kept.middle);
+    if (name === 'lambda') Object.defineProperty(FACE[name], 'label', view.unit === 'AFR' ? { value: 'AFR', configurable: true, writable: true } : kept.label);
+  }
+}
 
 
 // ---- the dash itself -------------------------------------------------------------------------------
 
 /** Draw the chosen design afresh (when it is chosen, or when the tachometer's scale changes). */
 function build() {
+  inUnits();
   const back = $('dash-back'), face = $('dash-face'), drawn = DESIGNS[dash.design].build();
   back.innerHTML = typeof drawn === 'string' ? '' : drawn.back;         // a design may keep everything on the one sheet
   face.innerHTML = typeof drawn === 'string' ? drawn : drawn.face;
@@ -62,7 +80,7 @@ async function findScale() {
   dash.red = red;
   dash.top = Math.ceil((red + 400) / 1000) * 1000;
   dash.shift = kept >= 1000 && kept <= dash.top ? kept : Math.round(red * 0.95 / 100) * 100;
-  FACE.map.hi = boost;
+  KEPT.map.hi = boost;
   if (dash.on) build();
 }
 
@@ -78,8 +96,8 @@ function frame(now) {
   // each value is eased towards what the unit last said, so that hands and bars move and do not jump
   const shown = {};
   for (const [name, id] of Object.entries(dash.ids)) {
-    const target = values[id];
-    if (target === undefined) { delete dash.shown[name]; continue; }
+    if (values[id] === undefined) { delete dash.shown[name]; continue; }
+    const target = dash.views && dash.views[name] ? dash.views[name].value(values[id]) : values[id];
     const had = dash.shown[name];
     const quick = name === 'rpm' || name === 'tps' ? 22 : name === 'gear' ? 1000 : 9;
     dash.shown[name] = had === undefined ? target : had + (target - had) * (1 - Math.exp(-dt * quick));
@@ -164,6 +182,9 @@ export function wireDash() {
 /** The channel list or the tune changed under a dash that is on: look again at what is what. */
 export function refreshDash() {
   if (!dash.on) return;
+  const units = JSON.stringify([app.info && app.info.prefs && app.info.prefs.units, app.info && app.info.display]);
+  if (dash.units !== undefined && units !== dash.units) { dash.units = units; build(); }      // other units: the gauges again
+  dash.units = units;
   const before = dash.known;
   findChannels();
   if (dash.known !== before) findScale();

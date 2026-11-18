@@ -779,6 +779,28 @@ body.dragging-channel .checks label.drop-into { background: var(--wash); }
 .drag-ghost b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .drag-ghost span { opacity: 0.75; white-space: nowrap; }
 .checks .cuts-entry input:disabled + .name { color: var(--ink-3); }
+/* the channels worked out here (computed.py): their heading holds the settings of the power estimate and a new
+   channel's formula; a person's own channel has ✎ with the pointer on its row (its room kept: nothing moves) */
+.checks h3.computed { display: flex; align-items: center; gap: 6px; }
+.checks h3.computed > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-tools { display: inline-flex; flex: none; gap: 2px; margin-left: auto; }
+.list-tool {
+  flex: none; padding: 1px 6px; border: 0; border-radius: 5px; background: none; font: inherit;
+  font-size: 11px; font-weight: 600; color: var(--ink-3); cursor: pointer; white-space: nowrap;
+}
+.list-tool:hover { color: var(--ink-1); background: var(--wash); }
+.checks .edit {
+  flex: none; align-self: center; padding: 0 4px; border: 0; border-radius: 4px; background: none; font: inherit;
+  font-size: 12px; line-height: 16px; color: var(--ink-3); cursor: pointer; opacity: 0;
+}
+.checks label:hover .edit, .checks .edit:focus-visible { opacity: 1; }
+.checks .edit:hover { background: var(--plane); color: var(--ink-1); }
+/* a channel of one's own, written by a formula: the last row of the channels worked out */
+.checks .list-add {
+  display: block; width: 100%; margin: 2px 0 6px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; font: inherit;
+  color: var(--ink-3); text-align: left; cursor: pointer;
+}
+.checks .list-add:hover { background: var(--wash); color: var(--ink-1); }
 .log-nav { margin-right: 2px; }
 /* the part looked at, in words: room for the longest, so that the tools beside it never move */
 #log-range { display: inline-block; min-width: 9.5em; text-align: right; font-variant-numeric: tabular-nums; }
@@ -1037,6 +1059,17 @@ body.grabbing, body.grabbing .scope-plot canvas { cursor: grabbing !important; u
 .scope-seen { margin: 4px 0 0; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .spot-results button.unused .what { color: var(--ink-2); }
 .pref .seg { flex: none; flex-wrap: nowrap; }
+/* the units, a sheet of their own: a kind on each line, one list of one width for every kind */
+#sheet[data-kind="units"] .sheet-box { width: min(500px, 94vw); }
+.unit-rows { display: flex; flex-direction: column; margin: 2px 0 8px; padding: 2px 14px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); }
+.unit-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; cursor: pointer; }
+.unit-row + .unit-row { box-shadow: inset 0 1px 0 var(--line); }
+.unit-row > span { min-width: 0; color: var(--ink-1); font-weight: 600; }
+.unit-row select {
+  flex: none; width: 210px; padding: 4px 8px; border: 0; border-radius: 6px; background: var(--plane); box-shadow: inset 0 0 0 1px var(--axis);
+  font: inherit; font-weight: 600; color: var(--ink-1); cursor: pointer;
+}
+.unit-row select:focus-visible { box-shadow: inset 0 0 0 2px var(--series-1); outline: none; }
 .feature .row.own { flex: none; gap: 0; }
 .feature .row.own .what { display: none; }
 .feature .row.own .field { max-width: none; }
@@ -1217,4 +1250,44 @@ body.grabbing, body.grabbing .scope-plot canvas { cursor: grabbing !important; u
   .at-legend { flex: none; }
 }
 @media (max-width: 899px) { .at-blocks { grid-template-columns: minmax(0, 1fr); } }
+
+/* the settings of the power estimate, as autotune's are laid out; its fuel is a list as wide as a box with its unit */
+#sheet[data-kind="estimate"] .sheet-box { width: min(900px, 96vw); max-height: 96vh; }
+#sheet[data-kind="estimate"] .at-field .unit { width: 52px; }
+.at-field .at-choice {
+  width: 172px; padding: 3px 6px; border: 0; border-radius: 6px; background: var(--plane); box-shadow: inset 0 0 0 1px var(--axis);
+  font: inherit; font-weight: 600; color: var(--ink-1); text-overflow: ellipsis;
+}
+.sheet-box .est-facts { margin: -4px 0 8px; }
+
+/* a channel of one's own: its name, unit, decimals and formula, the log's channels offered as a name is typed between
+   brackets (six rows' room, kept whether there are any or not), and what it gives over the log on show */
+#sheet[data-kind="formula"] .sheet-box { width: min(640px, 94vw); }
+.formula { display: flex; flex-direction: column; gap: 8px; }
+.formula .f-row { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.formula .f-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.formula input, .formula textarea {
+  padding: 5px 8px; border: 0; border-radius: 6px; background: var(--plane); box-shadow: inset 0 0 0 1px var(--axis);
+  font: inherit; font-size: 13px; color: var(--ink-1); outline: none;
+}
+.formula textarea { resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.45; }
+.formula input:focus, .formula textarea:focus { box-shadow: inset 0 0 0 2px var(--series-1); }
+.formula .seg button { padding: 4px 11px; }
+.f-offer {
+  display: flex; flex-direction: column; gap: 1px; height: 152px; padding: 4px; border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--line); overflow: hidden;
+}
+.f-offer button {
+  display: flex; flex: none; align-items: baseline; gap: 8px; height: 23px; padding: 2px 8px; border: 0; border-radius: 5px;
+  background: none; font: inherit; font-size: 12px; color: var(--ink-1); text-align: left; cursor: pointer;
+}
+.f-offer button .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-offer button .more { color: var(--ink-3); font-size: 11px; }
+.f-offer button:hover, .f-offer button[aria-selected="true"] { background: var(--wash); }
+.f-offer p { margin: 6px 4px; font-size: 12px; }
+.sheet-box .f-said { height: 34px; margin: 0; overflow: hidden; color: var(--ink-2); font-size: 12px; line-height: 1.4; }
+.sheet-box .f-said[data-kind="bad"] { color: var(--critical); }
+.sheet-box .f-said[data-kind="warn"] { color: var(--ink-1); }
+.f-grow { flex: 1; }
+.ghost.f-drop { color: var(--critical); }
 @media (max-width: 639px) { .at-side { grid-template-columns: minmax(0, 1fr); } .at-legend-key { display: none; } }

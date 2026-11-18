@@ -6,7 +6,7 @@ user's own and stays out of the git repository.
 import json
 import os
 
-from . import autotune
+from . import autotune, computed
 
 DEFAULTS = {
     "show_off": False,          # list and find what is not in use in the tune on show, marked as off
@@ -17,6 +17,9 @@ DEFAULTS = {
     "log_views": [],            # channels of a log saved to be shown together again: [{"name", "channels", "joined", "cuts"}]
     "language": "auto",         # the page's language: en, es or pt; auto is the system's (the browser says which)
     "autotune": autotune.clean({}),     # autotune's settings (autotune.DEFAULTS), as last set
+    "computed_channels": [],    # a person's channels worked out by a formula from a log's: [{"id", "name", "unit", "formula", "decimals"}]
+    "power_estimate": dict(computed.POWER_DEFAULTS),    # the settings of the estimate of power from a log (computed.py)
+    "units": computed.clean_units({}),  # what the page shows each kind of value in: "ecu" (its own screen's) or a unit
 }
 _LEVELS = ("careful", "normal", "free")
 _LANGUAGES = ("auto", "en", "es", "pt")
@@ -83,6 +86,15 @@ class Prefs:
             elif name == "log_views":
                 if isinstance(value, list):
                     self.values[name] = _views(value)
+            elif name == "computed_channels":
+                if isinstance(value, list):
+                    self.values[name] = computed.clean_custom(value)
+            elif name == "power_estimate":
+                if isinstance(value, dict):
+                    self.values[name] = computed.clean_power(value, self.values[name])
+            elif name == "units":
+                if isinstance(value, dict):
+                    self.values[name] = computed.clean_units(value, self.values[name])
         if save and self.path:
             try:
                 with open(self.path + ".new", "w") as fh:

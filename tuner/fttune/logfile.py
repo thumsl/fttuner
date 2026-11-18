@@ -97,6 +97,8 @@ def _clock_time(raw):
 class Channel:
     """One recorded channel: what it is, how often it was sampled, and its readings."""
 
+    source = None                       # what worked it out (computed.py), for a channel the ECU did not record
+
     def __init__(self, number, kind, every_ms, values, shown, described):
         self.id, self.kind, self.every_ms, self.values, self.shown = number, kind, every_ms, values, shown
         self._described = described     # what is known of the channel (catalog.Channel), or None
@@ -450,7 +452,7 @@ class LogFile:
             "run": [round(self.run[0], 4), round(self.run[1], 4)],
             "tune": tune.name if tune is not None else None,
             "notes": self.notes, "from_ecu": self.from_ecu, "cuts": self.cut_summary(),
-            "channels_count": len(self.channels),
+            "channels_count": sum(1 for channel in self.channels if channel.source is None),      # those recorded
             "channels": [channel.describe() for channel in self.channels],
         }
 

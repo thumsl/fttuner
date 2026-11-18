@@ -12,10 +12,13 @@ import { matches } from './search.js';
 import { route } from './app.js';
 import { grip, gripCursor, wheelSays } from './timeline.js';
 import { hideTip } from './tips.js';
+import { shownAs } from './units.js';
 
 export const LOG_FIRST = [24, 0, 1, 231, 55, 25];      // shown first when a log has them: speed, throttle, pressure, lambda, advance, injection
 
 const CUTS = 'cuts';                   // the cut channels as one, where a channel's number goes
+const ESTIMATED = 70001;               // fttune's estimate of crank power (computed.py): where a log has it, it has the estimate
+const ESTIMATE_ROWS = [70001, 70002, 70003, 70004, 70005, 70007, 70008, 70009];        // the estimate's channels (not lambda error)
 const OVERVIEW = 24;                   // the strip of the whole log draws engine speed where the log has it
 const HANDFUL = 6;                     // no closer than this many readings of the fastest channel shown
 // a hue for each cause of a cut, in the order they first cut (several hues apart, not one ramp: UI.md): the warm ones
@@ -41,7 +44,8 @@ const RESTS = 1 / 3;                   // a channel at nought for this share of 
 export const logs = { list: null, folder: null, file: null, summary: null, picked: [], joined: new Set(), cutsOn: false, range: null,
   whole: null, detail: null, strips: [], hover: null, drag: null, asked: 0, finer: 0, timer: 0, frame: 0, opening: null,
   hues: new Map(), tight: false, tab: store.get('fttune-log-tab') === 'files' ? 'files' : 'ecu', ecuThere: false, ecuCount: 0,
-  families: new Map(), familyOf: new Map(), unfolded: new Set() };      // (unfolded: the families listed one by one)
+  families: new Map(), familyOf: new Map(), unfolded: new Set(), held: null };   // (unfolded: the families listed one by one;
+// held: the row ticked or let go of under the pointer, which keeps its place until the pointer leaves it)
 
 const channelOf = (id) => (logs.summary ? logs.summary.channels.find((channel) => channel.id === id) : null);
 
@@ -51,7 +55,7 @@ const viewNow = () => ({ channels: [...logs.picked], joined: logs.picked.filter(
   cuts: logs.cutsOn || !(logs.summary && logs.summary.cuts.length) });       // (a log where nothing cut leaves them as they were)
 
 /** The channels shown are what the next log opens with (those of them it has): kept in this browser. */
-function remember() {
+export function remember() {
   store.set('fttune-log-channels', JSON.stringify(viewNow()));
 }
 
@@ -148,7 +152,7 @@ function familyLabel(members) {
 function familiesOf(channels) {
   const by = new Map();
   for (const channel of channels) {
-    if (!channel.samples || !/\d/.test(channel.key)) continue;
+    if (!channel.samples || channel.computed || !/\d/.test(channel.key)) continue;
     const key = `${channel.key.replace(/\d+/g, '#')}|${channel.unit}|${channel.kind}`;
     if (!by.has(key)) by.set(key, []);
     by.get(key).push(channel);
@@ -336,7 +340,15 @@ function wanted(summary, picked, cutsOn) {
   return ids;
 }
 
-const byId = (answer) => new Map(answer.series.map((series) => [series.id, series]));
+/** The readings fetched, by channel, each in the unit it is shown in (units.js; ``display``: the log's summary's). */
+const byId = (answer, display) => new Map(answer.series.map((series) => [series.id, inUnits(series, display)]));
+
+function inUnits(series, display) {
+  const view = series.kind === CUTS ? null : shownAs(series.unit, display);
+  if (!view || view.unit === series.unit) return series;
+  const { value } = view;
+  return { ...series, unit: view.unit, values: series.values.map(value), min: value(series.min), max: value(series.max), mean: value(series.mean) };
+}
 
 /** Open a log under the layer; the one on show stays until this one can be shown, and stays if it is cancelled.
  *  ``again``: the same log read again in place (made again with another tune): the part looked at and the
@@ -369,7 +381,7 @@ export async function openLog(file, { again = false } = {}) {
     if (!again) showLoading({ what: t('Opening {name}…', { name }), doing: t('Reading its channels…'), cancel: () => controller.abort() });
     const ids = wanted(summary, picked, cutsOn);
     whole = ids.length ? { from: summary.start_s, to: summary.end_s,
-      series: byId(await seriesOf(file, ids, summary.start_s, summary.end_s, width() * 2, controller.signal)) } : null;
+      series: byId(await seriesOf(file, ids, summary.start_s, summary.end_s, width() * 2, controller.signal), summary.display) } : null;
   } catch (error) {
     if (logs.opening !== opening) return;               // another log was asked for meanwhile
     logs.opening = null;
@@ -529,21 +541,30 @@ function toggleViews(open = $('log-views').hidden) {
  *  strip sits under that one, with a button to have a strip of its own again. */
 export function renderLogChannels() {
   const summary = logs.summary;
+  logs.held = null;                                     // (drawn again: a row held under the pointer is in its place)
   if (!summary) { $('log-channels').innerHTML = ''; return; }
   const filter = $('log-search').value.trim().toLowerCase();
   const picked = new Set(logs.picked), known = new Map(summary.channels.map((channel) => [channel.id, channel]));
   const fold = (key, open) => `<button type="button" class="fold" data-fold="${esc(key)}" aria-expanded="${open}" ` +
     `data-tip="${esc(open ? t('Fold them into one row') : t('Show each of them'))}">${open ? '▾' : '▸'}</button>`;
+  const unitOf = (channel) => shownAs(channel.unit, summary.display).unit;
+  // what a row says of itself: a channel worked out here what it is made of, a recorded one its key and how often
+  const tipOf = (channel) => (channel.formula ? `${channel.label} = ${channel.formula}` : channel.computed ? channel.about || channel.label
+    : t('{key}, channel {id}, every {ms} ms', { key: channel.key, id: channel.id, ms: channel.every_ms }));
+  // a person's own channel is changed with ✎ on its row, the estimate's settings opened with ⚙ on any of its rows
+  const settings = t('The settings of the power estimate: fuel, compression ratio, BSFC, best timing and drivetrain loss');
+  const edit = (channel) => (channel.computed === 'custom' ? `<button type="button" class="edit" data-edit="${channel.id}" ` +
+    `aria-label="${esc(t('Change the channel {name}', { name: channel.label }))}" data-tip="${esc(t('Change the channel {name}', { name: channel.label }))}">✎</button>`
+    : ESTIMATE_ROWS.includes(channel.id) ? `<button type="button" class="edit" data-estimate="1" aria-label="${esc(settings)}" data-tip="${esc(settings)}">⚙</button>` : '');
   const row = (channel, { joined = false, member = false, tool = '', folds = null } = {}) => `<label data-id="${channel.id}"${picked.has(channel.id) ? ' data-shown="1"' : ''}${
-    joined || member ? ` class="${joined ? 'joined' : 'member'}"` : ''} title="${
-    t('{key}, channel {id}, every {ms} ms', { key: esc(channel.key), id: channel.id, ms: channel.every_ms })}">
+    joined || member ? ` class="${joined ? 'joined' : 'member'}"` : ''} data-tip="${esc(tipOf(channel))}">
     <input type="checkbox" value="${channel.id}"${picked.has(channel.id) ? ` checked style="accent-color:${lineToken(channel.id)}"` : ''}>
-    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span>${folds ? fold(folds, true) : ''}${tool}<span class="more">${esc(channel.unit)}</span></label>`;
+    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span>${folds ? fold(folds, true) : ''}${tool}${edit(channel)}<span class="more">${esc(unitOf(channel))}</span></label>`;
   // a family as one row: ticked, all of it is shown in one strip; ▸ lists each of them under it
   const familyRow = (key, ids, shown) => `<label class="family" data-family="${esc(key)}" data-ids="${ids.join(',')}"${shown ? ` data-id="${ids[0]}" data-shown="1"` : ''}>
     <input type="checkbox" value="family"${shown ? ` checked style="accent-color:${lineToken(ids[0])}"` : ''}>
     <span class="name">${esc(familyLabel(ids.map((id) => known.get(id))))}</span>${fold(key, logs.unfolded.has(key))}<span class="more">${
-    t('{count} channels', { count: ids.length })}${known.get(ids[0]).unit ? ` · ${esc(known.get(ids[0]).unit)}` : ''}</span></label>`;
+    t('{count} channels', { count: ids.length })}${unitOf(known.get(ids[0])) ? ` · ${esc(unitOf(known.get(ids[0])))}` : ''}</span></label>`;
   const listed = new Set();
   const list = (channels) => channels.flatMap((channel) => {
     if (listed.has(channel.id)) return [];
@@ -560,7 +581,18 @@ export function renderLogChannels() {
   };
   const wantedHere = summary.channels.filter((channel) => channel.samples && !picked.has(channel.id) &&
     matches(filter, [channel.label, channel.key, ...(channel.names || [])], channel.hidden ? ['extra'] : []));
-  const measured = wantedHere.filter((channel) => channel.kind === 'analog'), flags = wantedHere.filter((channel) => channel.kind !== 'analog');
+  const worked = wantedHere.filter((channel) => channel.computed);
+  const measured = wantedHere.filter((channel) => !channel.computed && channel.kind === 'analog');
+  const flags = wantedHere.filter((channel) => !channel.computed && channel.kind !== 'analog');
+  // the channels worked out here: the settings of the estimate of power (where the log has it) in their heading, and
+  // after them a channel of one's own to write
+  const estimating = summary.channels.some((channel) => channel.id === ESTIMATED && channel.samples);
+  const tools = estimating ? `<span class="list-tools"><button type="button" class="list-tool" data-estimate="1" data-tip="${esc(settings)}">⚙ ${
+    t('Estimate')}</button></span>` : '';
+  const add = `<button type="button" class="list-add" data-formula="new" data-tip="${esc(t('A channel of your own, worked out by a formula from the log’s channels'))}">＋ ${
+    t('New channel from a formula')}</button>`;
+  const workedPart = worked.length || !filter
+    ? `<h3 class="computed"><span>${t('Computed')} <span class="quiet">${worked.length || ''}</span></span>${tools}</h3>${list(worked).join('')}${filter ? '' : add}` : '';
   const cut = summary.cuts.length;
   const cuts = `<label class="cuts-entry" data-id="${CUTS}"${logs.cutsOn ? ' data-shown="1"' : ''} data-tip="${esc(cut ? t('Everything that cut the engine, in one strip: what cut, how much and for how long')
     : t('Nothing cut the engine during this log'))}"><input type="checkbox" value="${CUTS}" style="accent-color:${CUT_HUES[0]}"${logs.cutsOn ? ' checked' : ''}${cut ? '' : ' disabled'}>
@@ -570,7 +602,7 @@ export function renderLogChannels() {
     if (family && !logs.unfolded.has(family.key)) return [familyRow(family.key, present, true)];
     return present.map((id, place) => row(known.get(id), { joined: place > 0, tool: tool(id, place > 0), folds: family && place === 0 ? family.key : null }));
   })];
-  const rest = (!logs.cutsOn && matches(filter, [t('Cuts'), 'cuts'], []) ? cuts : '') +
+  const rest = (!logs.cutsOn && matches(filter, [t('Cuts'), 'cuts'], []) ? cuts : '') + workedPart +
     (measured.length ? `<h3>${t('Measured')} <span class="quiet">${measured.length}</span></h3>${list(measured).join('')}` : '') +
     (flags.length ? `<h3>${t('Switches and states')} <span class="quiet">${flags.length}</span></h3>${list(flags).join('')}` : '');
   // the heading of those shown is there even when none is (a channel is dragged up to it), with the views at its end
@@ -580,6 +612,29 @@ export function renderLogChannels() {
     `${t('Shown')} <span class="quiet">${shown.length || ''}</span></span>${opener}</h3>${shown.join('')}` +
     (rest || (filter ? `<p class="sub" style="padding:12px 8px">${t('No channel matches.')}</p>` : ''));
 }
+
+/** A row ticked or let go of under the pointer keeps its place, its tick in its colour, until the pointer leaves it
+ *  (settle): a channel can be shown and hidden again where it is, to see what it does. */
+function hold(row, box) {
+  const id = box.value === 'family' ? Number(row.dataset.ids.split(',')[0]) : box.value === CUTS ? CUTS : Number(box.value);
+  box.style.accentColor = !box.checked ? '' : id === CUTS ? CUT_HUES[0] : lineToken(id);
+  if (logs.held === row) return;
+  logs.held = row;
+  row.addEventListener('mouseleave', (event) => { if (logs.held === row) settle(event.clientX, event.clientY); }, { once: true });
+}
+
+/** The list drawn again once the row held was left: the row now under the pointer stays where it is on the screen. */
+function settle(x, y) {
+  const list = $('log-channels'), under = document.elementFromPoint(x, y);
+  const row = under && under.closest('#log-channels label'), key = row && keyOf(row), top = row ? row.getBoundingClientRect().top : 0;
+  renderLogChannels();
+  const again = key && rowOf(key);
+  if (again) list.scrollTop += again.getBoundingClientRect().top - top;
+}
+
+/** What a row of the list is, to find it again once the list is drawn anew. */
+const keyOf = (row) => (row.dataset.family ? `family ${row.dataset.family}` : `channel ${row.dataset.id}`);
+const rowOf = (key) => [...$('log-channels').querySelectorAll('label')].find((row) => keyOf(row) === key) || null;
 
 /** Fetch the whole log's readings of what is shown again (other channels ticked, another width), and draw them. */
 export async function fetchLogSeries() {
@@ -599,7 +654,7 @@ export async function fetchLogSeries() {
     return;
   }
   if (asked !== logs.asked) return;                    // a newer question is on its way
-  logs.whole = { from: summary.start_s, to: summary.end_s, series: byId(answer) };
+  logs.whole = { from: summary.start_s, to: summary.end_s, series: byId(answer, summary.display) };
   logs.detail = null;
   layout();
   finer();
@@ -626,7 +681,7 @@ async function finer() {
   const asked = logs.finer += 1, file = logs.file;
   try {
     const answer = await seriesOf(file, wanted(summary, logs.picked, logs.cutsOn), start, end, Math.min(5000, width() * 2 * (end - start) / span));
-    if (asked === logs.finer && file === logs.file) { logs.detail = { from: start, to: end, series: byId(answer) }; paint(); }
+    if (asked === logs.finer && file === logs.file) { logs.detail = { from: start, to: end, series: byId(answer, summary.display) }; paint(); }
   } catch { /* the whole log's readings stay */ }
 }
 
@@ -703,7 +758,7 @@ function hue(cause) {
 function layout() {
   if (!logs.whole) { logMessage(t('Tick a channel on the left to see it.')); return; }
   const shown = [...(logs.cutsOn ? [[CUTS]] : []), ...groups()].map((ids) => ids.filter((id) => logs.whole.series.has(id))).filter((ids) => ids.length);
-  const decimals = new Map(logs.summary.channels.map((channel) => [channel.id, channel.decimals]));
+  const decimals = new Map(logs.summary.channels.map((channel) => [channel.id, shownAs(channel.unit, logs.summary.display).decimals(channel.decimals)]));
   const scales = shown.map(scaleOf);
   $('strips').innerHTML = shown.map((ids, at) => {
     const id = ids[0], series = logs.whole.series.get(id), scale = scales[at];
@@ -927,19 +982,29 @@ export function drawStrips() {
         const y = level || stripY;
         const steps = series.kind !== 'analog';
         const [first, last] = within(series.seconds, from, to);
-        const line = new Path2D();
+        // a line for each run of readings: a channel worked out here has none where it says nothing (null), a gap
+        const line = new Path2D(), runs = [];
         for (let i = first; i <= last; i += 1) {
-          if (i === first) { line.moveTo(x(series.seconds[i]), y(series.values[i])); continue; }
+          const value = series.values[i], run = runs[runs.length - 1];
+          if (value == null) { if (run) run.open = false; continue; }
+          if (!run || !run.open) { line.moveTo(x(series.seconds[i]), y(value)); runs.push({ from: i, to: i, open: true }); continue; }
           if (steps) line.lineTo(x(series.seconds[i]), y(series.values[i - 1]));       // a switch holds its state until it changes
-          line.lineTo(x(series.seconds[i]), y(series.values[i]));
+          line.lineTo(x(series.seconds[i]), y(value));
+          run.to = i;
         }
         if (strip.fill && !flat) {
           // a channel resting at nought: what lies off it filled faintly in its colour, so that each stretch it acts
           // in stands out however low the strip is
-          const area = new Path2D(line);
-          area.lineTo(x(series.seconds[last]), y(0));
-          area.lineTo(x(series.seconds[first]), y(0));
-          area.closePath();
+          const area = new Path2D();
+          for (const run of runs) {
+            area.moveTo(x(series.seconds[run.from]), y(0));
+            for (let i = run.from; i <= run.to; i += 1) {
+              if (steps && i > run.from) area.lineTo(x(series.seconds[i]), y(series.values[i - 1]));
+              area.lineTo(x(series.seconds[i]), y(series.values[i]));
+            }
+            area.lineTo(x(series.seconds[run.to]), y(0));
+            area.closePath();
+          }
           ctx.save();
           ctx.globalAlpha = 0.24;
           ctx.fillStyle = mine;
@@ -951,22 +1016,23 @@ export function drawStrips() {
         ctx.lineJoin = ctx.lineCap = 'round';
         ctx.stroke(line);
         if (logs.hover != null && !logs.drag) {
-          const index = nearest(series.seconds, logs.hover);
+          const index = nearest(series.seconds, logs.hover), value = series.values[index];
+          if (value == null) { said.push([id, '–', series.unit, null]); continue; }          // nothing to say there
           ctx.beginPath();
-          ctx.arc(x(series.seconds[index]), y(series.values[index]), height < 40 ? 3 : 4, 0, Math.PI * 2);
+          ctx.arc(x(series.seconds[index]), y(value), height < 40 ? 3 : 4, 0, Math.PI * 2);
           ctx.fillStyle = mine;
           ctx.fill();
           ctx.strokeStyle = colours.surface;
           ctx.lineWidth = 2;
           ctx.stroke();
-          said.push([id, fmt(series.values[index], strip.decimals.get(id)), series.unit, series.values[index]]);
+          said.push([id, fmt(value, strip.decimals.get(id)), series.unit, value]);
         }
       }
       // the value of each of its channels there; several each in its colour, the unit said once
       if (said.length === 1) strip.now.textContent = withUnit(said[0][1], said[0][2]);
-      else if (said.length > 4 && !strip.own) {
+      else if (said.length > 4 && !strip.own && said.some((one) => one[3] != null)) {
         // many of one kind (each cylinder's): how far apart they are, the lowest and the highest, each in its colour
-        const order = [...said].sort((a, b) => a[3] - b[3]), [low, high] = [order[0], order[order.length - 1]];
+        const order = said.filter((one) => one[3] != null).sort((a, b) => a[3] - b[3]), [low, high] = [order[0], order[order.length - 1]];
         strip.now.innerHTML = `<b style="color:${lineToken(low[0])}">${esc(low[1])}</b> … <b style="color:${lineToken(high[0])}">${esc(high[1])}</b>` +
           `${low[2] ? ` <span class="unit">${esc(low[2])}</span>` : ''}`;
       }
@@ -1280,37 +1346,42 @@ export function wireLogs() {
     if (!$('log-views').hidden && !event.target.closest('#log-views, #log-views-open')) toggleViews(false);
   });
   $('log-search').addEventListener('input', renderLogChannels);
+  window.addEventListener('fttune-units', () => { if (logs.summary) { renderLogChannels(); fetchLogSeries(); } });
   $('log-channels').addEventListener('change', (event) => {
-    if (event.target.value === CUTS) logs.cutsOn = event.target.checked;
-    else if (event.target.value === 'family') {
-      const ids = event.target.closest('label').dataset.ids.split(',').map(Number);
-      if (event.target.checked) showAll(ids); else hideAll(ids);
+    const box = event.target, row = box.closest('label');
+    if (box.value === CUTS) logs.cutsOn = box.checked;
+    else if (box.value === 'family') {
+      const ids = row.dataset.ids.split(',').map(Number);
+      if (box.checked) showAll(ids); else hideAll(ids);
     } else {
-      const id = Number(event.target.value);
-      if (event.target.checked && logs.familyOf.has(id)) showAll([id]);       // into the strip its family is in, if one is
+      const id = Number(box.value);
+      if (box.checked && logs.familyOf.has(id)) showAll([id]);       // into the strip its family is in, if one is
       else {
-        if (!event.target.checked) release(id);
-        logs.picked = event.target.checked ? [...logs.picked, id] : logs.picked.filter((other) => other !== id);
+        if (!box.checked) release(id);
+        logs.picked = box.checked ? [...logs.picked, id] : logs.picked.filter((other) => other !== id);
         colour();
       }
     }
     remember();
-    renderLogChannels();                               // what is shown goes to the top of the list, in its colour
     fetchLogSeries();
+    // what is shown goes to the top of the list, in its colour: once the pointer has left its row, so that it can be
+    // ticked and let go of again where it is; from the keyboard at once
+    if (row && row.matches(':hover')) hold(row, box); else renderLogChannels();
   });
   // a row pressed and moved is dragged (see dropAt); a press that does not move ticks it, as a press does
   $('log-channels').addEventListener('mousedown', (event) => {
     const row = event.target.closest('label[data-id], label[data-family]');
     if (event.button !== 0 || !row || row.dataset.id === CUTS || event.target.closest('button') || !logs.summary) return;
     const ids = row.dataset.ids ? row.dataset.ids.split(',').map(Number) : [Number(row.dataset.id)];
-    Object.assign(dragging, { id: ids[0], ids, label: row.querySelector('.name').textContent, row, x: event.clientX, y: event.clientY,
-      moved: false, target: null });
+    Object.assign(dragging, { id: ids[0], ids, label: row.querySelector('.name').textContent, row, key: keyOf(row), x: event.clientX,
+      y: event.clientY, moved: false, target: null });
   });
   window.addEventListener('mousemove', (event) => {
     if (dragging.id == null) return;
     if (!dragging.moved) {
       if (Math.hypot(event.clientX - dragging.x, event.clientY - dragging.y) < DRAG_FROM) return;
       dragging.moved = true;
+      if (logs.held) { renderLogChannels(); dragging.row = rowOf(dragging.key) || dragging.row; }   // a row just ticked goes to its place first
       dragging.ghost = document.createElement('div');
       dragging.ghost.className = 'drag-ghost';
       document.body.append(dragging.ghost);

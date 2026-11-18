@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-from . import autotune, catalog, demo, edit, features, finding, i18n, layout, mapfile, onunit, screens, sending
+from . import autotune, catalog, computed, demo, edit, features, finding, i18n, layout, mapfile, onunit, screens, sending
 from . import prefs as prefs_module
 from . import scope as scope_module
 from . import tables as tables_module
@@ -97,7 +97,7 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 12                               # what the page needs of this program: it says so when it is given less
+PAGE = 14                               # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
@@ -2133,6 +2133,8 @@ class Session:
                 "standard": sorted(i for i in catalog.STANDARD_BROADCAST if i in channels),
                 "vitals": [by_key[key] for key in catalog.VITALS if key in by_key],
                 "autotune": self._autotune_brief(),
+                # the units the ECU's own screen shows its values in, and its fuel: what the page converts values with
+                "display": computed.display(self.unit_tune or self.tune or tune),
             }
             if self.status is not None:
                 s = self.status

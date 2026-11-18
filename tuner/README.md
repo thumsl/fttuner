@@ -93,7 +93,12 @@ among them.
   computer*; with an ECU connected, the tab *ECU* lists the logs in its own memory (see
   [below](#reading-the-logs-an-ecu-keeps)). A log is renamed with ✎ beside its name, F2 or a double-click: its
   file is renamed. A log opens whole, with its channels stacked over one time axis, each in its own colour, the
-  ticked ones listed first. Every ticked channel stays in view. Drag a channel in the list to move its strip,
+  ticked ones listed first: a row ticked keeps its place while the pointer is on it, so that a channel can be
+  shown and hidden again where it is, and goes up once the pointer leaves it. Every ticked channel stays in view.
+  Under **Computed** are channels worked out from the log's (see [below](#computed-channels-and-the-power-estimate)):
+  FT Manager's math channels, the power estimate (*⚙ Estimate* in that heading, or ⚙ on any of its rows: fuel,
+  compression ratio, BSFC, best timing, drivetrain loss) and channels of your own (*＋ A channel of your own*, the
+  section's last row, *＋ New channel from a formula*). Drag a channel in the list to move its strip,
   onto another channel to draw both in one strip (one scale where they share a unit, each its own where not), up
   among those shown to show it, out of them to stop; ⊕ draws it in the strip of its kind (each cylinder's EGT,
   spark, injection). A channel resting at 0 (a correction) is filled where it is off 0. *Views* keeps the
@@ -111,6 +116,15 @@ among them.
   point.
 - **Preferences** (kept in `prefs.json`): list and change what is off, let an agent change the tune whenever
   an ECU is connected, the agent's step size, starred live values, and the language.
+- **Units** (menu, *Units…*; also from the power estimate's settings): pressure (bar, psi, kPa), temperature (°C, °F), speed (km/h, mph), lambda (λ, or AFR
+  with the fuel's stoichiometric ratio), power (kW, PS/cv, hp), torque (Nm, kgf·m, lb·ft), fuel flow (L/min, L/h,
+  GPM, GPH, cc/min, lb/h; volumes by the fuel's density, or the tune's own where it sets one) and air flow (g/s,
+  lb/min), FT Manager's choices for the ECU's screen, each a list of one width. Each is *Same as the ECU* until
+  you choose: what the ECU's own screen is set to (its tune's measurement units); a log follows the tune it holds.
+  With no ECU, or before its settings are read, that is not known, and values are shown as the ECU keeps them.
+  Live data, logs, the top row and the dash show values in them;
+  tables, settings, what is sent to the ECU and the agent tools stay in the ECU's units (bar, °C, km/h, λ,
+  lb/h; the estimate's kW, Nm and g/s).
 
 ## Writing to an ECU
 
@@ -285,6 +299,84 @@ nor starts or stops a recording.
   written to disk. A log recorded on a password-locked tune cannot be read. fttune does not look at the ECU's
   own password.
 
+## Computed channels and the power estimate
+
+Beside what the ECU recorded, a log offers channels worked out from it (`fttune/computed.py`), listed under
+**Computed** and seen by the agent tools too. They are worked out when a log is opened, and again when their
+settings change. Where one has no number (lambda not read, a division by 0), its line has a gap.
+
+- **FT Manager's math channels**, worked out as its own code does (`DataloggerFile.Create_*_MathChannel`), with
+  its numbers and names: *Base fuel pressure (differential)*, fuel pressure less MAP on MAP's clock (both are
+  relative to the atmosphere); *Fuel Flow Total*, banks A and B; *EGT average*, readings of 3,276.7 °C and up
+  left out; *Speed difference*, traction less reference wheel; *Distance*, from the wheel speed, 0 at the log's
+  zero. Each where the log has what it is made of and did not record it itself.
+- **Lambda error**: (λ / target − 1) × 100 %; above 0 is lean.
+- **Channels of your own**: *＋ New channel from a formula*, the last row under Computed. A channel is written between brackets by its name in any language or its
+  key: `[Fuel pressure] - [MAP]`, `max([EGT Cyl #01], [EGT Cyl #02]) - min([EGT Cyl #01], [EGT Cyl #02])`. Then
+  `+ - * / ^`, round brackets, comparisons and `and` `or` `not` (1 or 0), `abs min max avg sqrt log exp round`
+  and `if(condition, then, else)`. A formula may use the computed channels listed before it. The log's channels
+  are offered as a name is typed after `[`, and what the formula gives over the log on show is said as it is
+  typed. It is worked out on the clock of its fastest channel; the others are read in between on the straight
+  line from one reading to the next (a switch holds its reading). A formula is read by our own parser (Python's
+  `ast`: numbers, channels, signs and those functions, nothing else), never run as code. Kept in `prefs.json`;
+  ✎ on its row changes or deletes one.
+
+### The power estimate
+
+Eight channels: *Estimated crank power*, *Estimated wheel power*, *Estimated crank torque*, *Crank power at best
+mixture and timing* (what the same air would make with both at their best: the gap to crank power is what they
+cost), *Estimated air flow*, *Power lost to mixture*, *Power lost to timing* and *Best timing* (the timing the
+estimate takes as best; dragged onto *Ignition timing*, the two share a strip). Each reading:
+
+1. **Fuel**: the ECU's own fuel flow (lb/h; `FuelFlowBankA/B`, or `FlowBankA/B` in older logs; else the bank's
+   total injector flow in the tune times its duty cycle), less the share of each pulse that is the injectors'
+   dead time: × (pulse − dead time) / pulse, with the tune's *Primary injectors deadtime*. The ECU's fuel flow
+   counts the whole pulse: in a log of the FT550 it follows total flow × duty cycle at every load.
+2. **Air**: fuel × stoichiometric ratio × λ (the wideband: *O2 Closed Loop*, else *O2 General*; outside 0.5 to
+   1.6 it measures nothing, and the estimate has a gap). This is the air the engine took in, boost, cams, VTEC
+   and volumetric efficiency all in it, as far as the injector flow and dead time in the tune are right.
+3. **Power** = fuel × (λ / λ_best) / BSFC × mixture(λ) × timing(Δθ), in hp.
+   - fuel × λ / λ_best is the fuel this air takes at the best-power mixture: fuel the air cannot burn makes no
+     power. At λ_best and best timing this is FuelTech's own estimate, fuel flow / BSFC (FT Manager's help for
+     the engine setup), with the dead time left out.
+   - mixture(λ): 1 at λ_best; richer, 1 − 1.33 (λ_best − λ)², 3 % less at 0.15 richer; leaner, down to 3.5 %
+     less at λ 1; leaner still, as λ^−0.85 (fuel-limited). The usual shape of power against mixture at full
+     throttle: most power about 10 to 15 % rich of stoichiometric, a flat top, a steeper fall lean.
+   - timing(Δθ), Δθ = best timing − ignition timing: 1 − 0.0004 Δθ², 4 % less at 10° and 16 % at 20°. Torque
+     models take torque as a quadratic of the timing about its best (MBT). Timing past the best costs nothing
+     here: the best is a setting, and past it lies knock, which the estimate cannot see.
+   - best timing = (the setting at full load − its drop per bar × boost) × (0.7 + 0.3 × min(1, (rpm − 1000) /
+     3000)): less with boost, and less below 4,000 rpm, where the burn takes fewer crank degrees.
+4. **BSFC**, when none is set: 1 / (η × heating value × λ_best), with η = 0.62 × (1 − CR^−0.3), the Otto
+   cycle's efficiency at γ 1.3 times the share a real engine at full load keeps (heat lost to the walls, the
+   burn's length, friction and pumping). At compression 9.5, η is 30 %: E100 0.88 lb/hp·h, E85 0.79, gasoline
+   0.51, methanol 1.25. FT Manager's help gives 0.80 to 0.95 for ethanol in a turbocharged engine and 0.40 to
+   0.50 for gasoline in an aspirated one, at the mixtures they run. A BSFC from a dyno run is the one setting
+   that scales everything.
+5. **Torque** = power / (2π × rpm / 60). **Wheel power** = crank power × (1 − drivetrain loss). They are kept in
+   kW and Nm (as FuelTech's own *Estimated power* and *Estimated torque* are), air flow in g/s, and shown in the
+   units chosen (see *Units* above).
+
+The fuels are FT Manager's (`Config/FuelType`, the tune's by default), with E85: stoichiometric ratio, heating
+value (MJ/kg), λ_best, best timing at full load and its drop per bar: gasoline 14.7, 43.4, 0.88, 30°, 6°;
+race gasoline 14.6, 43.0, 0.88, 30°, 6°; E85 9.8, 29.2, 0.84, 32°, 6°; ethanol 9.0, 26.8, 0.82, 32°, 6°;
+methanol 6.45, 19.9, 0.78, 34°, 6°. Per kilogram of air each releases about 3 MJ, so what the estimate rests on
+is the air. At best mixture and timing it gives about 9 crank hp per lb/min of air, close to the turbo makers'
+rule of 10 to 11.
+
+Not in it, because a log does not say: knock, the wideband's delay (a fast change of load lags), injector flow at
+another fuel pressure than its rating, a dead time moving with the battery's voltage, friction growing with rpm
+(it is in the BSFC as one figure), exhaust back pressure. It has not been held against a dyno: the BSFC is
+where a dyno's figure goes.
+
+Sources: J. B. Heywood, *Internal Combustion Engine Fundamentals* (1988): efficiency against compression ratio
+and mixture, MBT timing. L. Eriksson, L. Nielsen, *Modeling and Control of Engines and Drivelines* (2014), §7.9,
+and J. Park, S. Choi, "Engine indicated torque estimation of a naturally aspired gasoline engine", *IJAT*
+(2019), eq. 1 to 4: torque from fuel, heating value, efficiency and engine speed; fuel from air and lambda. R.
+Stone, *Introduction to Internal Combustion Engines*: the maximum of power against mixture is flat. Garrett
+Motion, "How to select a turbo, part 2": W_a = HP × A/F × BSFC / 60, 10 to 11 hp per lb/min. US patent
+11,085,378: torque as a quadratic of ignition timing about MBT. FT Manager's help for its BSFC.
+
 ## For agents
 
 `bin/fttune-mcp` is an MCP server (stdio) that questions the running app; setup is in
@@ -293,7 +385,8 @@ nor starts or stops a recording.
 - **Read**: `status`, `search`, `list_tables`, `read_table`, `list_pages`, `read_page` (the tune as FT Manager's
   screens group it, with what is in use and what is off), `list_features`, `read_feature`, `find_settings`
   (`fresh` re-reads the ECU), `live_values`, `sample_live`, `list_channels`, `watch_channels`, `list_logs`,
-  `read_log` (with `cuts`), `log_readings`, `list_ecu_logs`, `fetch_ecu_log`, `edit_status`.
+  `read_log` (with `cuts`, and the channels worked out from the log: `computed` and `about` say what each is),
+  `log_readings`, `list_ecu_logs`, `fetch_ecu_log`, `edit_status`.
 - **Auto-tune**: an [Autotune](#autotune) run through `autotune_status` (where it stands, its proposals, why it
   stopped), `autotune_start`, `autotune_configure`, `autotune_apply`, `autotune_put_back` (these need the agent
   switched on, like the change tools) and `autotune_stop` (stops any run, and never waits for a host's question).
@@ -434,6 +527,7 @@ fttune/logmemory.py             the logs in an ECU's memory
 fttune/demo.py, demolog.py      the simulated ECU and its log memory
 fttune/session.py, server.py    what is open; the local web server and its JSON API
 fttune/nrbf.py, logfile.py      .NET binary format; FT Manager log files and their cuts
+fttune/computed.py              channels worked out from a log's: FT Manager's math, the power estimate, formulas
 fttune/scope.py                 the ECU's oscilloscope
 fttune/agent.py, mcp_server.py  the agent tools
 fttune/prefs.py                 preferences (prefs.json)
@@ -445,7 +539,7 @@ journal/, backups/, logs/, notes/   written while running, per ECU (not in git)
 
 The page's modules: `app.js` (start, routing, the live loop), `core.js`, `i18n.js`, `connection.js`,
 `tables.js`, `pages.js`, `editing.js`, `charts.js`, `dialogs.js`, `menu.js`, `sending.js`, `live.js`,
-`autotune.js`, `logs.js`, `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`,
+`autotune.js`, `logs.js`, `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`,
 `tips.js`, and for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on
 two layers, the static one behind the moving one, so a frame redraws only needles and digits.
 
