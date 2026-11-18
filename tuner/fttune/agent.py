@@ -846,8 +846,10 @@ class App:
 
     def autotune_apply(self):
         """Write the corrections autotune proposes now (in "propose" mode it works them out and writes nothing until
-        this is called) to the ECU's working memory: the engine runs on them at once. Same switch and limits as
-        autotune_start; refused while a run a person started is running. Look at the engine's values afterwards."""
+        this is called) to the ECU's working memory: the engine runs on them at once. A run whose changes the ECU
+        lost (switched off or restarted before a save) proposes them again once the ECU is back, and this writes
+        them too. Same switch and limits as autotune_start; refused while a run a person started is running. Look
+        at the engine's values afterwards."""
         return self._autotune(self._ask("/api/agent/autotune/apply", {}))
 
     def autotune_put_back(self):

@@ -295,6 +295,52 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual((cells["seen"][3][2], cells["error"][3][2]), (0.0, None))
         self.assertEqual(tuner.restore(), {})
 
+    def test_what_the_ecu_lost_is_proposed_again_and_written_when_asked(self):
+        plant = Plant(need=table_of(lambda r, c: START[r][c] * 1.10))
+        tuner = tuner_for(plant, settings())
+        t, writes = run(tuner, plant, 30)
+        ran = [list(line) for line in plant.table]
+        changed = {(r, c) for r, line in enumerate(ran) for c, value in enumerate(line) if value != START[r][c]}
+        self.assertTrue(writes and changed)
+        back = [list(line) for line in START]                       # switched off before a save: as at the start...
+        back[0][0] = 9.999                                          # ...but for a cell someone changed meanwhile
+        lost = tuner.came_back(back)
+        self.assertEqual(set(lost), changed - {(0, 0)})
+        found = tuner.snapshot(t)
+        self.assertEqual(found["cells"]["now"], back)
+        self.assertEqual({cell: found["cells"]["proposed"][cell[0]][cell[1]] for cell in lost},
+                         {cell: ran[cell[0]][cell[1]] for cell in lost})
+        self.assertEqual((found["cells"]["base"][0][0], found["cells"]["proposed"][0][0]), (9.999, None))
+        self.assertEqual((found["stats"]["changed"], found["stats"]["proposed"]), (0, len(lost)))
+        self.assertEqual(tuner.restore(), {})                       # the ECU holds what the run began with
+        due = tuner.plan(t, force=True)
+        self.assertEqual(due, {cell: ran[cell[0]][cell[1]] for cell in lost})
+        tuner.wrote(t, due)
+        found = tuner.snapshot(t)
+        self.assertEqual((found["stats"]["changed"], found["stats"]["proposed"]), (len(lost), 0))
+        self.assertEqual(found["log"][0]["kind"], "again")
+        tuner.came_back(back)                                       # lost once more, and this time put back
+        tuner.wrote(t, {}, back=True)
+        found = tuner.snapshot(t)
+        self.assertEqual((found["stats"]["proposed"], found["stats"]["writes"]), (0, len(writes) + 1))
+
+    def test_a_run_taken_up_from_its_record_is_the_run_it_was(self):
+        import json
+        plant = Plant(need=table_of(lambda r, c: START[r][c] * 1.10))
+        tuner = tuner_for(plant, settings())
+        t, _ = run(tuner, plant, 30)
+        tuner.came_back(START)                                      # with something proposed again, too
+        kept = json.loads(json.dumps(tuner.record(t)))
+        again = autotune.Tuner.taken_up(kept, settings(), t + 100.0)
+        before, after = tuner.snapshot(t), again.snapshot(t + 100.0)
+        settled = lambda grid: [[flags & ~autotune.SETTLING for flags in line] for line in grid]
+        for name in ("base", "now", "kind", "proposed", "error", "seen", "age"):
+            self.assertEqual(after["cells"][name], before["cells"][name], name)
+        self.assertEqual(settled(after["cells"]["flags"]), settled(before["cells"]["flags"]))
+        self.assertEqual(after["stats"], before["stats"])
+        self.assertEqual(after["log"], before["log"])
+        self.assertEqual(after["seconds"], before["seconds"])
+
     def test_a_cell_at_or_under_the_dead_time_still_moves_and_never_goes_negative(self):
         for value, factor in ((1.05, 1.10), (0.80, 1.10), (1.05, 0.75), (0.80, 0.75)):
             with self.subTest(value=value, factor=factor):
@@ -557,6 +603,56 @@ class SessionTest(unittest.TestCase):
         self.assertEqual((back["state"], back["stats"]["changed"]), ("stopped", 0))
         self.assertEqual(self.session.table(42, fresh=True)["cells"], self.original())
         self.assertEqual(back["log"][0]["kind"], "back")
+
+    def test_what_the_ecu_lost_while_it_was_away_is_proposed_again_and_applied(self):
+        device = self.simulated()
+        self.session.autotune_start(FAST)
+        self.changing()
+        self.session.autotune_stop()
+        ran = self.session.autotune_state()["cells"]["now"]
+        device.silent = True                                            # the cable...
+        self.assertTrue(wait_for(lambda: not self.session.connected, 10))
+        device.restart()                                                # ...and the ignition off and on meanwhile
+        device.silent = False
+        self.assertTrue(wait_for(lambda: self.brief()["stats"]["proposed"] > 0, 10), self.brief())
+        found = self.session.autotune_state()
+        self.assertEqual((found["state"], found["stats"]["changed"]), ("stopped", 0))
+        self.assertEqual(found["cells"]["now"], self.original())
+        self.assertIn("came back without", found["said"])
+        self.assertTrue(found["can_write"])
+        applied = self.session.autotune_apply()
+        self.assertEqual((applied["stats"]["proposed"], applied["log"][0]["kind"], applied["said"]), (0, "again", None))
+        self.assertEqual(self.session.table(42, fresh=True)["cells"], ran)
+
+    def test_a_real_ecus_run_is_kept_on_disk_and_taken_up_by_the_next_start(self):
+        from fttune import demo, mapfile
+        from fttune.session import Session
+        device = demo.DemoUnit(mapfile.MapFile(SAMPLE))
+
+        def started():
+            session = Session(journal=self.folder, check_every_s=0.1, stalled_after_s=0.4, allow_writes=True)
+            self.addCleanup(session.close)
+            session.follow(lambda: device, "usb")                       # taken for a real ECU
+            wait_for(lambda: session.frame()["age"] is not None and session.frame()["slot"] is not None)
+            return session
+
+        first = started()
+        first.autotune_start(FAST)
+        self.assertTrue(wait_for(lambda: self.brief(first)["stats"]["changed"] > 0, 20), self.brief(first))
+        first.autotune_stop()
+        ran = first.autotune_state()["cells"]["now"]
+        first.close()                                                   # fttune closed...
+        device.restart()                                                # ...and the ignition off and on
+        second = started()
+        self.assertTrue(wait_for(lambda: self.brief(second).get("stats", {}).get("proposed", 0) > 0, 10),
+                        self.brief(second))
+        self.assertEqual(self.brief(second)["state"], "stopped")
+        second.autotune_apply()
+        self.assertEqual(second.table(42, fresh=True)["cells"], ran)
+        kept = [name for name in os.listdir(self.folder) if name.endswith("-autotune.json")]
+        self.assertEqual(len(kept), 1)
+        second.autotune_reset()                                         # forgotten here, and on disk
+        self.assertFalse([name for name in os.listdir(self.folder) if name.endswith("-autotune.json")])
 
     def test_an_agent_is_held_to_its_level_and_to_the_switch(self):
         self.simulated()

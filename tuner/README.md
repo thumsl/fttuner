@@ -192,6 +192,12 @@ The settings are on the view, each with its tip; they are kept in `prefs.json` a
 - A run stops, and says why, when the ECU goes away, another map slot is selected, a tune file is opened, the
   table is changed on the ECU's screen, or a write fails. On a real ECU, Start waits until the ECU's settings
   are read, since the dead time is one of them.
+- A real ECU's run is kept next to its journal (`journal/<serial>-autotune.json`): a dropped cable or fttune
+  closed loses none of it, and the next start takes it up, stopped. *Forget this run* deletes it. When the ECU
+  comes back without the run's changes (switched off or restarted before a save: working memory is lost then),
+  each cell that holds its start value again has the run's value proposed again, and *Apply proposals* writes
+  them; a cell that holds anything else was changed meanwhile and keeps that. Nothing is written again by
+  itself, and a run's changes outlast the ignition only once they are saved.
 - On `--demo` the simulated engine's lambda follows its fuel table, with a delay and FuelTech's closed loop, and
   the sample tune is made somewhat wrong for it, so a run can be watched converging. It measures nothing.
 - Not covered: bank B's table (the closed loop corrects both banks alike, so a run converges through bank A's),
@@ -363,6 +369,12 @@ One FT550 (firmware 5.31, map format 182, three map slots):
   tables by the agent and one from the page; Autotune made 9 changes to the main fuel table with the engine
   idling; five scope captures, three by the agent and two from the page. The journal says that these ran, not
   whether what Autotune and the scope showed was right.
+- **17 November 2026**, 22:47 to 22:54, a drive with Autotune writing: 97 writes, 157 cells of the main fuel
+  table changed (45 from readings, 116 carried). The USB link dropped at 22:54
+  (4,224 rpm, full throttle; the run stopped for want of live values). When it was back at 22:57, engine
+  stopped, the ECU held none of the run's changes: table 42 was as before the run. Whether the ignition was off
+  meanwhile is not recorded. At 23:39, after fttune was started again, the run was taken up from disk with its 157
+  cells proposed again; Apply proposals wrote them in one write, engine stopped, and table 42 was saved to flash.
 
 The entries before 16 November ran with FuelTech's code doing the settings' work; those from 16 November on with
 fttune's own. Sending a tune has only run on simulated ECUs, one of which holds the bytes recorded from this

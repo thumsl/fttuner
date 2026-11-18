@@ -1161,6 +1161,8 @@
 "The ECU's tune has no main fuel table in use for autotune to work on.": "El ajuste de la ECU no tiene una tabla principal de combustible en uso con la que pueda trabajar el autoajuste.",
 "Autotune is running: stop it before its run is forgotten.": "El autoajuste está funcionando: deténgalo antes de olvidar su sesión.",
 "The ECU, or the map in use on it, is not the one this run of autotune worked on.": "La ECU, o el mapa en uso en ella, no es aquel con el que trabajó esta sesión del autoajuste.",
+"The ECU came back without this run's changes to %d cells: it was switched off, or restarted, before they were saved. They are proposed again, and Apply proposals writes them.": "La ECU volvió sin los cambios de esta sesión en %d celdas: se apagó, o se reinició, antes de que se guardaran. Se proponen de nuevo, y Aplicar propuestas los escribe.",
+"The ECU's table could not be read again since the ECU came back: try again in a moment.": "No se pudo volver a leer la tabla de la ECU desde que la ECU volvió: inténtelo de nuevo en un momento.",
 "There is no run of autotune whose proposals could be written.": "No hay ninguna sesión del autoajuste cuyas propuestas se puedan escribir.",
 "There is no run of autotune to put back.": "No hay ninguna sesión del autoajuste que deshacer.",
 "The ECU went away (ignition off, or the cable?).": "La ECU desapareció (¿encendido apagado, o el cable?).",

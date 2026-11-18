@@ -186,7 +186,7 @@ class _Cell:
     """What autotune knows of one cell of the table."""
 
     __slots__ = ("base", "now", "dead", "w", "s", "q", "p", "seen", "err", "first", "hold", "scale", "turn", "kind",
-                 "flags", "changed", "proposed", "tries", "mark", "moved", "place", "pr", "pc")
+                 "flags", "changed", "proposed", "again", "tries", "mark", "moved", "place", "pr", "pc")
 
     def __init__(self, value, dead):
         self.start(value, dead)
@@ -207,6 +207,9 @@ class _Cell:
         self.kind = 0                           # 0 untouched, 1 changed from its own readings, 2 carried from others
         self.flags = 0
         self.changed = self.proposed = None
+        # the value the run had given it that the ECU lost (switched off, or restarted, before a save): proposed
+        # again until it is written, or the cell is given another
+        self.again = None
 
     def streak(self, tries=0, mark=0.0, moved=0.0, place=None):
         """Its present run of own corrections one way: how many, the mean error (ln) it had when the first was
@@ -461,7 +464,7 @@ class Tuner:
             for c in range(columns):
                 cell = self._cells[r][c]
                 if cell.base > 0 and (cell.kind == 1 or (r, c) in due or cell.w >= evidence):
-                    value = due[(r, c)][0] if (r, c) in due else cell.now
+                    value = due[(r, c)][0] if (r, c) in due else cell.now if cell.again is None else cell.again
                     measured[(r, c)] = math.log(max(value - cell.dead, 1e-9) / (cell.base - cell.dead))
         found = {}
         for (mr, mc), total in measured.items():
@@ -514,7 +517,8 @@ class Tuner:
 
     def plan(self, t, force=False):
         """{(row, column): value} to write now; {} if nothing is due. Unless ``force``: nothing within write_every_s
-        of the last write, and nothing at all in propose mode (the proposals are worked out all the same)."""
+        of the last write, and nothing at all in propose mode (the proposals are worked out all the same). Only
+        ``force`` writes again what the ECU lost (came_back)."""
         every = self.settings["write_every_s"]
         if not force:
             if self.settings["mode"] == "propose":
@@ -524,17 +528,22 @@ class Tuner:
             if self._last_write is not None and t - self._last_write < every:
                 return {}
         self._planned = self._scan(t)
+        if force:
+            for r, line in enumerate(self._cells):
+                for c, cell in enumerate(line):
+                    if cell.again is not None and (r, c) not in self._planned:
+                        self._planned[(r, c)] = (cell.again, "again", None)
         return {cell: value for cell, (value, _, _) in self._planned.items()}
 
     def wrote(self, t, kept, back=False):
         """The ECU holds these now: {(row, column): value}, the cells of the latest write. ``back``: they were given
         what they held at the start of the run."""
         s = self.settings
-        if not kept:
+        if not kept and not back:
             return
         for (r, c), value in kept.items():
             cell = self._cells[r][c]
-            before, cell.now, cell.proposed = cell.now, value, None
+            before, cell.now, cell.proposed, cell.again = cell.now, value, None, None
             if value != before:
                 cell.err = None                 # what it read was of the mixture before: it reads anew
             _, how, mark = (None, "back", None) if back else self._planned.get((r, c), (None, "measured", None))
@@ -542,6 +551,10 @@ class Tuner:
                 cell.forget()
                 cell.kind, cell.flags, cell.scale, cell.turn = 0, 0, 1.0, 0
                 cell.streak()
+            elif how == "again":                # the value it had: how it was moving stays as it was
+                cell.forget()
+                self._active.discard((r, c))
+                cell.hold = t + 1.5 * self._delay + 0.2
             elif how in ("measured", "guard"):
                 here = cell.where()
                 cell.forget()                   # what it read was of the mixture before
@@ -578,6 +591,8 @@ class Tuner:
             for cell in line:
                 cell.proposed = None
         self._planned = {}
+        if not kept:
+            return                              # put back with nothing to write: the ECU held all of it already
         self._writes_made += 1
         self._writes.append(t)
         while self._writes and self._writes[0] < t - TRACE_S:
@@ -597,6 +612,26 @@ class Tuner:
                     self._active.discard((r, c))
                     differing.append((r, c))
         return differing
+
+    def came_back(self, cells):
+        """The table as the ECU holds it after it was away (switched off, restarted, or the cable). A cell the run
+        changed that holds what it held at the start of the run again lost the change with the ECU's working memory:
+        what the run gave it is proposed again, and plan(force=True) writes it. A cell that holds anything else was
+        changed by someone else meanwhile, which is its new start (as in table_is). Returns the cells that lost it."""
+        lost = []
+        for r, line in enumerate(cells[:len(self._cells)]):
+            for c, value in enumerate(line[:len(self._cells[r])]):
+                cell, value = self._cells[r][c], float(value)
+                if abs(value - cell.now) < self.step / 2:
+                    continue
+                self._active.discard((r, c))
+                if abs(value - cell.base) < self.step / 2:
+                    cell.again, cell.now, cell.err = cell.now, value, None
+                    cell.forget()               # what it read was of the mixture it no longer has
+                    lost.append((r, c))
+                else:
+                    cell.start(value, self.dead)
+        return lost
 
     def restore(self):
         """{(row, column): what it held at the start} for every cell that differs from that now."""
@@ -642,9 +677,9 @@ class Tuner:
                     if largest is None or abs(moved) > abs(largest["percent"]):
                         largest = {"r": r, "c": c, "row": self.rows[r], "column": self.columns[c],
                                    "percent": round(moved, 2)}
-                measured += cell.kind == 1
-                carried += cell.kind == 2
-                proposed += cell.proposed is not None
+                    measured += cell.kind == 1          # the two parts of what is changed: not what the ECU lost
+                    carried += cell.kind == 2
+                proposed += cell.proposed is not None or cell.again is not None
                 at_limit += bool(cell.flags & LIMIT)
                 stuck += bool(cell.flags & STUCK)
                 if cell.first is not None and cell.err is not None:
@@ -663,7 +698,8 @@ class Tuner:
         found["cells"] = {
             "base": grid(lambda cell: cell.base), "now": grid(lambda cell: cell.now),
             "error": grid(lambda cell: percent(cell.err)), "seen": grid(lambda cell: round(cell.seen, 2)),
-            "kind": grid(lambda cell: cell.kind), "proposed": grid(lambda cell: cell.proposed),
+            "kind": grid(lambda cell: cell.kind),
+            "proposed": grid(lambda cell: cell.proposed if cell.proposed is not None else cell.again),
             "flags": grid(lambda cell: cell.flags | (SETTLING if t < cell.hold else 0)),
             "age": grid(lambda cell: None if cell.changed is None else round(max(0.0, until - cell.changed), 2))}
         points = [point for point in self._trace if point[0] >= t - TRACE_S]
@@ -679,3 +715,41 @@ class Tuner:
                          "kind": how, "lam": r2(lam, 3), "target": r2(target, 3), "correction": r2(correction, 2)}
                         for when, r, c, was, value, how, lam, target, correction in self._log]
         return found
+
+    # ---- kept on disk ------------------------------------------------------------------------------------------
+    # The session keeps a run's record next to the ECU's journal, so that fttune closed or restarted does not lose
+    # what a run worked out. Its evidence and its trace are of the moment and are not kept: a run taken up again
+    # gathers anew.
+
+    KEPT = ("base", "now", "again", "kind", "flags", "seen", "err", "first", "scale", "turn", "tries", "mark", "moved",
+            "place")
+
+    def record(self, t):
+        """What is kept of the run, as plain data; times as the seconds before ``t``."""
+        ago = lambda when: None if when is None else t - when
+        return {"rows": self.rows, "columns": self.columns, "dead": self.dead, "step": self.step, "load": self.load,
+                "seconds": self._seconds, "used": self._used, "writes": self._writes_made,
+                "rejected": dict(self._rejected),
+                "cells": {name: [[getattr(cell, name) for cell in line] for line in self._cells] for name in self.KEPT},
+                "changed": [[ago(cell.changed) for cell in line] for line in self._cells],
+                "log": [[ago(entry[0])] + list(entry[1:]) for entry in self._log]}
+
+    @classmethod
+    def taken_up(cls, record, settings, t, target_table=None):
+        """The run ``record`` kept, its times counted back from ``t``. KeyError, TypeError, ValueError or IndexError
+        for a record that is not one."""
+        cells = record["cells"]
+        tuner = cls(record["rows"], record["columns"], cells["base"], settings, dead=record["dead"],
+                    step=record["step"], target_table=target_table, load=record["load"])
+        for name in cls.KEPT[1:]:
+            for r, line in enumerate(cells.get(name) or []):
+                for c, value in enumerate(line):
+                    setattr(tuner._cells[r][c], name, tuple(value) if name == "place" and value is not None else value)
+        for r, line in enumerate(record["changed"]):
+            for c, ago in enumerate(line):
+                tuner._cells[r][c].changed = None if ago is None else t - ago
+        tuner._seconds, tuner._used = float(record["seconds"]), int(record["used"])
+        tuner._writes_made, tuner._rejected = int(record["writes"]), dict(record["rejected"])
+        for entry in reversed(record["log"]):
+            tuner._log.appendleft(tuple([t - entry[0]] + list(entry[1:])))
+        return tuner

@@ -138,17 +138,27 @@ def _choices(compat, path):
 class _Run:
     """One run of autotune: its controller, whose run it is, and the ECU, map slot and table it works on."""
 
-    def __init__(self, number, who, unit, slot, kind, tuner, dead, target, channels):
+    def __init__(self, number, who, unit, slot, kind, tuner, dead, target, channels, name):
         self.number, self.who, self.unit, self.slot, self.kind = number, who, unit, slot, kind
         self.parameter = kind.parameter
         self.tuner = tuner
         self.dead = dead                        # {"ms", "from"}: the injectors' dead time it works with
         self.target = target                    # the parameter of the ECU's lambda target table it uses, or None
         self.channels = channels                # {name in a reading: the channel}, those the ECU has
+        self.name = name                        # the ECU's, as its journal is called: its record is kept by it
         self.state, self.said = "running", None     # said: why it stopped by itself, kept for later
         self.packets = 0                        # the live packets it has been fed, counted as unit.Live counts them
         self.stop = self.thread = None
         self.checked = self.targeted = 0.0      # when it was last handed the table, and the target table
+        # whether it knows the table as the ECU holds it: not once the ECU was away, nor when taken up from disk,
+        # until it has been read again (Session._autotune_meet)
+        self.met = True
+        self.lost_said = None                   # what it said of changes the ECU lost: unsaid once they are written
+
+    def unsay_lost(self):
+        """What the ECU lost is written again, or put back: what it said of that no longer holds."""
+        if self.said is not None and self.said is self.lost_said:
+            self.said = None
 
 
 class Session:
@@ -207,6 +217,7 @@ class Session:
         self._extra = []                # channels watched on top of FT Manager's standard set
         self._autotune = None           # the latest run of autotune (_Run), running or stopped; None: there is none
         self._autotune_runs = 0         # how many were begun: each run is a step of undo of its own
+        self._autotune_looked = None    # the connection for which a run kept on disk was looked for
 
     # ---- sources ---------------------------------------------------------------------------------
 
@@ -231,7 +242,7 @@ class Session:
             self.sending = self._checked_slot = self.live = self._picked_up = self._scope = None
             self.unit_tune = self._unit_tune_base = self._unit_tune_of = self._unit_tune_why = None
             self._agent_on = False
-            self._autotune = None
+            self._autotune = self._autotune_looked = None      # a real ECU's run is kept on disk: taken up when it is back
 
     def open_file(self, path):
         """A map file on its own: tables, no live values."""
@@ -1075,7 +1086,81 @@ class Session:
         run.state, run.said = "stopped", why
         if run.stop is not None:
             run.stop.set()
+        self._autotune_keep(run)
         self._revision += 1
+
+    def _autotune_reads(self):
+        """{name in a reading: the channel} of what autotune is fed, those this ECU has."""
+        channels = catalog.channels(self.compat)
+        numbers = {channel.key: number for number, channel in channels.items()}
+        return {name: channels[numbers[key]] for name, key in AUTOTUNE_READS if key in numbers}
+
+    def _autotune_file(self, name):
+        return os.path.join(self.journal, "%s-autotune.json" % name)
+
+    def _autotune_keep(self, run):
+        """Keep the run's record on disk, next to the ECU's journal: only a real ECU's, as the journal."""
+        if self.source != "usb":
+            return
+        kept = {"parameter": run.parameter, "slot": run.slot, "number": run.number, "who": run.who, "dead": run.dead,
+                "target": run.target, "saved": time.time(), "tuner": run.tuner.record(time.monotonic())}
+        path = self._autotune_file(run.name)
+        try:
+            os.makedirs(self.journal, exist_ok=True)
+            with open(path + ".new", "w") as fh:
+                json.dump(kept, fh)
+            os.replace(path + ".new", path)
+        except OSError:
+            pass                                # the run goes on: only fttune closed would lose its record
+
+    def _autotune_taken_up(self):
+        """The run kept on disk for the ECU connected, taken up again as stopped, or None."""
+        name = self._unit_name()
+        try:
+            with open(self._autotune_file(name)) as fh:
+                kept = json.load(fh)
+            kind = catalog.tables(self.compat)[int(kept["parameter"])]
+            tuner = autotune.Tuner.taken_up(kept["tuner"], self._autotune_settings_for(kept["who"]),
+                                            time.monotonic() - max(0.0, time.time() - float(kept["saved"])))
+            run = _Run(int(kept["number"]), kept["who"], None, int(kept["slot"]), kind, tuner, kept["dead"],
+                       kept["target"], self._autotune_reads(), name)
+        except (OSError, KeyError, TypeError, ValueError, IndexError):
+            return None                         # none, or none that this fttune can read
+        run.state, run.met = "stopped", False
+        self._autotune, self._autotune_runs = run, max(self._autotune_runs, run.number)
+        self._revision += 1
+        return run
+
+    def _autotune_meet(self, unit):
+        """Once the ECU is back (it was away, or fttune was started again and has a run of it kept on disk), tell the
+        run what the ECU's table holds now. What the ECU lost of the run's changes with its working memory is
+        proposed again; nothing is written."""
+        with self._lock:
+            if self.unit is not unit or self.status is None or self._scoping \
+                    or (self.sending is not None and self.sending["stage"] not in OVER):
+                return
+            run = self._autotune
+            if run is None and self.source == "usb" and self._autotune_looked is not unit:
+                self._autotune_looked = unit
+                run = self._autotune_taken_up()
+            if run is None or run.met or run.state == "running" or run.slot != self._slot_in_use() \
+                    or run.name != self._unit_name():
+                return
+            try:
+                described = self.table(run.parameter, fresh=True)
+            except IOError:
+                return                          # it could not be read now: the next check tries again
+            if described is None or len(described["rows"]) != len(run.tuner.rows) \
+                    or len(described["columns"]) != len(run.tuner.columns):
+                return
+            lost = run.tuner.came_back(described["cells"])
+            run.unit, run.met = unit, True
+            if lost:
+                run.said = run.lost_said = later(lambda count=len(lost): tr(
+                    "The ECU came back without this run's changes to %d cells: it was switched off, or restarted, "
+                    "before they were saved. They are proposed again, and Apply proposals writes them.") % count)
+            self._autotune_keep(run)
+            self._revision += 1
 
     def autotune_start(self, settings=None, who="page"):
         """Take the settings given (as autotune_settings does), then start: the stopped run goes on if it is of the
@@ -1087,6 +1172,8 @@ class Session:
                 if run.who == who:
                     return self.autotune_state()
                 raise ValueError(tr("Autotune is running already: stop it first."))
+            self._autotune_meet(self.unit)      # a run that has not seen the ECU's table since it was back sees it
+            run = self._autotune
             if settings:
                 self.autotune_settings(settings, who)
             chosen = self._autotune_settings_for(who)
@@ -1101,10 +1188,15 @@ class Session:
             if described is None or not described["rows"]:
                 raise ValueError(tr("The ECU's tune has no main fuel table in use for autotune to work on."))
             now = time.monotonic()
-            if run is not None and run.unit is self.unit and run.slot == slot and run.parameter == kind.parameter \
-                    and run.who == who:
+            if run is not None and run.unit is self.unit and run.met and run.name == self._unit_name() \
+                    and run.slot == slot and run.parameter == kind.parameter and run.who == who:
                 run.tuner.settings = chosen
                 run.tuner.table_is(now, described["cells"])             # what was changed meanwhile is the new start
+                if run.target is not None and run.tuner.target_table is None:
+                    try:                        # a run taken up from disk
+                        run.tuner.target_table = self._autotune_shape(self.table(run.target))
+                    except IOError:
+                        pass                    # then the live target is all it has to go by
             else:
                 self._autotune_runs += 1
                 dead, target = self._autotune_dead(chosen), self._autotune_target(kind)
@@ -1112,14 +1204,12 @@ class Session:
                     shown = self.table(target) if target is not None else None
                 except IOError:
                     shown = None                # then the live target is all it has to go by
-                channels = catalog.channels(self.compat)
-                numbers = {channel.key: number for number, channel in channels.items()}
                 tuner = autotune.Tuner(described["rows"], described["columns"], described["cells"], chosen,
                                        dead=dead["ms"], step=1.0 / kind.value_scale,
                                        target_table=self._autotune_shape(shown),
                                        load="map" if kind.column_channel == catalog.MAP else "tps")
-                reads = {name: channels[numbers[key]] for name, key in AUTOTUNE_READS if key in numbers}
-                run = self._autotune = _Run(self._autotune_runs, who, self.unit, slot, kind, tuner, dead, target, reads)
+                run = self._autotune = _Run(self._autotune_runs, who, self.unit, slot, kind, tuner, dead, target,
+                                            self._autotune_reads(), self._unit_name())
             run.state, run.said, run.checked, run.targeted = "running", None, now, now
             run.packets = self.unit.live.since(self.unit.live.packets)[0]       # from now on
             run.stop = threading.Event()
@@ -1143,10 +1233,16 @@ class Session:
             return self.autotune_state()
 
     def autotune_reset(self):
-        """Forget a stopped run. ValueError while it runs."""
+        """Forget a stopped run, and its record on disk. ValueError while it runs."""
         with self._lock:
-            if self._autotune is not None and self._autotune.state == "running":
+            run = self._autotune
+            if run is not None and run.state == "running":
                 raise ValueError(tr("Autotune is running: stop it before its run is forgotten."))
+            if run is not None and self.source == "usb":
+                try:
+                    os.remove(self._autotune_file(run.name))
+                except OSError:
+                    pass                        # there was none
             self._autotune = None
             self._revision += 1
             return self.autotune_state()
@@ -1181,27 +1277,39 @@ class Session:
                 self._autotune_halt(run, reason(exc))
             raise ValueError(reason(exc))
         run.tuner.wrote(time.monotonic(), done["kept_at"])
+        self._autotune_keep(run)
 
     def _autotune_same(self, run):
-        if run.unit is not self.unit or run.slot != self._slot_in_use():
+        self._autotune_meet(self.unit)
+        # (the connection stays the same object when the cable is plugged in again, whichever ECU is on it then)
+        if run.unit is not self.unit or run.name != self._unit_name() or run.slot != self._slot_in_use():
             raise ValueError(tr("The ECU, or the map in use on it, is not the one this run of autotune worked on."))
+        if not run.met:
+            raise ValueError(tr("The ECU's table could not be read again since the ECU came back: try again in a "
+                                "moment."))
 
     def autotune_apply(self, who="page"):
-        """Write the run's proposals now. ValueError where the ECU's tune may not be changed. Returns
-        autotune_state()."""
+        """Write the run's proposals now, and what the ECU lost of its changes. ValueError where the ECU's tune may
+        not be changed. Returns autotune_state()."""
         with self._lock:
             run = self._autotune
             if run is None:
                 raise ValueError(tr("There is no run of autotune whose proposals could be written."))
             self._live()
             self._autotune_same(run)
-            due = run.tuner.plan(time.monotonic(), force=True)
+            now = time.monotonic()
+            described = self.table(run.parameter)       # a cell changed here since is not written over
+            if described is not None:
+                run.tuner.table_is(now, described["cells"])
+            due = run.tuner.plan(now, force=True)
             if due:
                 self._autotune_write(run, due)
+                run.unsay_lost()                # a forced plan writes all that was lost
             return self.autotune_state()
 
     def autotune_put_back(self, who="page"):
-        """Stop the run, and give every cell it changed what it held when the run began. Returns autotune_state()."""
+        """Stop the run, and give every cell it changed what it held when the run began; what the ECU lost is no
+        longer proposed. Returns autotune_state()."""
         with self._lock:
             run = self._autotune
             if run is None:
@@ -1211,12 +1319,16 @@ class Session:
             if run.state == "running":
                 self._autotune_halt(run)
             back = run.tuner.restore()
+            kept = {}
             if back:
                 cells = sorted(back)
                 values = [back[cell] for cell in cells]
                 done = self._changing("autotune (agent)" if who == "agent" else "autotune",
                                       lambda live: live.apply(run.parameter, cells, "put", values))
-                run.tuner.wrote(time.monotonic(), done["kept_at"], back=True)
+                kept = done["kept_at"]
+            run.tuner.wrote(time.monotonic(), kept, back=True)
+            run.unsay_lost()
+            self._autotune_keep(run)
             return self.autotune_state()
 
     def agent_autotune(self, action, body):
@@ -1954,6 +2066,7 @@ class Session:
         with self._lock:
             self._agent_as_chosen()
         self._pick_up(unit)
+        self._autotune_meet(unit)
         if self.settings_from_unit:
             self._want_unit_tune(unit)
         age = unit.live.snapshot()[1]
@@ -1973,6 +2086,8 @@ class Session:
                         self.live.recheck()             # and what was only in its working memory may be gone
                         self._revision += 1
                     self._picked_up = None              # what it still holds of the changes is counted again
+                    if self._autotune is not None:
+                        self._autotune.met = False      # and autotune's run is told what its table holds
                 self._rewatch()
 
     # ---- what there is ---------------------------------------------------------------------------
