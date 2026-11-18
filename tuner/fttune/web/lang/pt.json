@@ -1333,5 +1333,17 @@
 "The live data, the logs, the top row and the dash show values in these. Tables and settings stay in the ECU’s own units.": "Os dados em tempo real, os logs, a linha de cima e o painel mostram os valores nestas unidades. Tabelas e ajustes ficam nas unidades da própria ECU.",
 "“Same as the ECU” is what its own screen shows, as its tune sets it. A log shows what the tune it holds sets.": "“Igual à ECU” é o que a tela da própria ECU mostra, como o mapa dela define. Um log segue o mapa que ele traz.",
 "No ECU is connected: until its settings are read, “Same as the ECU” shows values as the ECU keeps them. A log shows what the tune it holds sets.": "Nenhuma ECU conectada: até os ajustes dela serem lidos, “Igual à ECU” mostra os valores como a ECU os guarda. Um log segue o mapa que ele traz.",
-"New channel from a formula": "Novo canal por fórmula"
+"New channel from a formula": "Novo canal por fórmula",
+"This browser keeps the page from fttune": "Este navegador impede a página de chegar ao fttune",
+"Allow this site to reach apps and services on this device, in the site’s settings beside the address, then reload the page.": "Permita que este site acesse apps e serviços deste dispositivo, nas configurações do site ao lado do endereço, e recarregue a página.",
+"Allow the page to reach fttune": "Permita que a página chegue ao fttune",
+"Your browser asks whether this site may reach apps and services on this device. Allow it, and the page finds the fttune running on this computer.": "Seu navegador pergunta se este site pode acessar apps e serviços deste dispositivo. Permita, e a página encontra o fttune que roda neste computador.",
+"Start fttune on this computer": "Inicie o fttune neste computador",
+"This page shows an ECU’s tune, live data and logs through fttune, which runs on the computer the ECU’s USB cable is plugged into. Start it in the fttuner folder, and the page connects by itself.": "Esta página mostra o mapa, o tempo real e os logs de uma ECU pelo fttune, que roda no computador onde o cabo USB da ECU está ligado. Inicie-o na pasta fttuner, e a página se conecta sozinha.",
+"fttune stopped": "fttune parou",
+"The program behind this page stopped answering. Start it again, and the page connects by itself.": "O programa por trás desta página parou de responder. Inicie-o de novo, e a página se conecta sozinha.",
+"the ECU on the USB cable": "a ECU no cabo USB",
+"a simulated ECU, to look around": "uma ECU simulada, para conhecer a página",
+"Looking for fttune at {address}": "Procurando o fttune em {address}",
+"Started with --port N? Add ?port=N to this page’s address. An fttune from before November 2026 cannot be reached from here: update it.": "Iniciou com --port N? Acrescente ?port=N ao endereço desta página. Um fttune de antes de novembro de 2026 não é alcançado daqui: atualize‑o."
 }

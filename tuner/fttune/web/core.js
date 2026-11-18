@@ -43,6 +43,7 @@ export const app = {
   info: null,                   // what the app has open (/api/state)
   signature: '',
   down: false,                  // the program behind this page stopped answering
+  slow: false,                  // it had not answered yet a moment after the page was opened
   channels: new Map(),          // channel number -> description, for every channel of this map format
   view: 'tables',
   parameter: null,              // the table on screen
@@ -177,7 +178,7 @@ export const withLanguage = (headers) => ({ 'X-Language': lang(), ...headers });
 
 /** Where the app answers: the server of this page, or, for the page as served from the web (its index.html names
  *  the address, tuner/deploy), the fttune on this computer; there ?port=N for one started with --port N. */
-const BACKEND = (() => {
+export const BACKEND = (() => {
   const named = document.querySelector('meta[name="fttune-backend"]');
   if (!named) return '';
   const port = Number(new URLSearchParams(window.location.search).get('port'));

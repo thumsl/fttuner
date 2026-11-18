@@ -3,7 +3,7 @@
 
 import { $, api, app, backend, esc, FONT, isDark, PAGE, readColours, store } from './core.js';
 import { choose, t, useLanguage } from './i18n.js';
-import { paintNumbers, refresh, renderConnection } from './connection.js';
+import { paintNumbers, refresh, renderAway, renderConnection } from './connection.js';
 import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, pageOf, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
 import { renderPage, showPage, wirePages } from './pages.js';
 import { wireTips } from './tips.js';
@@ -132,8 +132,9 @@ export function themeChanged() {
 
 export async function start() {
   // the language first, before anything is drawn: the one chosen in the preferences, else the system's
-  let language = 'auto';
-  try { language = (await api('/api/prefs')).language; } catch { /* the program does not answer yet: the system's */ }
+  // (not waited for long: a browser asking whether this page, served from the web, may reach this computer holds it)
+  const asked = api('/api/prefs').then((prefs) => prefs.language, () => 'auto');
+  const language = await Promise.race([asked, new Promise((done) => { setTimeout(() => done('auto'), 700); })]);
   // and the page's face, so that what is drawn on a canvas is drawn in it from the first
   await Promise.all([useLanguage(choose(language)), document.fonts.load(`13px ${FONT}`).catch(() => null)]);
   const theme = store.get('fttune-theme');
@@ -324,7 +325,10 @@ export async function start() {
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') $('picker').hidden = true; });
   $('debug').closest('details').addEventListener('toggle', renderDebug);
 
+  // fttune not answering at once: what lies over the page says how to start it, instead of an empty page
+  const slow = setTimeout(() => { app.slow = true; renderAway(); }, 600);
   await refresh();
+  clearTimeout(slow);
   if (app.info && app.info.page !== PAGE) {
     notify(t('This page is newer than the fttune running behind it: stop fttune and start it again. Until then some of the page will not work.'));
   }

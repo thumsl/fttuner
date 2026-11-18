@@ -1,7 +1,7 @@
 // fttune, part of the page
 // What is connected: the top row, the state fetched from the app, and the engine values always in view.
 
-import { $, api, app, esc, fmt, FRESH_S, ICONS } from './core.js';
+import { $, api, app, BACKEND, esc, fmt, FRESH_S, ICONS } from './core.js';
 import { t } from './i18n.js';
 import { buildTableList } from './tables.js';
 import { paintMenu } from './menu.js';
@@ -68,6 +68,61 @@ export function renderConnection() {
     facts.title = facts.textContent;
   }
   $('vitals').classList.toggle('stale', !liveIsFresh());
+  renderAway();
+}
+
+// ---- while fttune does not answer: the page behind blurred, and how to start it -------------------------------------
+
+// whether the browser lets this page, served from the web, reach this computer: 'prompt' (it asks once), 'granted',
+// 'denied', or null where the browser does not ask (Chrome asks; its permission has had two names)
+let reach = null, reachAsked = false;
+
+function askReach() {
+  if (reachAsked || !BACKEND || !navigator.permissions) return;
+  reachAsked = true;
+  const look = (names) => {
+    if (!names.length) return;
+    navigator.permissions.query({ name: names[0] }).then((status) => {
+      reach = status.state;
+      status.onchange = () => { reach = status.state; renderAway(); };
+      renderAway();
+    }, () => look(names.slice(1)));
+  };
+  look(['loopback-network', 'local-network-access']);
+}
+
+export function renderAway() {
+  const away = $('away');
+  const shown = app.down || (app.slow && !app.info);
+  if (away.hidden !== !shown) away.hidden = !shown;
+  if (!shown) return;
+  askReach();
+  const windows = /Win/.test(navigator.platform);
+  const where = BACKEND ? BACKEND.replace(/^https?:\/\//, '') : window.location.host;
+  const [title, lead] = BACKEND && reach === 'denied'
+    ? [t('This browser keeps the page from fttune'),
+      t('Allow this site to reach apps and services on this device, in the site’s settings beside the address, then reload the page.')]
+    : BACKEND && reach === 'prompt' && !app.down
+      ? [t('Allow the page to reach fttune'),
+        t('Your browser asks whether this site may reach apps and services on this device. Allow it, and the page finds the fttune running on this computer.')]
+      : BACKEND && !app.info
+        ? [t('Start fttune on this computer'),
+          t('This page shows an ECU’s tune, live data and logs through fttune, which runs on the computer the ECU’s USB cable is plugged into. Start it in the fttuner folder, and the page connects by itself.')]
+        : [t('fttune stopped'), t('The program behind this page stopped answering. Start it again, and the page connects by itself.')];
+  const command = windows ? 'py tuner\\bin\\fttune' : './tuner/bin/fttune';
+  const ways = reach === 'denied' && BACKEND ? '' : [[command, t('the ECU on the USB cable')], [`${command} --demo`, t('a simulated ECU, to look around')]]
+    .map(([line, what]) => `<li><code translate="no">${esc(line)}</code><span>${esc(what)}</span></li>`).join('');
+  const html = `${esc(title)}|${esc(lead)}|${ways}|${where}`;
+  if (away.dataset.html === html) return;
+  away.dataset.html = html;
+  $('away-title').textContent = title;
+  $('away-lead').textContent = lead;
+  $('away-ways').innerHTML = ways;
+  $('away-ways').hidden = !ways;
+  $('away-look').hidden = !ways;
+  $('away-where').textContent = t('Looking for fttune at {address}', { address: where });
+  $('away-port').hidden = !BACKEND || !ways;
+  $('away-port').textContent = t('Started with --port N? Add ?port=N to this page’s address. An fttune from before November 2026 cannot be reached from here: update it.');
 }
 
 export async function refresh() {
