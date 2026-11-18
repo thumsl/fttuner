@@ -18,7 +18,14 @@
     <p class="away-lead" id="away-lead"></p>
     <ul class="away-ways" id="away-ways"></ul>
     <p class="away-look" id="away-look"><span class="away-pulse" aria-hidden="true"></span><span id="away-where"></span></p>
-    <p class="away-port" id="away-port" hidden></p>
+    <div class="away-more" id="away-more" data-open="false" hidden>
+      <button type="button" class="at-unfold" id="away-unfold" aria-expanded="false" aria-controls="away-folded"><span class="twist"></span>Advanced</button>
+      <div class="away-folded" id="away-folded">
+        <label class="away-port"><span>fttune’s port</span><input class="num" id="away-port" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="away-port-why"></label>
+        <button type="button" class="ghost" id="away-connect">Connect</button>
+        <p class="away-why" id="away-port-why">For an fttune started with --port. Kept in this browser.</p>
+      </div>
+    </div>
   </div>
 </div>
 <header class="top">

@@ -176,13 +176,18 @@ export function niceTicks(low, high, about) {
 /** The headers every request to the app carries: the language the page is shown in, for the texts the app sends. */
 export const withLanguage = (headers) => ({ 'X-Language': lang(), ...headers });
 
+export const DEFAULT_PORT = 8765;                 // fttune's, without --port
+export const PORT_KEPT = 'fttune-port';           // the port chosen on the page served from the web (connection.js)
+
 /** Where the app answers: the server of this page, or, for the page as served from the web (its index.html names
- *  the address, tuner/deploy), the fttune on this computer; there ?port=N for one started with --port N. */
+ *  the address, tuner/deploy), the fttune on this computer; for one started with --port N, the port given under
+ *  Advanced on the card shown while it does not answer, or ?port=N in the address (which wins). */
 export const BACKEND = (() => {
   const named = document.querySelector('meta[name="fttune-backend"]');
   if (!named) return '';
-  const port = Number(new URLSearchParams(window.location.search).get('port'));
-  return Number.isInteger(port) && port > 0 && port < 65536 ? `http://127.0.0.1:${port}` : named.content;
+  const asked = new URLSearchParams(window.location.search).get('port') || store.get(PORT_KEPT);
+  const port = Number(asked);
+  return asked && Number.isInteger(port) && port > 0 && port < 65536 ? `http://127.0.0.1:${port}` : named.content;
 })();
 
 /** The address of one of the app's paths ('/api/…'). */

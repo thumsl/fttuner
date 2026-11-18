@@ -1345,5 +1345,8 @@
 "the ECU on the USB cable": "a ECU no cabo USB",
 "a simulated ECU, to look around": "uma ECU simulada, para conhecer a página",
 "Looking for fttune at {address}": "Procurando o fttune em {address}",
-"Started with --port N? Add ?port=N to this page’s address. An fttune from before November 2026 cannot be reached from here: update it.": "Iniciou com --port N? Acrescente ?port=N ao endereço desta página. Um fttune de antes de novembro de 2026 não é alcançado daqui: atualize‑o."
+"Advanced": "Avançado",
+"fttune’s port": "Porta do fttune",
+"Connect": "Conectar",
+"For an fttune started with --port. Kept in this browser.": "Para um fttune iniciado com --port. Fica guardada neste navegador."
 }

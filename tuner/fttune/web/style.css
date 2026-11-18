@@ -230,7 +230,8 @@ h2 { margin: 0; font-size: 14px; font-weight: 650; }
 /* while fttune does not answer: the empty page behind blurred under a wash of the page's two hues, and in the
    middle how to start it (connection.js) */
 .away {
-  position: fixed; inset: 0; z-index: 65; display: grid; place-items: center; padding: 16px; overflow-y: auto;
+  /* the card hangs from a fixed height, so that what opens on it, or another message, never moves its top */
+  position: fixed; inset: 0; z-index: 65; display: grid; place-items: start center; padding: max(16px, 16vh) 16px 16px; overflow-y: auto;
   background:
     radial-gradient(60% 55% at 18% 12%, color-mix(in srgb, var(--series-1) 18%, transparent), transparent 72%),
     radial-gradient(55% 50% at 86% 90%, color-mix(in srgb, var(--series-2) 12%, transparent), transparent 72%),
@@ -265,7 +266,14 @@ h2 { margin: 0; font-size: 14px; font-weight: 650; }
   color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums;
 }
 .away-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--series-1); animation: away-pulse 1.6s ease-out infinite; }
-.away-port { margin: 6px 0 0 17px; color: var(--ink-3); font-size: 11.5px; line-height: 1.45; }
+/* Advanced: folded at first under the line that looks for fttune; the port to look at, for one started with --port */
+.away-more { margin-top: 10px; }
+.away-more .at-unfold { width: auto; height: 24px; color: var(--ink-3); }
+.away-folded { display: none; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 4px 0 0 13px; }
+.away-more[data-open="true"] .away-folded { display: flex; }
+.away-port { display: inline-flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 12px; }
+.away-folded .ghost { padding: 2px 12px; }        /* as tall as the box beside it */
+.away-why { flex-basis: 100%; margin: 0; color: var(--ink-3); font-size: 11.5px; line-height: 1.45; }
 @keyframes away-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes away-pulse {
   from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--series-1) 55%, transparent); }

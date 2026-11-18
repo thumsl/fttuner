@@ -1,7 +1,7 @@
 // fttune, part of the page
 // What is connected: the top row, the state fetched from the app, and the engine values always in view.
 
-import { $, api, app, BACKEND, esc, fmt, FRESH_S, ICONS } from './core.js';
+import { $, api, app, BACKEND, DEFAULT_PORT, esc, fmt, FRESH_S, ICONS, PORT_KEPT, store } from './core.js';
 import { t } from './i18n.js';
 import { buildTableList } from './tables.js';
 import { paintMenu } from './menu.js';
@@ -125,8 +125,31 @@ export function renderAway() {
   $('away-ways').hidden = !ways;
   $('away-look').hidden = !ways;
   $('away-where').textContent = t('Looking for fttune at {address}', { address: where });
-  $('away-port').hidden = !BACKEND || !ways;
-  $('away-port').textContent = t('Started with --port N? Add ?port=N to this page’s address. An fttune from before November 2026 cannot be reached from here: update it.');
+  $('away-more').hidden = !BACKEND || !ways;
+  if (document.activeElement !== $('away-port')) $('away-port').value = new URL(BACKEND || window.location.href).port || String(DEFAULT_PORT);
+}
+
+/** Advanced, on the card of the page served from the web: the port of the fttune to look for (--port), kept in
+ *  this browser. The page starts again on it. */
+export function wireAway() {
+  $('away-unfold').addEventListener('click', () => {
+    const more = $('away-more'), open = more.dataset.open !== 'true';
+    more.dataset.open = String(open);
+    $('away-unfold').setAttribute('aria-expanded', String(open));
+  });
+  const connect = () => {
+    const box = $('away-port'), port = Number(box.value.trim());
+    const fine = Number.isInteger(port) && port > 0 && port < 65536;
+    box.classList.toggle('bad', !fine);
+    if (!fine) { box.focus(); return; }
+    store.set(PORT_KEPT, port === DEFAULT_PORT ? '' : String(port));
+    const url = new URL(window.location.href);
+    url.searchParams.delete('port');                     // (one in the address would win over the setting)
+    if (url.href === window.location.href) window.location.reload(); else window.location.replace(url.href);
+  };
+  $('away-connect').addEventListener('click', connect);
+  $('away-port').addEventListener('keydown', (event) => { if (event.key === 'Enter') connect(); });
+  $('away-port').addEventListener('input', () => $('away-port').classList.remove('bad'));
 }
 
 export async function refresh() {

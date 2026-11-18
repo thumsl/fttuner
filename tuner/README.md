@@ -25,7 +25,8 @@ out of your ECU are not offered. Without `--share`, and always for a real ECU or
 
 The same page is served from the web at https://tuner.thums.com.br (`deploy/`, built again on every push to main).
 Opened there, it uses the fttune running on the computer it is opened on, at `http://127.0.0.1:8765`
-(`?port=N` for one started with `--port N`), so fttune still has to be running there; it then works as the page
+(for one started with `--port N`, its port is set under *Advanced* on the card shown while fttune does not
+answer, or `?port=N` in the address), so fttune still has to be running there; it then works as the page
 fttune serves itself. A page from the web that is newer than the fttune behind it says so, as a tab left open over an
 update does.
 

@@ -3,7 +3,7 @@
 
 import { $, api, app, backend, esc, FONT, isDark, PAGE, readColours, store } from './core.js';
 import { choose, t, useLanguage } from './i18n.js';
-import { paintNumbers, refresh, renderAway, renderConnection } from './connection.js';
+import { paintNumbers, refresh, renderAway, renderConnection, wireAway } from './connection.js';
 import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, pageOf, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
 import { renderPage, showPage, wirePages } from './pages.js';
 import { wireTips } from './tips.js';
@@ -319,6 +319,7 @@ export async function start() {
   wireSend();
   wireDash();
   wireAutotune();
+  wireAway();
   $('picker-close').addEventListener('click', () => { $('picker').hidden = true; });
   $('picker-search').addEventListener('input', renderPicker);
   $('picker-list').addEventListener('change', pickerChanged);
