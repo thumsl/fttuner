@@ -4,7 +4,7 @@
 // layer over the view while a log is being opened, with a way to stop that. The strips share the height the view
 // has, each channel in a colour of its own: none lies out of sight, and nothing here scrolls up or down.
 
-import { $, api, app, esc, fmt, niceTicks, post, prefs, sized, store, withLanguage, withUnit } from './core.js';
+import { $, api, app, backend, esc, fmt, niceTicks, post, prefs, sized, store, withLanguage, withUnit } from './core.js';
 import { t } from './i18n.js';
 import { TAGS } from './tables.js';
 import { busyWith, hideNotice, notify, openTuneFile } from './menu.js';
@@ -275,7 +275,7 @@ export async function addLogFiles(files) {
   await busyWith(files.length === 1 ? t('Opening {name}…', { name: files[0].name }) : t('Opening {count} log files…', { count: files.length }), async () => {
     for (const file of files) {
       try {
-        const reply = await fetch(`/api/logs/add?name=${encodeURIComponent(file.name)}`,
+        const reply = await fetch(backend(`/api/logs/add?name=${encodeURIComponent(file.name)}`),
           { method: 'POST', headers: withLanguage({ 'Content-Type': 'application/octet-stream' }), body: file });
         const answer = await reply.json();
         if (!reply.ok) throw new Error(answer.error || t('error {status}', { status: reply.status }));
@@ -420,7 +420,7 @@ export function logFacts(summary) {
 export function saveLog() {
   if (!logs.file) { notify(t('Open a log first: the log on show is what is saved.')); return; }
   const link = document.createElement('a');
-  link.href = `/api/log/file?file=${encodeURIComponent(logs.file)}`;
+  link.href = backend(`/api/log/file?file=${encodeURIComponent(logs.file)}`);
   link.download = `${(logs.name || logs.file.replace(/\.ftml$/i, '')).replace(/["/\\:*?<>|]/g, '')}.ftml`;     // as it is called
   document.body.appendChild(link);
   link.click();

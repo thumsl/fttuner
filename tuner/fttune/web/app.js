@@ -1,7 +1,7 @@
 // fttune, the page
 // The page: its views, its theme, the loop that draws live values, and wiring everything up at the start.
 
-import { $, api, app, esc, isDark, PAGE, readColours, store } from './core.js';
+import { $, api, app, backend, esc, isDark, PAGE, readColours, store } from './core.js';
 import { choose, t, useLanguage } from './i18n.js';
 import { paintNumbers, refresh, renderConnection } from './connection.js';
 import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, pageOf, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
@@ -53,7 +53,7 @@ export function listen() {
     }
     if (stream) return;
     app.history.clear();                                 // the traces begin again: what went by meanwhile was not seen
-    stream = new EventSource('/api/live');
+    stream = new EventSource(backend('/api/live'));
     stream.onmessage = (event) => {
       const frame = JSON.parse(event.data);
       app.frame = frame;

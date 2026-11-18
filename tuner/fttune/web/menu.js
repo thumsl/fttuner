@@ -1,7 +1,7 @@
 // fttune, part of the page
 // The menu beside the name, the note under the top bar, the busy line, and opening a tune file.
 
-import { $, api, app, MAC, withLanguage } from './core.js';
+import { $, api, app, backend, MAC, withLanguage } from './core.js';
 import { t } from './i18n.js';
 import { refresh } from './connection.js';
 import { afterEdit, sendEdit, undoEdit } from './editing.js';
@@ -174,7 +174,7 @@ export function saveTune() {
   if (app.info && app.info.edit.live) { saveToUnit(); return; }      // no file: what is saved is the unit
   if (!app.info || !app.info.edit.can || !app.info.edit.changes.length) { notify(t('There are no changes to save.')); return; }
   const link = document.createElement('a');
-  link.href = '/api/edit/save';
+  link.href = backend('/api/edit/save');
   link.download = '';
   document.body.appendChild(link);
   link.click();
@@ -203,7 +203,7 @@ export async function menuAct(what) {
   else if (what === 'undo') await undoEdit();
   else if (what === 'discard') { if (await sendEdit('revert', {})) await afterEdit(); }
   else if (what === 'close-tune') {
-    try { await fetch('/api/tune/close', { method: 'POST', headers: withLanguage() }); } catch { /* refresh shows what is true */ }
+    try { await fetch(backend('/api/tune/close'), { method: 'POST', headers: withLanguage() }); } catch { /* refresh shows what is true */ }
     await refresh();
   }
 }
@@ -262,7 +262,7 @@ export async function openTuneFile(file) {
   hideNotice();
   await busyWith(t('Opening {name}…', { name: file.name }), async () => {
     try {
-      const reply = await fetch(`/api/tune/open?name=${encodeURIComponent(file.name)}`,
+      const reply = await fetch(backend(`/api/tune/open?name=${encodeURIComponent(file.name)}`),
         { method: 'POST', headers: withLanguage({ 'Content-Type': 'application/octet-stream' }), body: file });
       const answer = await reply.json();
       if (!reply.ok) throw new Error(answer.error || t('error {status}', { status: reply.status }));
