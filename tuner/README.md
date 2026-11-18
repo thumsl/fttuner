@@ -23,6 +23,12 @@ and opens it. `--logs FOLDER` sets the folder of log files,
 (`cloudflared tunnel --url http://127.0.0.1:8765`); shared, preferences are kept only while it runs and the logs read
 out of your ECU are not offered. Without `--share`, and always for a real ECU or a map file, only this computer is answered.
 
+The same page is served from the web at https://tuner.thums.com.br (`deploy/`, built again on every push to main).
+Opened there, it uses the fttune running on the computer it is opened on, at `http://127.0.0.1:8765`
+(`?port=N` for one started with `--port N`), so fttune still has to be running there; it then works as the page
+fttune serves itself. A page from the web that is newer than the fttune behind it says so, as a tab left open over an
+update does.
+
 Each start opens one more tab. Tabs from earlier starts keep working with the new run: a tab not on show
 holds no connection to fttune and resumes its live values when looked at (a browser keeps only six
 connections to fttune across all its tabs). After updating fttune, reload such a tab: it still runs the old
@@ -30,8 +36,8 @@ page.
 
 One program at a time can hold the ECU's USB connection; a second one is refused and says so. The server
 listens on 127.0.0.1 only. It refuses requests addressed to another host name, or sent by a page from another
-origin, so a website open in your browser cannot reach the ECU. Programs on this computer can, the MCP server
-among them.
+origin than its own and https://tuner.thums.com.br (`SITES` in `fttune/server.py`), so a website open in your
+browser cannot reach the ECU. Programs on this computer can, the MCP server among them.
 
 ## The page
 
