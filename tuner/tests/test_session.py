@@ -1437,6 +1437,50 @@ class HttpTest(unittest.TestCase):
                              200, headers)
         self.assertEqual(self.ask("GET", "/", {"Host": "localhost:%d" % port}), 200)
 
+    # ---- fttune's page as served from the web reaches the fttune on the computer it is opened on
+
+    def reply(self, method, path, headers, body=None):
+        request = urllib.request.Request(self.base + path, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=5) as reply:
+                return reply.status, reply.headers
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            return exc.code, exc.headers
+
+    def test_page_from_fttunes_site_is_answered(self):
+        wait_for(lambda: self.session.frame()["slot"] is not None)
+        site = "https://tuner.thums.com.br"
+        # what the browser asks first, as the page sends JSON and its language
+        status, headers = self.reply("OPTIONS", "/api/edit/cell", {
+            "Origin": site, "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-language", "Access-Control-Request-Private-Network": "true"})
+        self.assertEqual(status, 204)
+        self.assertEqual(headers["Access-Control-Allow-Origin"], site)
+        self.assertIn("POST", headers["Access-Control-Allow-Methods"])
+        self.assertEqual({name.strip().lower() for name in headers["Access-Control-Allow-Headers"].split(",")},
+                         {"content-type", "x-language"})
+        self.assertEqual(headers["Access-Control-Allow-Private-Network"], "true")
+        status, headers = self.reply("GET", "/api/state", {"Origin": site, "X-Language": "en"})
+        self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, site))
+        body = json.dumps({"parameter": 42, "row": 0, "column": 0, "value": 3.0}).encode()
+        status, headers = self.reply("POST", "/api/edit/cell", {"Origin": site, "Content-Type": "application/json"}, body)
+        self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, site))
+
+    def test_page_from_elsewhere_is_not_let_in_by_asking_first(self):
+        port = self.server.server_address[1]
+        for origin in ("https://evil.example", "http://tuner.thums.com.br", "https://tuner.thums.com.br.evil.example"):
+            status, headers = self.reply("OPTIONS", "/api/edit/cell", {"Origin": origin, "Access-Control-Request-Method": "POST"})
+            self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (403, None), origin)
+            status, headers = self.reply("GET", "/api/state", {"Origin": origin})
+            self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (403, None), origin)
+        # the site's page, with this computer called by another name (DNS rebinding), is refused all the same
+        status, _ = self.reply("GET", "/api/state", {"Origin": "https://tuner.thums.com.br", "Host": "evil.example:%d" % port})
+        self.assertEqual(status, 403)
+        # this computer's own page needs no permission to read what it is sent
+        status, headers = self.reply("GET", "/api/state", {"Origin": "http://127.0.0.1:%d" % port})
+        self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, None))
+
     def test_edit_the_tune_will_not_take_is_refused_with_the_reason(self):
         with open(SAMPLE, "rb") as fh:
             self.post("/api/tune/open?name=copy.ftm", fh.read())

@@ -1,7 +1,8 @@
 """The local web server: the UI's pages, the data behind them, and the stream of live values.
 
 Listens on this machine only. Nothing here decides to change anything on an ECU: what does (the edit_, agent_ and
-autotune_ methods of the session) is only reached by JSON from this computer.
+autotune_ methods of the session) is only reached by JSON from this computer, sent by its own page, its tools, or
+the same page as served from the web (SITES).
 """
 import json
 import mimetypes
@@ -21,6 +22,9 @@ mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("application/json", ".json")
 LIVE_HZ = 20.0
 LARGEST_LOG = 256 * 1024 * 1024         # bytes; FT Manager's sample logs are under half a megabyte
+# where fttune's page is served from the web (tuner/deploy): opened there, it uses the fttune on the computer it is
+# opened on, and is answered as this computer's own page is
+SITES = ("https://tuner.thums.com.br",)
 
 
 def _bounds(query):
@@ -40,6 +44,15 @@ def _handler(session, shelf, anyone=False):
 
         def log_message(self, *args):               # keep the terminal quiet
             pass
+
+        def end_headers(self):
+            # the page from fttune's site may read what it is answered (the browser keeps it from reading it otherwise)
+            asked = getattr(self, "headers", None)          # (not there for a request too broken to be read)
+            origin = (asked.get("Origin") or "").strip().lower() if asked is not None else ""
+            if origin in SITES:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            super().end_headers()
 
         def _json(self, data, status=200):
             body = json.dumps(data).encode()
@@ -137,7 +150,8 @@ def _handler(session, shelf, anyone=False):
             Any web page can make the browser send requests here, and some requests here change what an engine
             runs on. Two things give such a request away: the name it calls this computer by (a page that had its
             own name pointed at 127.0.0.1 uses that name), and, when the browser says so, where the page that sent
-            it came from. Tools on this computer (the agent tools, curl) name 127.0.0.1 and send no origin.
+            it came from. Tools on this computer (the agent tools, curl) name 127.0.0.1 and send no origin. fttune's
+            page as served from the web (SITES) names 127.0.0.1 too, and is answered as this computer's own page.
             Started with --share, which only a simulated ECU can be, anyone who reaches the port is answered.
             """
             if anyone and session.source == "demo":     # --share: a simulated ECU shown to friends, through a tunnel
@@ -145,10 +159,23 @@ def _handler(session, shelf, anyone=False):
             here = {"%s:%d" % (name, self.server.server_address[1]) for name in ("127.0.0.1", "localhost", "[::1]")}
             origin = self.headers.get("Origin")
             if (self.headers.get("Host") or "").strip().lower() in here and \
-                    (origin is None or origin.strip().lower() in {"http://" + name for name in here}):
+                    (origin is None or origin.strip().lower() in {"http://" + name for name in here}.union(SITES)):
                 return False
             self._json({"error": "this request did not come from fttune's own page on this computer"}, 403)
             return True
+
+        def do_OPTIONS(self):
+            """What the browser asks before the page from fttune's site sends JSON or its language here."""
+            if self._from_elsewhere():
+                return
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Language")
+            if self.headers.get("Access-Control-Request-Private-Network"):     # a site reaching this computer (Chrome)
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_GET(self):
             if self._from_elsewhere():
