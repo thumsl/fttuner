@@ -26,7 +26,7 @@ import os
 import threading
 import time
 
-from . import edit, logdecode, mapfile, sending
+from . import edit, logdecode, logfile, mapfile, sending
 from .i18n import english, later, reason, said, tr
 from .unit import Refused, Stopped
 
@@ -146,14 +146,24 @@ class Logbook:
         return self.session._unit_name()
 
     def _file_for(self, mark):
-        """Where a log with this mark was put when it was read out before, if it still is: a file of the ECU-logs
-        folder for a real ECU, a log on the shelf for a simulated one."""
+        """Where a log with this mark was put when it was read out before, if it still is, under whatever name a
+        person gave it since (logfile: the mark is at the end of its file's name): a file of the ECU-logs folder for a
+        real ECU, a log on the shelf for a simulated one."""
         if self.session.source != "usb":
             name = self._shelved.get(mark)
             shelf = self.session.shelf
             return name if name is not None and shelf is not None and shelf.has(name) else None
-        found = sorted(glob.glob(os.path.join(glob.escape(self.folder), "%s-log*-%s.ftml" % (glob.escape(self._unit_name()), mark))))
+        folder = glob.escape(self.folder)
+        found = (sorted(glob.glob(os.path.join(folder, "*" + glob.escape(" [%s].ftml" % mark)))) or
+                 sorted(glob.glob(os.path.join(folder, "%s-log*-%s.ftml" % (glob.escape(self._unit_name()), mark)))))
         return os.path.basename(found[-1]) if found else None
+
+    def renamed(self, old, new):
+        """A log on the shelf was renamed (logfile.Shelf.rename): a simulated ECU's log read out under the old name is
+        known by the new one."""
+        for mark, name in list(self._shelved.items()):
+            if name == old:
+                self._shelved[mark] = new
 
     def listing(self):
         """The logs in the ECU's memory: {"logs": [{"log", "name", "bytes", "share" (per cent of the memory), "slot"
@@ -377,14 +387,15 @@ class Logbook:
 
     def _keep(self, number, mark, data):
         """Put a log file read out of the ECU where it is listed: a file for a real ECU, the shelf for a simulated one.
-        Returns its file name."""
+        A log that has one already (read out before, or the file made early of this one) is put in its place, under
+        the name it has. Returns its file name."""
         session = self.session
         if session.source != "usb":
-            name = "Simulated ECU, log %d.ftml" % number
+            name = self._file_for(mark) or "Simulated ECU, log %d.ftml" % number
             session.shelf.add(name, data, ecu=True)
             self._shelved[mark] = name
             return name
-        name = "%s-log%d-%s.ftml" % (self._unit_name(), number, mark)
+        name = self._file_for(mark) or "%s [%s].ftml" % (logfile.ecu_title(number), mark)
         os.makedirs(self.folder, exist_ok=True)
         with open(os.path.join(self.folder, name + ".part"), "wb") as fh:
             fh.write(data)

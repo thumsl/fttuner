@@ -222,16 +222,21 @@
 
   <section class="view" id="view-logs" hidden>
     <aside class="sidebar">
-      <div class="table-list files ecu-logs" id="ecu-logs" aria-label="Logs on the ECU" hidden></div>
-      <div class="table-list files" id="log-list"></div>
+      <div class="log-tabs" id="log-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="ecu" aria-selected="false" aria-disabled="true">ECU<span class="quiet"></span></button>
+        <button type="button" role="tab" data-tab="files" aria-selected="true">This computer<span class="quiet"></span></button>
+      </div>
+      <div class="table-list files ecu-logs" id="ecu-logs" role="tabpanel" aria-label="Logs on the ECU" hidden></div>
+      <div class="table-list files" id="log-list" role="tabpanel" aria-label="Log files"></div>
       <input type="search" id="log-search" placeholder="Find a channel" aria-label="Find a channel">
+      <div class="log-views" id="log-views" hidden></div>
       <div class="checks" id="log-channels"></div>
       <div class="resizer" title="Drag to make the list wider or narrower"></div>
     </aside>
     <div class="stage">
       <div class="stage-head">
         <div>
-          <h1 id="log-title">Logs</h1>
+          <div class="log-name"><h1 id="log-title">Logs</h1><button type="button" class="ghost" id="log-rename" aria-label="Rename the log" hidden>✎</button></div>
           <p class="sub" id="log-sub"></p>
         </div>
         <div class="stage-tools" id="log-tools" hidden>

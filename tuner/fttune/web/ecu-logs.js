@@ -7,7 +7,7 @@
 
 import { $, api, app, esc, fmt, post } from './core.js';
 import { t } from './i18n.js';
-import { hideLoading, logFacts, logs, openLog, showLoading } from './logs.js';
+import { hideLoading, logFacts, logs, openLog, paintLogTabs, showLoading } from './logs.js';
 import { notify } from './menu.js';
 import { route } from './app.js';
 
@@ -26,11 +26,11 @@ const over = (state) => !state || ['done', 'failed', 'stopped'].includes(state.s
 
 const size = (bytes) => (bytes < 1e6 ? `${fmt(bytes / 1024, 0)} KB` : `${fmt(bytes / 1048576, 1)} MB`);
 
-/** Show the part, and read the ECU's list of logs if it was not read yet (or ``again``). */
+/** Offer the part (its tab) while an ECU is there, and read its list of logs if it was not read yet (or ``again``). */
 export async function openEcuLogs(again = false) {
-  const part = $('ecu-logs');
-  part.hidden = !there();
-  if (part.hidden) return;
+  logs.ecuThere = there();
+  paintLogTabs();
+  if (!logs.ecuThere) return;
   if (ecu.of !== app.info.unit.serial) Object.assign(ecu, { list: null, of: app.info.unit.serial, all: false, problem: null });
   const running = app.info.ecu_logs;
   if (running && !over(running) && !ecu.following) follow(running);      // started elsewhere: an agent, another page
@@ -66,8 +66,9 @@ function rowWords(entry) {
 
 export function renderEcuLogs() {
   const part = $('ecu-logs');
-  if (part.hidden) return;
+  if (!logs.ecuThere) return;
   const newest = [...(ecu.list || [])].reverse(), now = running();
+  if (logs.ecuCount !== newest.length) { logs.ecuCount = newest.length; paintLogTabs(); }
   const shown = ecu.all ? newest : newest.slice(0, SHOWN);
   const row = (entry) => {
     const busy = Boolean(now && now.log === entry.log);
@@ -78,7 +79,8 @@ export function renderEcuLogs() {
   };
   const said = ecu.problem ? esc(ecu.problem) : ecu.asking && !ecu.list ? t('Reading the ECU’s list of logs…')
     : ecu.list && !newest.length ? t('The ECU holds no logs.') : '';
-  const html = `<h3><span>${t('On the ECU')} <span class="quiet">${newest.length || ''}</span></span>` +
+  // (its tab names it and counts its logs)
+  const html = '<h3>' +
     `<button type="button" class="ghost" id="ecu-newest"${newest.length && !now ? '' : ' disabled'} data-tip="${esc(t('Read the newest log out of the ECU'))}">` +
     `${t('Read newest')}<kbd>R</kbd></button>` +
     `<button type="button" class="ghost" id="ecu-again" aria-label="${esc(t('Read the ECU’s list of logs again'))}" ` +
@@ -225,8 +227,14 @@ export function wireEcuLogs() {
     else if (event.target.closest('#ecu-all')) { ecu.all = true; renderEcuLogs(); }
   });
   $('log-sub').addEventListener('click', (event) => { if (event.target.closest('#ecu-stop')) stopIt(); });
+  // a log read out before and renamed since opens under its new name
+  window.addEventListener('fttune-log-renamed', (event) => {
+    for (const entry of ecu.list || []) if (entry.file === event.detail.old) entry.file = event.detail.file;
+    if (ecu.early === event.detail.old) ecu.early = event.detail.file;
+    renderEcuLogs();
+  });
   document.addEventListener('keydown', (event) => {
-    if (app.view !== 'logs' || $('ecu-logs').hidden || event.metaKey || event.ctrlKey || event.altKey || event.key.toLowerCase() !== 'r') return;
+    if (app.view !== 'logs' || !logs.ecuThere || event.metaKey || event.ctrlKey || event.altKey || event.key.toLowerCase() !== 'r') return;
     const where = event.target instanceof Element ? event.target : null;
     if ((where && where.closest('input, select, textarea, [contenteditable]')) || !$('sheet').hidden) return;
     event.preventDefault();
@@ -236,6 +244,6 @@ export function wireEcuLogs() {
   setInterval(() => {
     if (app.view !== 'logs') return;
     const running = app.info && app.info.ecu_logs && !over(app.info.ecu_logs);
-    if (there() === $('ecu-logs').hidden || (running && !ecu.following)) openEcuLogs();
+    if (there() !== logs.ecuThere || (running && !ecu.following)) openEcuLogs();
   }, 1000);
 }

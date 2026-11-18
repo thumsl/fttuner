@@ -79,7 +79,7 @@ def _handler(session, shelf, anyone=False):
             except ValueError as exc:
                 return self._json({"error": said(exc)}, 422)
             if path == "/api/log":
-                return self._json(log.describe())
+                return self._json(dict(log.describe(), name=shelf.title(one("file"))))
             try:
                 numbers = [CUTS if number.strip() == CUTS else int(number) for number in one("channels").split(",")
                            if number.strip()]
@@ -219,7 +219,9 @@ def _handler(session, shelf, anyone=False):
                     limit = max(1, min(200, int(query.get("limit", [str(finding.LIMIT)])[0])))
                 except ValueError:
                     limit = finding.LIMIT
-                return self._json(session.search(query.get("q", [""])[0], limit, logs=[entry["file"] for entry in shelf.list()]))
+                here = tuple(kind for kind in query.get("here", [""])[0].split(",") if kind in finding.KINDS)
+                return self._json(session.search(query.get("q", [""])[0], limit, logs=[entry["file"] for entry in shelf.list()],
+                                                 here=here))
             if url.path == "/api/notes":
                 return self._json(session.notes())
             if url.path == "/api/scope":
@@ -255,9 +257,10 @@ def _handler(session, shelf, anyone=False):
                     data = shelf.data(name)
                 except KeyError:
                     return self._json({"error": tr("no such log")}, 404)
-                safe = "".join(ch for ch in os.path.basename(name.replace("\\", "/"))
+                # saved as the log is called (a log read out of an ECU without the mark its file name carries)
+                safe = "".join(ch for ch in os.path.basename(shelf.title(name).replace("\\", "/"))
                                if ch.isprintable() and ch not in '"/\\:*?<>|')
-                return self._download(safe or "log.ftml", data)
+                return self._download("%s.ftml" % safe if safe else "log.ftml", data)
             if url.path in ("/api/log", "/api/log/series", "/api/log/table"):
                 return self._log(url.path, query)
             if url.path == "/api/live":
@@ -297,7 +300,7 @@ def _handler(session, shelf, anyone=False):
                 except ValueError as exc:
                     return self._json({"error": said(exc)}, 422)
                 return self._json(entry, 201)
-            if url.path.startswith("/api/autotune/"):
+            if url.path.startswith("/api/autotune/") or url.path == "/api/logs/rename":
                 # only as JSON, as the changes below: a form on another web page cannot send that unasked
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                     return self._json({"error": tr("send JSON")}, 415)
@@ -305,6 +308,17 @@ def _handler(session, shelf, anyone=False):
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
                 return self._json({"error": tr("not JSON")}, 400)
+            if url.path == "/api/logs/rename":            # a log called something else: its file is renamed
+                asked = body if isinstance(body, dict) else {}
+                old = str(asked.get("file", ""))
+                try:
+                    entry = shelf.rename(old, str(asked.get("name", "")))
+                except KeyError:
+                    return self._json({"error": tr("no such log")}, 404)
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 422)
+                session.logbook.renamed(old, entry["file"])
+                return self._json(entry)
             if url.path.startswith("/api/autotune/"):
                 action = url.path[len("/api/autotune/"):]
                 try:

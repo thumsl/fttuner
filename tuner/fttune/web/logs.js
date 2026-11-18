@@ -4,13 +4,14 @@
 // layer over the view while a log is being opened, with a way to stop that. The strips share the height the view
 // has, each channel in a colour of its own: none lies out of sight, and nothing here scrolls up or down.
 
-import { $, api, app, esc, fmt, niceTicks, sized, withLanguage, withUnit } from './core.js';
+import { $, api, app, esc, fmt, niceTicks, post, prefs, sized, store, withLanguage, withUnit } from './core.js';
 import { t } from './i18n.js';
 import { TAGS } from './tables.js';
 import { busyWith, hideNotice, notify, openTuneFile } from './menu.js';
 import { matches } from './search.js';
 import { route } from './app.js';
 import { grip, gripCursor, wheelSays } from './timeline.js';
+import { hideTip } from './tips.js';
 
 export const LOG_FIRST = [24, 0, 1, 231, 55, 25];      // shown first when a log has them: speed, throttle, pressure, lambda, advance, injection
 
@@ -25,15 +26,125 @@ const CUT_HUES = ['#e34948', '#eb6834', '#d99a00', '#a8552d', '#c2255c', '#8e44a
 // than ROOMY, the strips are "tight": a low strip takes LOW_TIGHT (the cuts CUTS_TIGHT: their causes are named in
 // it), and a name has less room above its line (HEAD_TIGHT for HEAD), or none in a strip lower than OVER, where it
 // lies over the line.
+// (Only the cuts' strip keeps that room for its name: a channel's line takes the whole height of its strip, and its
+// name, unit and range lie over the line.)
 const TALLEST = 200, ROOMY = 64, LOW = 54, LOW_TIGHT = 22, CUTS_TIGHT = 38, HEAD = 26, HEAD_TIGHT = 17, OVER = 38;
+const RESTS = 1 / 3;                   // a channel at nought for this share of its readings or more rests at nought
 
 // whole: the readings of the channels shown over the whole log, thinned ({from, to, series: Map id -> series}): what
 // the strip of the whole is drawn from, and the strips while nothing finer is there. detail: the part looked at, and as
 // much again on either side, fetched finer a moment after the last move. range: the part looked at, in seconds.
 // hues: which of the colours each channel shown has (id -> its place among app.colours.lines). tight: see ROOMY.
-export const logs = { list: null, folder: null, file: null, summary: null, picked: [], cutsOn: false, range: null,
+// tab: which list of logs the sidebar shows, the ECU's ('ecu') or this computer's ('files'), as a person last chose;
+// the ECU's is shown only while one is there (ecuThere, with ecuCount logs: ecu-logs.js keeps those). joined: the
+// channels drawn in the strip of the one before them in ``picked`` (see groups).
+export const logs = { list: null, folder: null, file: null, summary: null, picked: [], joined: new Set(), cutsOn: false, range: null,
   whole: null, detail: null, strips: [], hover: null, drag: null, asked: 0, finer: 0, timer: 0, frame: 0, opening: null,
-  hues: new Map(), tight: false };
+  hues: new Map(), tight: false, tab: store.get('fttune-log-tab') === 'files' ? 'files' : 'ecu', ecuThere: false, ecuCount: 0 };
+
+const channelOf = (id) => (logs.summary ? logs.summary.channels.find((channel) => channel.id === id) : null);
+
+/** The channels shown, as a view is kept (prefs: log_views): their numbers in the order of their strips, those drawn
+ *  in another's strip, and whether the cuts' strip is shown. */
+const viewNow = () => ({ channels: [...logs.picked], joined: logs.picked.filter((id) => logs.joined.has(id)),
+  cuts: logs.cutsOn || !(logs.summary && logs.summary.cuts.length) });       // (a log where nothing cut leaves them as they were)
+
+/** The channels shown are what the next log opens with (those of them it has): kept in this browser. */
+function remember() {
+  store.set('fttune-log-channels', JSON.stringify(viewNow()));
+}
+
+function remembered() {
+  try {
+    const view = JSON.parse(store.get('fttune-log-channels') || 'null');
+    return view && Array.isArray(view.channels) ? view : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two channels are of a kind that one scale is right for: both measured, in one unit (a family, for ⊕). */
+function sameScale(a, b) {
+  const one = channelOf(a), other = channelOf(b);
+  return Boolean(one && other && one.kind === 'analog' && other.kind === 'analog' && one.unit === other.unit);
+}
+
+/** The channels shown, as their strips: each a list of channels, those joined to a strip drawn in it. Any channels
+ *  can share a strip (a person drags one onto another): on one scale where they share a unit, each on its own
+ *  where they do not (see scaleOf). */
+export function groups() {
+  const found = [];
+  for (const id of logs.picked) {
+    const last = found[found.length - 1];
+    if (last && logs.joined.has(id)) last.push(id); else found.push([id]);
+  }
+  return found;
+}
+
+/** A channel leaves its strip: one joined after it, where it was the strip's first, is the first in its place. */
+function release(id) {
+  const next = logs.picked[logs.picked.indexOf(id) + 1];
+  if (!logs.joined.has(id) && next != null && logs.joined.has(next)) logs.joined.delete(next);
+  logs.joined.delete(id);
+}
+
+/** The strip ⊕ draws a channel in: of the other strips of its unit, the one with a channel FT Manager lists nearest
+ *  to it (it lists those of a kind one after the other: each cylinder's exhaust temperature, the O2 readings); or
+ *  none. A unit alone does not tell: the engine's and the air's temperature are in °C too. */
+function stripFor(id) {
+  const order = new Map(logs.summary.channels.map((channel, at) => [channel.id, at]));
+  const apart = (members) => Math.min(...members.map((other) => Math.abs(order.get(other) - order.get(id))));
+  return groups().filter((members) => !members.includes(id) && members.every((other) => sameScale(other, id)))
+    .sort((a, b) => apart(a) - apart(b))[0] || null;
+}
+
+/** Put a channel among those shown (ticking it if it was not): ``into`` a channel's strip, as its last; or before a
+ *  channel's row (``before``; none: after all), in that channel's strip where ``inside``, else in a strip of its own.
+ *  In a strip each line has a colour of its own. */
+function place(id, { into = null, before = null, inside = false }) {
+  if (id === into || id === before) return;
+  if (logs.picked.includes(id)) release(id);
+  logs.picked = logs.picked.filter((other) => other !== id);
+  const members = into != null ? groups().find((group) => group.includes(into)) : null;
+  const at = members ? logs.picked.indexOf(members[members.length - 1]) + 1 : before != null ? logs.picked.indexOf(before) : -1;
+  logs.picked.splice(at < 0 ? logs.picked.length : at, 0, id);
+  if (members || inside) logs.joined.add(id); else logs.joined.delete(id);
+  colour();
+  const theirs = (groups().find((group) => group.includes(id)) || []).filter((other) => other !== id).map((other) => logs.hues.get(other));
+  if (!theirs.includes(logs.hues.get(id))) return;
+  const taken = app.colours.lines.map(() => 0);
+  for (const hue of logs.hues.values()) taken[hue] += 1;
+  const free = taken.map((count, hue) => [count, hue]).filter(([, hue]) => !theirs.includes(hue)).sort((a, b) => a[0] - b[0]);
+  if (free.length) logs.hues.set(id, free[0][1]);
+}
+
+/** ⊕: draw a channel in the strip stripFor gives it; ⊖ (``apart``): in a strip of its own, after the one it leaves. */
+function join(id, apart = false) {
+  const members = apart ? groups().find((group) => group.includes(id)) : stripFor(id);
+  if (!members) return;
+  if (!apart) { place(id, { into: members[0] }); return; }
+  const after = groups()[groups().findIndex((group) => group.includes(id)) + 1];
+  place(id, { before: after ? after[0] : null });
+}
+
+/** The two tabs over the lists of logs: one list in sight at a time, so that the channels under it keep the room.
+ *  The ECU's tab waits, greyed, while no ECU is there; each tab counts its logs. */
+export function paintLogTabs() {
+  const tab = logs.ecuThere && logs.tab === 'ecu' ? 'ecu' : 'files';
+  for (const button of $('log-tabs').querySelectorAll('button[data-tab]')) {
+    const mine = button.dataset.tab === tab, ecu = button.dataset.tab === 'ecu';
+    button.setAttribute('aria-selected', String(mine));
+    button.tabIndex = mine ? 0 : -1;
+    const count = ecu ? (logs.ecuThere ? logs.ecuCount : 0) : (logs.list ? logs.list.length : 0);
+    button.querySelector('.quiet').textContent = count ? String(count) : '';
+    if (ecu) {
+      button.setAttribute('aria-disabled', String(!logs.ecuThere));
+      button.dataset.tip = logs.ecuThere ? t('The logs the ECU keeps in its own memory') : t('No ECU is connected.');
+    }
+  }
+  $('ecu-logs').hidden = tab !== 'ecu';
+  $('log-list').hidden = tab !== 'files';
+}
 
 export function logMessage(text) {
   $('strips').hidden = true;
@@ -56,6 +167,7 @@ export async function openLogs(wanted) {
   const file = logs.list.some((entry) => entry.file === wanted) ? wanted : logs.file || (logs.list[0] && logs.list[0].file);
   if (!file) {
     $('log-title').textContent = t('Logs');
+    $('log-rename').hidden = true;
     $('log-sub').textContent = '';
     $('log-channels').innerHTML = '';
     logMessage(`${logs.folder ? t('There are no FT Manager log files (.ftml) in {folder}.', { folder: logs.folder }) : t('No folder of log files was given.')} ${
@@ -67,9 +179,12 @@ export async function openLogs(wanted) {
 
 export function renderLogList() {
   const current = logs.opening ? logs.opening.file : logs.file;
-  $('log-list').innerHTML = logs.list && logs.list.length ? `<h3>${t('Log files')} <span class="quiet">${logs.list.length}</span></h3>` + logs.list.map((entry) =>
-    `<button type="button" data-file="${esc(entry.file)}"${entry.file === current ? ' aria-current="true"' : ''}>${esc(entry.file.replace(/\.ftml$/i, ''))}` +
-    `<small>${fmt(entry.bytes / 1e6, 1)} MB${entry.ecu ? ` · ${t('from the ECU')}` : entry.added ? ` · ${t('opened here')}` : ''}</small></button>`).join('') : '';
+  // (its tab says how many there are) each called as the program calls it, the mark of one read out of an ECU left out
+  $('log-list').innerHTML = logs.list && logs.list.length ? logs.list.map((entry) =>
+    `<button type="button" data-file="${esc(entry.file)}"${entry.file === current ? ' aria-current="true"' : ''}><span class="name">${esc(entry.name || entry.file.replace(/\.ftml$/i, ''))}</span>` +
+    `<small>${fmt(entry.bytes / 1e6, 1)} MB${entry.ecu ? ` · ${t('from the ECU')}` : entry.added ? ` · ${t('opened here')}` : ''}</small></button>`).join('')
+    : logs.list ? `<p class="none">${logs.folder ? t('There are no FT Manager log files (.ftml) in {folder}.', { folder: esc(logs.folder) }) : t('No folder of log files was given.')}</p>` : '';
+  paintLogTabs();
 }
 
 /** Hand log files picked or dropped on the page to the app, and show the last one. */
@@ -155,19 +270,25 @@ export async function openLog(file, { again = false } = {}) {
   if (logs.opening) logs.opening.controller.abort();
   const controller = new AbortController(), opening = { file, controller };
   logs.opening = opening;
-  const name = file.replace(/\.ftml$/i, '');
+  const listed = (logs.list || []).find((entry) => entry.file === file);
+  const name = (listed && listed.name) || file.replace(/\.ftml$/i, '');
   if (!again) {
     renderLogList();
     showLoading({ what: t('Opening {name}…', { name }), doing: t('Reading the log file…'), cancel: () => controller.abort() });
   }
-  let summary, whole, picked, cutsOn, range, hues;
+  let summary, whole, picked, joined, cutsOn, range, hues;
   try {
     summary = await api(`/api/log?file=${encodeURIComponent(file)}`, { signal: controller.signal });
     const sampled = summary.channels.filter((channel) => channel.samples), has = new Set(sampled.map((channel) => channel.id));
-    const keep = again && logs.file === file && logs.range;
-    picked = keep ? logs.picked.filter((id) => has.has(id)) : LOG_FIRST.filter((id) => has.has(id));
-    if (!keep && !picked.length) picked = sampled.filter((channel) => channel.kind === 'analog').slice(0, 4).map((channel) => channel.id);
-    cutsOn = (keep ? logs.cutsOn : true) && summary.cuts.length > 0;
+    // the same log again keeps what it showed; another opens with what the last showed (those channels it has), else
+    // with the first ones (LOG_FIRST)
+    const keep = again && logs.file === file && logs.range, last = keep ? null : remembered();
+    const before = keep ? logs.picked : last ? last.channels : [];
+    picked = before.filter((id) => has.has(id));
+    joined = new Set((keep ? [...logs.joined] : last ? last.joined || [] : []).filter((id) => picked.includes(id)));
+    if (!picked.length) picked = LOG_FIRST.filter((id) => has.has(id));
+    if (!picked.length) picked = sampled.filter((channel) => channel.kind === 'analog').slice(0, 4).map((channel) => channel.id);
+    cutsOn = (keep ? logs.cutsOn : last ? last.cuts !== false : true) && summary.cuts.length > 0;
     hues = keep ? logs.hues : new Map();
     range = keep ? [Math.max(summary.start_s, logs.range[0]), Math.min(summary.end_s, logs.range[1])] : [summary.start_s, summary.end_s];
     if (!again) showLoading({ what: t('Opening {name}…', { name }), doing: t('Reading its channels…'), cancel: () => controller.abort() });
@@ -184,10 +305,12 @@ export async function openLog(file, { again = false } = {}) {
   }
   if (logs.opening !== opening) return;
   logs.opening = null;
-  Object.assign(logs, { file, summary, picked, cutsOn, range, whole, hues, detail: null, hover: null, drag: null });
+  Object.assign(logs, { file, summary, picked, joined, cutsOn, range, whole, hues, detail: null, hover: null, drag: null,
+    name: summary.name || name });
   colour();
   renderLogList();
-  $('log-title').textContent = name;
+  $('log-title').textContent = logs.name;
+  $('log-rename').hidden = false;
   $('log-sub').classList.remove('noted');
   $('log-sub').textContent = logFacts(summary);
   renderLogChannels();
@@ -210,29 +333,156 @@ export function saveLog() {
   if (!logs.file) { notify(t('Open a log first: the log on show is what is saved.')); return; }
   const link = document.createElement('a');
   link.href = `/api/log/file?file=${encodeURIComponent(logs.file)}`;
-  link.download = /\.ftml$/i.test(logs.file) ? logs.file : `${logs.file}.ftml`;
+  link.download = `${(logs.name || logs.file.replace(/\.ftml$/i, '')).replace(/["/\\:*?<>|]/g, '')}.ftml`;     // as it is called
   document.body.appendChild(link);
   link.click();
   link.remove();
 }
 
+// ---- renaming the log on show --------------------------------------------------------------------------------------
+
+/** The log's name becomes a box to type its new name in, in its place (nothing moves): Enter, or leaving the box,
+ *  renames it; Escape leaves it as it was. Its file is renamed, so that it is called so everywhere. */
+export function startRename() {
+  const title = $('log-title');
+  if (!logs.file || logs.opening || title.querySelector('input')) return;
+  const was = logs.name || '';
+  title.innerHTML = `<input class="log-title-input" value="${esc(was)}" aria-label="${esc(t('New name of the log'))}" maxlength="120" spellcheck="false">`;
+  const box = title.querySelector('input'), file = logs.file;
+  box.select();
+  let done = false;
+  const finish = async (keep) => {
+    if (done) return;
+    done = true;
+    const wanted = box.value.trim();
+    if (!keep || !wanted || wanted === was) { title.textContent = was; return; }
+    title.textContent = wanted;                         // said at once; put back if it cannot be
+    try {
+      const answer = await post('/api/logs/rename', { file, name: wanted });
+      await renamed(file, answer);
+    } catch (error) {
+      if (logs.file === file) title.textContent = logs.name;
+      notify(/[.!?]$/.test(error.message) ? error.message : `${error.message}.`);
+    }
+  };
+  box.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    finish(event.key === 'Enter');
+  });
+  box.addEventListener('blur', () => finish(true));
+}
+
+/** A log was renamed: its new file name wherever the old one was (the address, the lists, the ECU's list). */
+async function renamed(old, answer) {
+  if (logs.file === old) {
+    Object.assign(logs, { file: answer.file, name: answer.name });
+    $('log-title').textContent = answer.name;
+    history.replaceState(null, '', `#logs/${encodeURIComponent(answer.file)}`);
+  }
+  try {
+    const listed = await api('/api/logs');
+    Object.assign(logs, { list: listed.logs, folder: listed.folder });
+  } catch { /* the list is fetched again when next shown */ logs.list = null; }
+  renderLogList();
+  window.dispatchEvent(new CustomEvent('fttune-log-renamed', { detail: { old, file: answer.file } }));
+}
+
+// ---- views: channels saved to be shown together again ------------------------------------------------------------
+
+const DEFAULT_VIEW = () => ({ name: t('Default'), channels: LOG_FIRST, joined: [], cuts: true, mine: false });
+
+/** The views on offer: the first channels (LOG_FIRST), then those a person saved (prefs: log_views). */
+const views = () => [DEFAULT_VIEW(), ...(prefs().log_views || []).map((view) => ({ ...view, mine: true }))];
+
+/** Show a view's channels, those of them the log has, in its order and strips. */
+function showView(view) {
+  if (!logs.summary) return;
+  const has = new Set(logs.summary.channels.filter((channel) => channel.samples).map((channel) => channel.id));
+  logs.picked = view.channels.filter((id) => has.has(id));
+  logs.joined = new Set((view.joined || []).filter((id) => logs.picked.includes(id)));
+  logs.cutsOn = view.cuts !== false && logs.summary.cuts.length > 0;
+  colour();
+  remember();
+  renderLogChannels();
+  fetchLogSeries();
+}
+
+/** Keep the views: in the preferences, over restarts. */
+async function keepViews(kept) {
+  try {
+    const answer = await post('/api/prefs', { log_views: kept.map(({ name, channels, joined, cuts }) => ({ name, channels, joined, cuts })) });
+    if (app.info) app.info.prefs = answer;
+  } catch (error) {
+    notify(/[.!?]$/.test(error.message) ? error.message : `${error.message}.`);
+  }
+  renderViews();
+}
+
+/** The list of views, over the channels: each shows its channels when pressed, a person's own can be deleted, and the
+ *  channels shown can be saved as one (a name taken before takes its place). */
+function renderViews() {
+  const box = $('log-views');
+  box.innerHTML = views().map((view, at) => `<div class="view-row"><button type="button" data-view="${at}" class="view-go"><span>${esc(view.name)}</span>` +
+    `<small>${view.channels.length === 1 ? t('1 channel') : t('{count} channels', { count: view.channels.length })}</small></button>` +
+    (view.mine ? `<button type="button" class="view-drop" data-drop="${esc(view.name)}" aria-label="${esc(t('Delete the view {name}', { name: view.name }))}" ` +
+      `data-tip="${esc(t('Delete the view {name}', { name: view.name }))}">×</button>` : '') + '</div>').join('') +
+    `<form class="view-save"><input name="name" maxlength="60" spellcheck="false" placeholder="${esc(t('Name of a new view'))}" aria-label="${esc(t('Name of a new view'))}">` +
+    `<button type="submit" class="ghost"${logs.summary ? '' : ' disabled'}>${t('Save view')}</button></form>` +
+    `<p class="view-note">${t('Saves the channels shown, with the strips they share.')}</p>`;
+}
+
+function toggleViews(open = $('log-views').hidden) {
+  const box = $('log-views'), button = $('log-views-open');
+  if (open && !button) return;
+  if (open) {
+    hideTip();                                        // the button's tip would lie over the list
+    const side = box.parentElement.getBoundingClientRect(), head = button.closest('h3').getBoundingClientRect();
+    box.style.top = `${Math.round(head.bottom - side.top + 2)}px`;
+    renderViews();
+  }
+  box.hidden = !open;
+  if (button) button.setAttribute('aria-expanded', String(open));
+}
+
+/** The channels of the log, to tick: those shown first, whatever is looked for (the cuts and then the channels in the
+ *  order of their strips, each tick in its strip's colour), then the rest that the words looked for fit. A channel
+ *  ticked goes up among those shown and one let go back to its place: the rows under it stay where they are. Among
+ *  those shown, one that can be drawn in another's strip (stripFor) has a button for that, and one drawn in another's
+ *  strip sits under that one, with a button to have a strip of its own again. */
 export function renderLogChannels() {
   const summary = logs.summary;
   if (!summary) { $('log-channels').innerHTML = ''; return; }
   const filter = $('log-search').value.trim().toLowerCase();
-  const picked = new Set(logs.picked);
-  const row = (channel) => `<label title="${t('{key}, channel {id}, every {ms} ms', { key: esc(channel.key), id: channel.id, ms: channel.every_ms })}">
+  const picked = new Set(logs.picked), known = new Map(summary.channels.map((channel) => [channel.id, channel]));
+  const row = (channel, { joined = false, tool = '' } = {}) => `<label data-id="${channel.id}"${picked.has(channel.id) ? ' data-shown="1"' : ''}${joined ? ' class="joined"' : ''} title="${
+    t('{key}, channel {id}, every {ms} ms', { key: esc(channel.key), id: channel.id, ms: channel.every_ms })}">
     <input type="checkbox" value="${channel.id}"${picked.has(channel.id) ? ` checked style="accent-color:${lineToken(channel.id)}"` : ''}>
-    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span><span class="more">${esc(channel.unit)}</span></label>`;
-  const wantedHere = summary.channels.filter((channel) => channel.samples && matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []));
+    <span class="name">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</span>${tool}<span class="more">${esc(channel.unit)}</span></label>`;
+  const tool = (id, apart) => {
+    const into = apart ? null : stripFor(id), said = apart ? t('Draw it in a strip of its own')
+      : into && t('Draw it in the strip of {name}, on one scale', { name: (known.get(into[0]) || {}).label });
+    return said ? `<button type="button" class="join" data-${apart ? 'apart' : 'join'}="${id}" aria-label="${esc(said)}" data-tip="${esc(said)}">${apart ? '⊖' : '⊕'}</button>` : '';
+  };
+  const wantedHere = summary.channels.filter((channel) => channel.samples && !picked.has(channel.id) &&
+    matches(filter, [channel.label, channel.key], channel.hidden ? ['extra'] : []));
   const measured = wantedHere.filter((channel) => channel.kind === 'analog'), flags = wantedHere.filter((channel) => channel.kind !== 'analog');
   const cut = summary.cuts.length;
-  const cuts = matches(filter, [t('Cuts'), 'cuts'], []) ? `<label class="cuts-entry" data-tip="${esc(cut ? t('Everything that cut the engine, in one strip: what cut, how much and for how long')
+  const cuts = `<label class="cuts-entry" data-id="${CUTS}"${logs.cutsOn ? ' data-shown="1"' : ''} data-tip="${esc(cut ? t('Everything that cut the engine, in one strip: what cut, how much and for how long')
     : t('Nothing cut the engine during this log'))}"><input type="checkbox" value="${CUTS}" style="accent-color:${CUT_HUES[0]}"${logs.cutsOn ? ' checked' : ''}${cut ? '' : ' disabled'}>
-    <span class="name">${t('Cuts')}</span><span class="more">${cut ? (cut === 1 ? t('1 cause') : t('{count} causes', { count: cut })) : t('none')}</span></label>` : '';
-  $('log-channels').innerHTML = cuts + (measured.length ? `<h3>${t('Measured')} <span class="quiet">${measured.length}</span></h3>${measured.map(row).join('')}` : '') +
-    (flags.length ? `<h3>${t('Switches and states')} <span class="quiet">${flags.length}</span></h3>${flags.map(row).join('')}` : '') ||
-    `<p class="sub" style="padding:12px 8px">${t('No channel matches.')}</p>`;
+    <span class="name">${t('Cuts')}</span><span class="more">${cut ? (cut === 1 ? t('1 cause') : t('{count} causes', { count: cut })) : t('none')}</span></label>`;
+  const shown = [...(logs.cutsOn ? [cuts] : []), ...groups().flatMap((members) => members.filter((id) => known.has(id))
+    .map((id, place) => row(known.get(id), { joined: place > 0, tool: tool(id, place > 0) })))];
+  const rest = (!logs.cutsOn && matches(filter, [t('Cuts'), 'cuts'], []) ? cuts : '') +
+    (measured.length ? `<h3>${t('Measured')} <span class="quiet">${measured.length}</span></h3>${measured.map(row).join('')}` : '') +
+    (flags.length ? `<h3>${t('Switches and states')} <span class="quiet">${flags.length}</span></h3>${flags.map(row).join('')}` : '');
+  // the heading of those shown is there even when none is (a channel is dragged up to it), with the views at its end
+  const opener = `<button type="button" id="log-views-open" aria-haspopup="true" aria-expanded="${!$('log-views').hidden}" ` +
+    `data-tip="${esc(t('Channels saved to be shown together again'))}">${t('Views')} ▾</button>`;
+  $('log-channels').innerHTML = `<h3 class="shown"><span data-tip="${esc(t('Drag a channel to move it, onto another to draw them in one strip, up here to show it, out of here to stop showing it'))}">` +
+    `${t('Shown')} <span class="quiet">${shown.length || ''}</span></span>${opener}</h3>${shown.join('')}` +
+    (rest || (filter ? `<p class="sub" style="padding:12px 8px">${t('No channel matches.')}</p>` : ''));
 }
 
 /** Fetch the whole log's readings of what is shown again (other channels ticked, another width), and draw them. */
@@ -352,27 +602,34 @@ function hue(cause) {
   return CUT_HUES[(at < 0 ? CUT_HUES.length - 1 : at) % CUT_HUES.length];
 }
 
-/** Lay out a strip for each channel shown (the cuts first), the time axis and the strip of the whole log. */
+/** Lay out a strip for each channel shown, or for channels drawn together (the cuts first), the time axis and the
+ *  strip of the whole log. A strip of several names each in its colour; its range is theirs together, one scale. */
 function layout() {
   if (!logs.whole) { logMessage(t('Tick a channel on the left to see it.')); return; }
-  const shown = [...(logs.cutsOn ? [CUTS] : []), ...logs.picked].filter((id) => logs.whole.series.has(id));
+  const shown = [...(logs.cutsOn ? [[CUTS]] : []), ...groups()].map((ids) => ids.filter((id) => logs.whole.series.has(id))).filter((ids) => ids.length);
   const decimals = new Map(logs.summary.channels.map((channel) => [channel.id, channel.decimals]));
-  $('strips').innerHTML = shown.map((id) => {
-    const series = logs.whole.series.get(id);
+  const scales = shown.map(scaleOf);
+  $('strips').innerHTML = shown.map((ids, at) => {
+    const id = ids[0], series = logs.whole.series.get(id), scale = scales[at];
     if (id === CUTS) {
       const causes = logs.summary.cuts.map((cut) => `<span class="cause"><i style="background:${hue(cut.cause)}"></i>${esc(cut.name)} ` +
         `<span class="unit">${fmt(cut.seconds, cut.seconds < 1 ? 2 : 1)} s</span>${(cut.why || []).length ? ` · ${esc(cut.why.join(', '))}` : ''}</span>`).join('');
       return `<div class="strip cuts"><div class="head"><span class="label">${t('Cuts')}</span><span class="causes">${causes}</span>` +
         '<span class="now"></span></div><canvas></canvas></div>';
     }
-    return `<div class="strip${series.kind === 'analog' ? '' : ' flag'}"><div class="head">
-    <span class="label">${esc(series.label)}</span><span class="unit">${esc(series.unit)}</span>
-    <span class="span">${series.samples ? t('{low} to {high}', { low: fmt(series.min, decimals.get(id)), high: fmt(series.max, decimals.get(id)) }) : t('nothing recorded here')}</span>
+    const names = ids.length === 1 ? `<span class="label">${esc(series.label)}</span>` : ids.map((one) => {
+      const member = logs.whole.series.get(one);
+      return `<span class="label member"><i style="background:${lineToken(one)}"></i>${esc(member.label)}${scale.own && member.unit ? ` <span class="unit">${esc(member.unit)}</span>` : ''}</span>`;
+    }).join('');
+    const range = scale.samples ? t('{low} to {high}', { low: fmt(scale.min, decimals.get(id)), high: fmt(scale.max, decimals.get(id)) }) : t('nothing recorded here');
+    return `<div class="strip${ids.every((one) => logs.whole.series.get(one).kind !== 'analog') ? ' flag' : ''}${ids.length > 1 ? ' together' : ''}"><div class="head">
+    ${names}${scale.own ? '' : `<span class="unit">${esc(series.unit)}</span><span class="span">${range}</span>`}
     <span class="now"></span></div><canvas></canvas></div>`;
   }).join('') + `<div class="time-axis"><canvas class="ticks"></canvas><canvas class="overview" aria-label="${esc(t('The whole log, with the part shown above marked'))}"></canvas></div>`;
   const nodes = [...$('strips').querySelectorAll('.strip')];
-  logs.strips = shown.map((id, i) => ({ id, decimals: decimals.get(id) || 0, node: nodes[i], canvas: nodes[i].querySelector('canvas'),
-    now: nodes[i].querySelector('.now'), low: id === CUTS || logs.whole.series.get(id).kind !== 'analog' }));
+  logs.strips = shown.map((ids, i) => ({ id: ids[0], ids, decimals: new Map(ids.map((id) => [id, decimals.get(id) || 0])), node: nodes[i],
+    canvas: nodes[i].querySelector('canvas'), now: nodes[i].querySelector('.now'),
+    low: ids[0] === CUTS || ids.every((one) => logs.whole.series.get(one).kind !== 'analog'), ...scales[i] }));
   logs.axis = $('strips').querySelector('.time-axis .ticks');
   logs.overview = $('strips').querySelector('.time-axis .overview');
   $('strips').hidden = false;
@@ -382,6 +639,30 @@ function layout() {
   $('log-run').hidden = !(runTo > runFrom);
   fit();
   drawStrips();
+}
+
+/** A strip's scale, over the whole log: from the lowest reading of its channels to the highest ("samples": whether
+ *  there are any); and how it shows nought. A channel alone that rests there (RESTS of its readings, or more) and
+ *  leaves it at times is acting where it is off nought, as a correction does: its nought line is drawn and the
+ *  stretches off it are filled ("fill"). One, or several together, going either side of nought has the line ("line"). */
+function scaleOf(ids) {
+  const all = ids[0] === CUTS ? [] : ids.map((id) => logs.whole.series.get(id)).filter((series) => series && series.samples && series.values.length);
+  if (!all.length) return { samples: 0, min: 0, max: 0, line: false, fill: false, own: null };
+  const min = Math.min(...all.map((series) => series.min)), max = Math.max(...all.map((series) => series.max));
+  const scale = { samples: all.reduce((sum, series) => sum + series.samples, 0), min, max, line: false, fill: false, own: null };
+  // channels of several units drawn together: each line on a scale of its own, from its lowest to its highest
+  if (new Set(all.map((series) => series.unit)).size > 1) {
+    scale.own = new Map(all.map((series) => [series.id, { min: series.min, max: series.max }]));
+    return scale;
+  }
+  if (!(min < max)) return scale;
+  if (all.length === 1) {
+    let at = 0;
+    for (const value of all[0].values) if (value === 0) at += 1;
+    scale.fill = at / all[0].values.length >= RESTS;
+  }
+  scale.line = scale.fill || (min < 0 && max > 0);
+  return scale;
 }
 
 /** Share the height the view has among the strips (see TALLEST), so that every one of them is in sight and nothing
@@ -402,12 +683,13 @@ function fit() {
   for (const strip of logs.strips) {
     strip.high = Math.max(1, Math.floor(strip.low ? lowHigh(strip) * less : high));
     strip.node.style.height = `${strip.high}px`;
-    strip.node.classList.toggle('over', logs.tight && strip.high < OVER);
+    strip.node.classList.toggle('over', strip.id !== CUTS || (logs.tight && strip.high < OVER));
   }
 }
 
-/** Where what a strip draws begins: under the room its name has, or at its top where the name lies over the line. */
-const headOf = (strip) => (!logs.tight ? HEAD : strip.high < OVER ? 0 : HEAD_TIGHT);
+/** Where what a strip draws begins: a channel's line at the top of its strip, under its name; the cuts under the room
+ *  their names have, or at the top where those lie over the bands. */
+const headOf = (strip) => (strip.id !== CUTS ? 0 : !logs.tight ? HEAD : strip.high < OVER ? 0 : HEAD_TIGHT);
 
 function paint() {
   if (logs.frame) return;
@@ -522,22 +804,54 @@ export function drawStrips() {
       }
     } else {
       if (cuts) bands(ctx, cuts.runs, x, wide, top, height, false);
-      const series = source(strip.id), scale = logs.whole.series.get(strip.id), mine = lineColour(strip.id);
-      if (series && series.samples && series.values.length) {
-        const flat = scale.max === scale.min, low = height - 4, room = Math.max(1, low - top - 3);
-        const y = (value) => (flat ? low - room / 2 : low - room * (value - scale.min) / (scale.max - scale.min));
+      // one scale for the strip, whichever of its channels are drawn in it (strip.min to strip.max: see scaleOf)
+      const flat = !(strip.max > strip.min), low = height - 4, room = Math.max(1, low - top - 3);
+      const stripY = (value) => (flat ? low - room / 2 : low - room * (value - strip.min) / (strip.max - strip.min)), y = stripY;
+      if (strip.line && !flat) {
+        // nought, dashed across the strip: what a correction rests at, and acts away from
+        const base = Math.round(y(0)) + 0.5;
+        ctx.save();
+        ctx.strokeStyle = colours.axis;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, base);
+        ctx.lineTo(wide, base);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const said = [];
+      for (const id of strip.ids) {
+        const series = source(id), mine = lineColour(id);
+        if (!series || !series.samples || !series.values.length) continue;
+        const own = strip.own && strip.own.get(id), level = !own ? null : !(own.max > own.min) ? () => low - room / 2
+          : (value) => low - room * (value - own.min) / (own.max - own.min);
+        const y = level || stripY;
         const steps = series.kind !== 'analog';
         const [first, last] = within(series.seconds, from, to);
-        ctx.beginPath();
+        const line = new Path2D();
         for (let i = first; i <= last; i += 1) {
-          if (i === first) { ctx.moveTo(x(series.seconds[i]), y(series.values[i])); continue; }
-          if (steps) ctx.lineTo(x(series.seconds[i]), y(series.values[i - 1]));       // a switch holds its state until it changes
-          ctx.lineTo(x(series.seconds[i]), y(series.values[i]));
+          if (i === first) { line.moveTo(x(series.seconds[i]), y(series.values[i])); continue; }
+          if (steps) line.lineTo(x(series.seconds[i]), y(series.values[i - 1]));       // a switch holds its state until it changes
+          line.lineTo(x(series.seconds[i]), y(series.values[i]));
+        }
+        if (strip.fill && !flat) {
+          // a channel resting at nought: what lies off it filled faintly in its colour, so that each stretch it acts
+          // in stands out however low the strip is
+          const area = new Path2D(line);
+          area.lineTo(x(series.seconds[last]), y(0));
+          area.lineTo(x(series.seconds[first]), y(0));
+          area.closePath();
+          ctx.save();
+          ctx.globalAlpha = 0.24;
+          ctx.fillStyle = mine;
+          ctx.fill(area);
+          ctx.restore();
         }
         ctx.strokeStyle = mine;
-        ctx.lineWidth = height < 40 ? 1.5 : 2;
+        ctx.lineWidth = height < 40 || strip.ids.length > 2 ? 1.5 : 2;
         ctx.lineJoin = ctx.lineCap = 'round';
-        ctx.stroke();
+        ctx.stroke(line);
         if (logs.hover != null && !logs.drag) {
           const index = nearest(series.seconds, logs.hover);
           ctx.beginPath();
@@ -547,8 +861,16 @@ export function drawStrips() {
           ctx.strokeStyle = colours.surface;
           ctx.lineWidth = 2;
           ctx.stroke();
-          strip.now.textContent = withUnit(fmt(series.values[index], strip.decimals), series.unit);
+          said.push([id, fmt(series.values[index], strip.decimals.get(id)), series.unit]);
         }
+      }
+      // the value of each of its channels there; several each in its colour, the unit said once
+      if (said.length === 1) strip.now.textContent = withUnit(said[0][1], said[0][2]);
+      else if (said.length && strip.own) {
+        strip.now.innerHTML = said.map(([id, value, unit]) => `<b style="color:${lineToken(id)}">${esc(withUnit(value, unit))}</b>`).join(' · ');
+      } else if (said.length) {
+        strip.now.innerHTML = `${said.map(([id, value]) => `<b style="color:${lineToken(id)}">${esc(value)}</b>`).join(' · ')}` +
+          `${said[0][2] ? ` <span class="unit">${esc(said[0][2])}</span>` : ''}`;
       }
     }
     if (logs.drag && logs.drag.how === 'pick') {
@@ -658,6 +980,119 @@ function onOverview(event) {
   return { box, at: summary.start_s + px / box.width * length, how: grip(px, x(logs.range[0]), x(logs.range[1])) };
 }
 
+// ---- dragging channels in the list ---------------------------------------------------------------------------------
+// A row is dragged: dropped in the middle of a shown channel's row, the channel is drawn in that channel's strip;
+// between rows of those shown it goes there (in a strip of its own, or in the strip of the rows on either side where
+// they share one), ticked if it was not; out of those shown it is no longer shown. Nothing in the list moves while it
+// is dragged: a line says where it would go, a ring which strip it would be drawn in. Joining takes the middle of a
+// row (INTO) and is kept while the pointer stays well inside it (STAY), so that it does not flicker into moving.
+
+const DRAG_FROM = 4;                                  // px a press moves before it is a drag
+const INTO = [0.3, 0.7], STAY = [0.18, 0.82];          // shares of a row's height: where joining begins, and holds
+const EDGE = 32;                                      // px from the list's top or bottom where it scrolls by itself
+const dragging = { id: null, row: null, x: 0, y: 0, moved: false, ghost: null, target: null, frame: 0, ended: 0 };
+
+/** The rows of the channels shown (not the cuts), in the order of their strips. */
+const shownRows = () => [...$('log-channels').querySelectorAll('label[data-shown]')].filter((row) => row.dataset.id !== CUTS);
+
+/** Where a drop at (x, y) would put the channel dragged: {how: 'into', row} (that channel's strip), {how: 'at',
+ *  index} (before the index-th shown row; their number: after all), {how: 'hide'}, or null (nothing). */
+function dropAt(x, y) {
+  const list = $('log-channels'), box = list.getBoundingClientRect();
+  if (x < box.left - 24 || x > box.right + 24 || y < box.top - EDGE || y > box.bottom + EDGE) return null;
+  const rows = shownRows(), shown = logs.picked.includes(dragging.id);
+  const under = document.elementFromPoint(Math.min(Math.max(x, box.left + 1), box.right - 1), Math.min(Math.max(y, box.top + 1), box.bottom - 1));
+  const row = under && under.closest('#log-channels label[data-id]');
+  if (row && row.dataset.shown && row.dataset.id !== CUTS) {
+    const r = row.getBoundingClientRect(), share = (y - r.top) / r.height, index = rows.indexOf(row);
+    const [a, b] = dragging.target && dragging.target.how === 'into' && dragging.target.row === row ? STAY : INTO;
+    if (Number(row.dataset.id) !== dragging.id && share >= a && share <= b) return { how: 'into', row };
+    return { how: 'at', index: share < 0.5 ? index : index + 1 };
+  }
+  const last = rows[rows.length - 1], heading = list.querySelector('h3.shown');
+  const end = last ? last.getBoundingClientRect().bottom : heading ? heading.getBoundingClientRect().bottom : box.top;
+  if (y <= end + 6 || (row && row.dataset.id === CUTS)) return { how: 'at', index: y < (rows[0] ? rows[0].getBoundingClientRect().top : end) ? 0 : rows.length };
+  return shown ? { how: 'hide' } : null;
+}
+
+/** The drop at an index, as place() takes it: before that row, in its strip where the rows on either side share one. */
+function dropPlace(index) {
+  const rows = shownRows().map((row) => Number(row.dataset.id)), all = groups();
+  const strip = (id) => all.findIndex((members) => members.includes(id));
+  const before = index < rows.length ? rows[index] : null;
+  return { before, inside: before != null && index > 0 && strip(rows[index - 1]) === strip(before) };
+}
+
+/** Whether a drop would change anything: not the channel onto itself, nor to where it is already. */
+function dropChanges(target) {
+  if (!target) return false;
+  if (target.how !== 'at') return true;
+  if (!logs.picked.includes(dragging.id)) return true;
+  const rows = shownRows().map((row) => Number(row.dataset.id)), at = rows.indexOf(dragging.id), { inside } = dropPlace(target.index);
+  return !((target.index === at || target.index === at + 1) && inside === logs.joined.has(dragging.id));
+}
+
+/** What the drag would do, said: on the row ringed, or the line where it would go, and in words beside the pointer. */
+function paintDrag() {
+  const list = $('log-channels'), target = dropChanges(dragging.target) ? dragging.target : null;
+  for (const row of list.querySelectorAll('.drop-into')) if (!target || target.row !== row) row.classList.remove('drop-into');
+  let line = $('drop-line');
+  if (!line) { line = document.createElement('div'); line.id = 'drop-line'; line.className = 'drop-line'; }
+  if (line.parentElement !== list) list.append(line);
+  line.hidden = !(target && target.how === 'at');
+  if (target && target.how === 'into') target.row.classList.add('drop-into');
+  if (target && target.how === 'at') {
+    const rows = shownRows(), { inside } = dropPlace(target.index), next = rows[target.index], previous = rows[target.index - 1];
+    line.style.top = `${next ? next.offsetTop - 1 : previous ? previous.offsetTop + previous.offsetHeight - 1 : 0}px`;
+    line.classList.toggle('inside', inside);
+  }
+  const channel = channelOf(dragging.id), into = target && target.how === 'into' ? channelOf(Number(target.row.dataset.id)) : null;
+  const said = !target ? '' : into ? t('Draw it with {name}', { name: into.label }) : target.how === 'hide' ? t('Stop showing it')
+    : logs.picked.includes(dragging.id) ? t('Move it here') : t('Show it here');
+  dragging.ghost.innerHTML = `<b>${esc(channel ? channel.label : '')}</b>${said ? `<span>${esc(said)}</span>` : ''}`;
+  dragging.ghost.style.left = `${dragging.x + 14}px`;
+  dragging.ghost.style.top = `${dragging.y + 10}px`;
+}
+
+/** Near the list's top or bottom it scrolls by itself, so that a channel far down can be dragged up among those shown. */
+function scrollWhileDragging() {
+  dragging.frame = 0;
+  if (!dragging.moved) return;
+  const list = $('log-channels'), box = list.getBoundingClientRect();
+  const by = dragging.y < box.top + EDGE ? -Math.ceil((box.top + EDGE - dragging.y) / 4) : dragging.y > box.bottom - EDGE ? Math.ceil((dragging.y - box.bottom + EDGE) / 4) : 0;
+  if (by && dragging.x > box.left - 24 && dragging.x < box.right + 24) {
+    const before = list.scrollTop;
+    list.scrollTop += Math.max(-14, Math.min(14, by));
+    if (list.scrollTop !== before) { dragging.target = dropAt(dragging.x, dragging.y); paintDrag(); }
+  }
+  dragging.frame = requestAnimationFrame(scrollWhileDragging);
+}
+
+/** The drag ends: dropped (``drop``), it does what its line or ring said; let go of with Escape, nothing. */
+function endDrag(drop) {
+  const { id, target, moved } = dragging;
+  // what it does is read off the list as it is, before anything of the drag is put away
+  const does = drop && moved && dropChanges(target) ? (target.how === 'at' ? { ...target, place: dropPlace(target.index) } : target) : null;
+  cancelAnimationFrame(dragging.frame);
+  if (dragging.ghost) dragging.ghost.remove();
+  if (dragging.row) dragging.row.classList.remove('dragged');
+  for (const row of $('log-channels').querySelectorAll('.drop-into')) row.classList.remove('drop-into');
+  if ($('drop-line')) $('drop-line').hidden = true;
+  document.body.classList.remove('dragging-channel');
+  Object.assign(dragging, { id: null, row: null, moved: false, ghost: null, target: null, frame: 0, ended: moved ? performance.now() : dragging.ended });
+  if (!does) return;
+  const ticking = !logs.picked.includes(id);
+  if (does.how === 'hide') {
+    release(id);
+    logs.picked = logs.picked.filter((other) => other !== id);
+    colour();
+  } else if (does.how === 'into') place(id, { into: Number(does.row.dataset.id) });
+  else place(id, does.place);
+  remember();
+  renderLogChannels();
+  if (ticking || does.how === 'hide') fetchLogSeries(); else if (logs.whole) layout();
+}
+
 export function wireLogs() {
   // a file dropped anywhere on the page is taken as a log (and the browser is kept from opening it itself)
   window.addEventListener('dragover', (event) => { event.preventDefault(); document.body.classList.add('dropping'); });
@@ -700,16 +1135,86 @@ export function wireLogs() {
     const button = event.target.closest('button[data-file]');
     if (button) window.location.hash = `#logs/${encodeURIComponent(button.dataset.file)}`;
   });
+  $('log-tabs').addEventListener('click', (event) => {
+    const tab = event.target.closest('button[data-tab]');
+    if (!tab || tab.getAttribute('aria-disabled') === 'true') return;
+    logs.tab = tab.dataset.tab;
+    store.set('fttune-log-tab', logs.tab);
+    paintLogTabs();
+  });
+  paintLogTabs();
+  // renaming the log on show: its pencil, a double-click on its name, or F2
+  $('log-rename').dataset.tip = t('Rename (F2)');
+  $('log-rename').addEventListener('click', startRename);
+  $('log-title').addEventListener('dblclick', startRename);
+  // the views: the list opens over the channels (nothing moves), and goes with a press elsewhere, Escape, or when
+  // the channels are scrolled
+  $('log-channels').addEventListener('click', (event) => { if (event.target.closest('#log-views-open')) toggleViews(); });
+  $('log-channels').addEventListener('scroll', () => { if (!$('log-views').hidden) toggleViews(false); });
+  window.addEventListener('resize', () => { if (!$('log-views').hidden) toggleViews(false); });
+  $('log-views').addEventListener('click', (event) => {
+    const go = event.target.closest('button[data-view]'), drop = event.target.closest('button[data-drop]');
+    if (go) { showView(views()[Number(go.dataset.view)]); toggleViews(false); }
+    else if (drop) keepViews((prefs().log_views || []).filter((view) => view.name !== drop.dataset.drop));
+  });
+  $('log-views').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const name = event.target.elements.name.value.trim().replace(/\s+/g, ' ');
+    if (!name || !logs.summary) return;
+    keepViews([...(prefs().log_views || []).filter((view) => view.name.toLowerCase() !== name.toLowerCase()), { name, ...viewNow() }]);
+  });
+  document.addEventListener('mousedown', (event) => {
+    if (!$('log-views').hidden && !event.target.closest('#log-views, #log-views-open')) toggleViews(false);
+  });
   $('log-search').addEventListener('input', renderLogChannels);
   $('log-channels').addEventListener('change', (event) => {
     if (event.target.value === CUTS) logs.cutsOn = event.target.checked;
     else {
       const id = Number(event.target.value);
+      if (!event.target.checked) release(id);
       logs.picked = event.target.checked ? [...logs.picked, id] : logs.picked.filter((other) => other !== id);
       colour();
-      event.target.style.accentColor = event.target.checked ? lineToken(id) : '';
     }
+    remember();
+    renderLogChannels();                               // what is shown goes to the top of the list, in its colour
     fetchLogSeries();
+  });
+  // a row pressed and moved is dragged (see dropAt); a press that does not move ticks it, as a press does
+  $('log-channels').addEventListener('mousedown', (event) => {
+    const row = event.target.closest('label[data-id]');
+    if (event.button !== 0 || !row || row.dataset.id === CUTS || event.target.closest('button') || !logs.summary) return;
+    Object.assign(dragging, { id: Number(row.dataset.id), row, x: event.clientX, y: event.clientY, moved: false, target: null });
+  });
+  window.addEventListener('mousemove', (event) => {
+    if (dragging.id == null) return;
+    if (!dragging.moved) {
+      if (Math.hypot(event.clientX - dragging.x, event.clientY - dragging.y) < DRAG_FROM) return;
+      dragging.moved = true;
+      dragging.ghost = document.createElement('div');
+      dragging.ghost.className = 'drag-ghost';
+      document.body.append(dragging.ghost);
+      dragging.row.classList.add('dragged');
+      document.body.classList.add('dragging-channel');
+      dragging.frame = requestAnimationFrame(scrollWhileDragging);
+    }
+    Object.assign(dragging, { x: event.clientX, y: event.clientY });
+    dragging.target = dropAt(event.clientX, event.clientY);
+    paintDrag();
+  });
+  window.addEventListener('mouseup', () => { if (dragging.id != null) endDrag(true); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && dragging.moved) { event.preventDefault(); endDrag(false); } }, true);
+  $('log-channels').addEventListener('click', (event) => {            // the release of a drag ticks nothing
+    if (performance.now() - dragging.ended < 300) { event.preventDefault(); event.stopPropagation(); }
+  }, true);
+  // a channel drawn in the strip above it, or in one of its own again: the readings are there already
+  $('log-channels').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-join], button[data-apart]');
+    if (!button) return;
+    event.preventDefault();                            // (a press on it is not one on the row's tick)
+    join(Number(button.dataset.join || button.dataset.apart), Boolean(button.dataset.apart));
+    remember();
+    renderLogChannels();
+    if (logs.whole) layout();
   });
   const strips = $('strips');
   const watched = new ResizeObserver(() => { if (app.view === 'logs' && logs.range && !strips.hidden) { fit(); paint(); } });
@@ -771,6 +1276,12 @@ export function wireLogs() {
   document.addEventListener('keydown', (event) => {
     if (app.view !== 'logs' || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === 'Escape' && loading()) { event.preventDefault(); if ($('log-loading').cancel) $('log-loading').cancel(); return; }
+    if (event.key === 'Escape' && !$('log-views').hidden) { toggleViews(false); return; }
+    if (event.key === 'F2' && logs.file && !loading() && !(event.target instanceof Element && event.target.closest('input, select, textarea'))) {
+      event.preventDefault();
+      startRename();
+      return;
+    }
     const where = event.target instanceof Element ? event.target : null;
     if (!logs.range || loading() || (where && where.closest('input, select, textarea, [contenteditable]')) || !$('sheet').hidden) return;
     const does = {

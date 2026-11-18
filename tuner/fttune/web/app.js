@@ -12,7 +12,7 @@ import { openScope, wireScope } from './scope.js';
 import { drawSurface, surface } from './charts.js';
 import { afterEdit, sendEdit, wirePick } from './editing.js';
 import { menuAct, notify, wireMenu } from './menu.js';
-import { buildTiles, openPicker, paintTiles, pickerChanged, record, renderDebug, renderPicker, wireLive } from './live.js';
+import { buildTiles, openPicker, paintTiles, pickerChanged, record, renderDebug, renderPicker, spotlight, wireLive } from './live.js';
 import { drawStrips, fetchLogSeries, logs, openLogs, wireLogs } from './logs.js';
 import { openEcuLogs, wireEcuLogs } from './ecu-logs.js';
 import { wireSpot } from './search.js';
@@ -108,11 +108,11 @@ export function route() {
   }
   if (app.view === 'live') {
     const channel = argument ? app.channels.get(Number(argument)) : null;
-    if (channel) {                                       // sent here by a search: show that value, or offer to ask for it
-      const sent = app.info && app.info.watching.some((watched) => watched.id === channel.id);
-      $('live-search').value = sent ? channel.label : '';
+    if (channel) {                                       // sent here by a search: all the values, that one brought into
+      const sent = app.info && app.info.watching.some((watched) => watched.id === channel.id);       // sight and ringed,
+      $('live-search').value = '';                       // or the list to ask the ECU for it
       buildTiles();
-      if (!sent) openPicker(channel.label);
+      if (sent) spotlight(channel.id); else openPicker(channel.label);
     }
     paintTiles(true);
   }

@@ -426,6 +426,35 @@ class ShelfTest(unittest.TestCase):
         self.assertEqual(logfile.Shelf(None).list(), [])
         self.assertEqual(logfile.Shelf("/nonexistent/folder").list(), [])
 
+    def test_a_log_is_called_by_its_file_without_the_mark_and_renamed_in_its_folder(self):
+        folder = tempfile.mkdtemp(prefix="fttune-test-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        for name in ("mine.ftml", "0054940983626021-log5-50484f23c9.ftml", "Log 6, 2026-11-18 21h40 [a2bee2ea7d].ftml"):
+            shutil.copy(TURBO, os.path.join(folder, name))
+        shelf = logfile.Shelf(None, ecu_folder=folder)
+        names = {entry["file"]: entry["name"] for entry in shelf.list()}
+        self.assertEqual(names["Log 6, 2026-11-18 21h40 [a2bee2ea7d].ftml"], "Log 6, 2026-11-18 21h40")
+        self.assertRegex(names["0054940983626021-log5-50484f23c9.ftml"], r"^Log 5, \d{4}-\d\d-\d\d \d\dh\d\d$")
+        self.assertEqual(names["mine.ftml"], "mine")
+        entry = shelf.rename("0054940983626021-log5-50484f23c9.ftml", "  run #2   5.4s Interlagos.ftml ")
+        self.assertEqual((entry["file"], entry["name"]), ("run #2 5.4s Interlagos [50484f23c9].ftml", "run #2 5.4s Interlagos"))
+        self.assertEqual(logfile.mark_in(entry["file"]), "50484f23c9")
+        self.assertEqual(shelf.open(entry["file"]).software_version, "2.11")
+        self.assertFalse(shelf.has("0054940983626021-log5-50484f23c9.ftml"))
+        self.assertEqual(shelf.rename("mine.ftml", "Mine")["file"], "Mine.ftml")         # only its case
+        for wrong, said in (("", "needs a name"), ("a/b", "cannot hold"), ("con", "cannot be called"),
+                            ("x" * 121, "at most"), ("RUN #2 5.4S INTERLAGOS", "already")):
+            with self.assertRaises(ValueError, msg=wrong) as caught:
+                shelf.rename("Mine.ftml", wrong)
+            self.assertIn(said, str(caught.exception))
+        with self.assertRaises(KeyError):
+            shelf.rename("nothing.ftml", "anything")
+        with open(TURBO, "rb") as fh:
+            shelf.add("dropped.ftml", fh.read())
+        self.assertEqual(shelf.rename("dropped.ftml", "run 3")["file"], "run 3.ftml")
+        self.assertTrue(shelf.has("run 3.ftml"))
+        self.assertFalse(shelf.has("dropped.ftml"))
+
 
 class NotALogTest(unittest.TestCase):
     def test_file_that_is_not_a_log_is_refused_in_plain_words(self):

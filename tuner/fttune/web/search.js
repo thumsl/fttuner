@@ -1,7 +1,7 @@
 // fttune, part of the page
 // Search everything, and the filter the lists share.
 
-import { $, api, esc, prefs } from './core.js';
+import { $, api, app, esc, prefs } from './core.js';
 import { t } from './i18n.js';
 import { route } from './app.js';
 import { menuAct } from './menu.js';
@@ -18,6 +18,11 @@ export const SPOT_KINDS = {
 
 // the entries of the menu that the search opens: those that open something, not those that change the tune or put it back
 const OPENS = ['open-tune', 'open-log', 'save', 'check', 'changes', 'send', 'agent', 'prefs'];
+
+// what each view shows, of what the search finds: asked from a view, that comes first, then a few of the rest
+const TUNE = ['page', 'feature', 'table', 'setting'];
+const HERE = { tables: TUNE, autotune: TUNE, live: ['channel'], dash: ['channel'], logs: ['log'] };
+const here = () => HERE[app.view] || [];
 
 /** The words of a text the way the program looks for them (finding.py): lower case, letters and digits. */
 export const wordsOf = (text) => text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/g) || [];
@@ -80,13 +85,21 @@ function marked(text, words) {
 
 /** What was found, with ``at`` the one chosen (after "Show all": the first of those it added). */
 export function renderSpot(answer = { results: [] }, at = 0) {
-  const words = wordsOf($('spot-input').value);
-  // the views and the menu among what the program found, each before the first that scores less: what the
-  // program put in its order stays in it
-  spot.results = [...answer.results];
+  const words = wordsOf($('spot-input').value), kinds = here();
+  // what the view on show shows first: the program puts it first (its answer then says "here"); one older than this
+  // page does not, and what it found is put in that order here
+  spot.results = kinds.length && !answer.here ? [...answer.results.filter((result) => kinds.includes(result.kind)),
+    ...answer.results.filter((result) => !kinds.includes(result.kind))] : [...answer.results];
+  // the views and the menu, which every view has, among what the view on show has: each before the first of those
+  // that scores less, else after them (among all of it where the view has none); what the program put in its order
+  // stays in it
+  const mine = spot.results.findIndex((result) => !kinds.includes(result.kind));
+  const reach = kinds.length && mine !== 0 ? (mine < 0 ? spot.results.length : mine) : spot.results.length;
+  let inserted = 0;
   for (const own of words.length ? ownFound(words) : []) {
-    const before = spot.results.findIndex((result) => (result.score || 0) < own.score);
-    spot.results.splice(before < 0 ? spot.results.length : before, 0, own);
+    const before = spot.results.slice(0, reach + inserted).findIndex((result) => (result.score || 0) < own.score);
+    spot.results.splice(before < 0 ? reach + inserted : before, 0, own);
+    inserted += 1;
   }
   spot.more = answer.more || 0;
   spot.at = Math.min(at, Math.max(0, spot.results.length - 1));
@@ -111,7 +124,8 @@ export async function askSpot(at = 0) {
   const asked = spot.asked += 1, query = $('spot-input').value.trim();
   if (!query) { renderSpot(); return; }
   try {
-    const answer = await api(`/api/search?q=${encodeURIComponent(query)}${spot.all ? '&limit=200' : ''}`);
+    const kinds = here().filter((kind) => kind !== 'feature');
+    const answer = await api(`/api/search?q=${encodeURIComponent(query)}${spot.all ? '&limit=200' : ''}${kinds.length ? `&here=${kinds.join(',')}` : ''}`);
     if (asked === spot.asked) renderSpot(answer, at);
   } catch { /* what is shown stays */ }
 }

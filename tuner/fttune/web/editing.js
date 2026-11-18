@@ -35,6 +35,7 @@ export const readOnly = () => [t('Read-only'), t('open a tune file to make chang
 export const pick = {
   cells: new Set(),
   anchor: null,                 // what a Shift-click reaches back to: the two ends of what was pressed before it
+  cursor: null,                 // the cell an arrow key moves on from: the one pressed or moved to last, [row, column]
   drag: null,                   // while the mouse is held down: where it went down, and what was chosen before
   armed: null,                  // while a number is being typed: what Enter will do with it
   last: 'set',
@@ -46,7 +47,7 @@ export const drawnSwapped = () => Boolean(app.swapped && app.table && app.table.
 
 export function dropPick() {
   pick.cells.clear();
-  pick.anchor = pick.drag = pick.said = null;
+  pick.anchor = pick.drag = pick.said = pick.cursor = null;
 }
 
 /** The two ends, as [row, column] of the table itself, of what a cell or a heading of the grid stands for. */
@@ -86,6 +87,7 @@ export function pickPress(event) {
   }
   const from = event.shiftKey && pick.anchor ? pick.anchor : ends;
   pick.anchor = from;
+  pick.cursor = ends[0];
   pick.drag = { from, kept: adding ? [...pick.cells] : [] };
   pick.cells = new Set([...pick.drag.kept, ...blockOver(from, ends)]);
   hideTooltip();
@@ -97,6 +99,7 @@ export function pickDrag(event) {
   const under = document.elementFromPoint(event.clientX, event.clientY);
   const node = under && under.closest('#grid td[data-r][data-c], #grid th');
   if (!node) return;
+  pick.cursor = endsOf(node)[0];
   const keys = new Set([...pick.drag.kept, ...blockOver(pick.drag.from, endsOf(node))]);
   if (keys.size === pick.cells.size && [...keys].every((key) => pick.cells.has(key))) return;
   pick.cells = keys;
@@ -142,7 +145,8 @@ export function paintTools() {
   $('cells-number').disabled = !can;
   // one line of words; where there is no room for all of it, whole parts are left out from the end, not cut
   const hint = [...(info.edit.live ? [t('Live: each change goes to the ECU at once')] : []),
-    t('Drag to choose cells'), t('Shift-click takes a block'), t('{command}-click adds or drops a cell', { command: COMMAND })];
+    t('Drag to choose cells'), t('Arrow keys move, with Shift they take a block'), t('Shift-click takes a block'),
+    t('{command}-click adds or drops a cell', { command: COMMAND })];
   const off = info.edit.can && !can;                        // the tune can be changed, this table is not in use
   const parts = any ? pickSummary() : can ? hint : off ? [t('Not in use in this tune'), t('shown, not changed')] : readOnly();
   const line = $('cells-picked');
@@ -239,6 +243,30 @@ export const PICK_KEYS = {
   '=': () => armNumber('set'), '+': () => armNumber('add'), '-': () => armNumber('subtract'), '*': () => armNumber('multiply'),
 };
 
+// a step of each arrow key over the grid as it is drawn: [rows down, columns right]
+const ARROWS = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+
+/** Move the chosen cell a step over the grid as it is drawn; ``wider`` (Shift): the block from where it began to
+ *  the cell moved to. With nothing chosen, the grid's first cell is. The cell stays in sight where the page scrolls. */
+function stepPick([down, right], wider) {
+  const table = app.table, swapped = drawnSwapped();
+  const [rows, columns] = swapped ? [right, down] : [down, right];          // the step in the table's own rows and columns
+  let at = pick.cursor && pick.cells.size ? pick.cursor : null;
+  if (!at && pick.cells.size) at = [...pick.cells].map((key) => key.split(',').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0];
+  const next = !at ? [0, 0] : [Math.max(0, Math.min(table.rows.length - 1, at[0] + rows)), Math.max(0, Math.min(table.columns.length - 1, at[1] + columns))];
+  pick.cursor = next;
+  if (wider && at && pick.anchor) pick.cells = new Set(blockOver(pick.anchor, [next, next]));
+  else {
+    pick.anchor = [next, next];
+    pick.cells = new Set([next.join(',')]);
+  }
+  hideTooltip();
+  paintPick();
+  const [r, c] = swapped ? [next[1], next[0]] : next;
+  const cell = $('grid').querySelector(`td[data-r="${r}"][data-c="${c}"]`);
+  if (cell) cell.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 /** The keys of the table: one for each of its tools, Escape to let go of the cells, and undo. */
 export function pickKeys(event) {
   if (app.view !== 'tables' || !app.info || !$('spot').hidden) return;
@@ -262,6 +290,17 @@ export function pickKeys(event) {
   if (command || event.altKey || !app.table || $('cell-tools').hidden) return;
   if (event.key === 'Escape') {
     if (pick.cells.size) { dropPick(); paintPick(); }
+    return;
+  }
+  const step = ARROWS[event.key];
+  if (step) {
+    // not in the list of tables, which the arrows go through; not behind something laid over the page; and on a page
+    // of settings, until a cell is chosen, the arrows scroll the page
+    const where = event.target instanceof Element ? event.target : null;
+    if ((where && where.closest('.sidebar')) || !$('sheet').hidden || !$('picker').hidden || !$('grid').querySelector('td') ||
+        (app.entry != null && !pick.cells.size)) return;
+    event.preventDefault();
+    stepPick(step, event.shiftKey);
     return;
   }
   const act = PICK_KEYS[event.key.length === 1 ? event.key.toLowerCase() : event.key];

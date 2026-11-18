@@ -389,22 +389,31 @@ class FetchFromAnEcuTakenForARealOneTest(unittest.TestCase):
             self.session.fetch_ecu_logs()
         self.assertIn("engine stopped", str(caught.exception))
 
-    def test_a_log_goes_to_a_file_named_after_the_ecu_and_is_known_again(self):
+    def test_a_log_goes_to_a_file_named_by_its_number_and_when_and_is_known_again_also_renamed(self):
         self.device.engine.stopped = True
         wait_for(lambda: self.session.frame()["values"].get(catalog.RPM) == 0)
         self.session.fetch_ecu_logs()
         done = self.wait()
         self.assertEqual(done["stage"], "done", done)
         file = done["file"]
-        self.assertTrue(file.startswith("550DEMO00000SIM00-log3-") and file.endswith(".ftml"), file)
+        self.assertRegex(file, r"^Log 3, \d{4}-\d\d-\d\d \d\dh\d\d \[[0-9a-f]{10}\]\.ftml$")
         self.assertEqual(os.listdir(self.folder), [file])
         listed = self.session.ecu_logs()["logs"]
         self.assertEqual([entry["file"] for entry in listed], [None, None, file])
         shelf = logfile.Shelf(None, ecu_folder=self.folder)
         _recorded_matches(self, shelf.open(file), self.device.log_memory.logs[2]["recorded"], FORMAT)
+        self.assertEqual(shelf.list()[0]["name"], file[:-len(" [%s].ftml" % listed[2]["mark"])])
         entry, = self.journaled()
         self.assertEqual((entry["log"], entry["bytes"], entry["who"]), (3, listed[2]["bytes"], "page"))
         self.assertIn(file, entry["outcome"])
+        # renamed, its file keeps the mark it is known again by, and reading it out again goes to that file
+        renamed = shelf.rename(file, "run #2 5.4s Interlagos")
+        self.assertEqual(renamed, dict(renamed, file="run #2 5.4s Interlagos [%s].ftml" % listed[2]["mark"],
+                                       name="run #2 5.4s Interlagos"))
+        self.assertEqual([entry["file"] for entry in self.session.ecu_logs()["logs"]], [None, None, renamed["file"]])
+        self.session.fetch_ecu_logs([3])
+        self.assertEqual(self.wait()["file"], renamed["file"])
+        self.assertEqual(os.listdir(self.folder), [renamed["file"]])
 
     def test_an_ecu_that_goes_silent_midway_leaves_no_file_and_says_so(self):
         self.device.engine.stopped = True

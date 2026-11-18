@@ -38,7 +38,7 @@ export function buildTiles() {
   const star = (channel) => (first.includes(channel.id) ? '' : `<button type="button" class="star${starred.includes(channel.id) ? ' on' : ''}" data-star="${channel.id}" ` +
     `aria-pressed="${starred.includes(channel.id)}" aria-label="${t('Keep {name} at the front', { name: esc(channel.label) })}" title="${
       starred.includes(channel.id) ? t('A favourite: kept at the front. Click to let it go') : t('Keep at the front')}">★</button>`);
-  box.innerHTML = shown.map((channel) => `<div class="tile${starred.includes(channel.id) && !first.includes(channel.id) ? ' fav' : ''}" title="${
+  box.innerHTML = shown.map((channel) => `<div class="tile${starred.includes(channel.id) && !first.includes(channel.id) ? ' fav' : ''}" data-id="${channel.id}" title="${
     t('{key}, channel {id}', { key: esc(channel.key), id: channel.id })}">
     ${star(channel)}<div class="label">${esc(channel.label)}${channel.hidden ? TAGS.extra : ''}</div>
     <div class="value"><span class="number">–</span><span class="unit">${esc(channel.unit)}</span></div>
@@ -47,6 +47,7 @@ export function buildTiles() {
     const node = box.children[i];
     return { channel, number: node.querySelector('.number'), range: node.querySelector('.range'), canvas: node.querySelector('canvas'), text: '', span: '' };
   });
+  ring();
   const sub = $('live-sub');
   if (!info || !info.connected) {
     sub.textContent = info && info.source === 'file' ? t('A map file has no live values. Connect an ECU to see them.') : t('No ECU is connected.');
@@ -103,6 +104,30 @@ export function paintTiles(withSparks) {
     }
     if (withSparks) drawSpark(tile.canvas, kept);
   }
+}
+
+const RING_MS = 2800;                     // how long the ring of a value a search was sent to lasts (style.css: spotlit)
+let ringed = null;                        // that value, and when its ring began
+
+/** Bring a value's card into sight and ring it for a moment: the value a search was sent here for, among all the
+ *  others. */
+export function spotlight(id) {
+  ringed = { id, at: performance.now() };
+  ring(true);
+}
+
+/** The ring on its card, as far on as it is: the cards are made again when the values sent change, and the ring
+ *  goes on on the new one. */
+function ring(bring = false) {
+  const gone = ringed ? performance.now() - ringed.at : Infinity;
+  const node = gone < RING_MS && $('channels').querySelector(`.tile[data-id="${ringed.id}"]`);
+  if (!node) return;
+  if (bring) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  node.classList.remove('spotlit');
+  void node.offsetWidth;                                  // asked for again while ringed: the ring begins again
+  node.style.animationDelay = `-${Math.round(gone)}ms`;
+  node.classList.add('spotlit');
+  node.addEventListener('animationend', () => node.classList.remove('spotlit'), { once: true });
 }
 
 /** Starring a value keeps it at the front, after the ones of the top row; the choice is kept over restarts. */

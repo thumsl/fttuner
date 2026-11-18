@@ -9,8 +9,10 @@ whole puts what has it first. A word found nowhere is taken for a slip of the ke
 from it (two, for a long word) is found in its place, and counts less.
 
 Of what is found the best come first, a few of each kind before the rest so that one kind does not crowd out the
-others, and what is left is counted. A page found only by what is on it, when a setting or a table of it is found
-as itself, is left out: that would say the same twice.
+others, and what is left is counted. Asked from one of the page's views, what that view shows comes first (the tables
+view: pages, tables and settings; live data: live values; logs: log files), then a few of what the others show. A
+page found only by what is on it, when a setting or a table of it is found as itself, is left out: that would say
+the same twice.
 """
 import re
 import unicodedata
@@ -28,6 +30,7 @@ KIND_WORTH = {"page": 30, "table": 20, "setting": 10}
 SAID = {"page": "page", "table": "table", "setting": "setting", "channel": "live value", "log": "log"}
 LIMIT = 12                          # how many are told unless more are asked for
 FIRST_OF_A_KIND = 4                 # how many of each kind come before the best of the rest
+ELSEWHERE = 3                       # asked from a view: how many of what other views show are told after its own
 
 _LETTERS = re.compile(r"[a-z0-9]+")
 _PIECES = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
@@ -157,10 +160,11 @@ class Index:
         most = 1 if len(word) < 8 else 2
         return frozenset(other for other in self._known if other[0] == word[0] and _near(word, other, most))
 
-    def rank(self, query, limit=LIMIT, off_too=False, more=()):
+    def rank(self, query, limit=LIMIT, off_too=False, more=(), here=()):
         """What fits the words of ``query``, the best first: {"results": [result, with its "score"], "more": how
         many more were found than told, "off": how many found were left out for being off}. ``more`` are things
-        looked through too (the log files), with no part in the slips."""
+        looked through too (the log files), with no part in the slips. ``here``: the kinds of thing the view it is
+        asked from shows, which come first (then the answer says them again, as "here")."""
         asked = {word: _ROOT_ASKED.sub("", word) for word in words(query)}     # each with how it is looked for in a key
         if not asked:
             return {"results": [], "more": 0, "off": 0}
@@ -180,18 +184,30 @@ class Index:
         found = [(thing, score) for thing, score in found
                  if not (thing.result["kind"] == "page" and score[2] != "strong" and thing.result["go"] in shown)]
         found.sort(key=_order)
-        first = _first(found, min(limit, LIMIT))
-        # asked for more than the first: those stay as they were told, and the rest follow, the best first
+        here = tuple(here)
+        first = _first(found, min(limit, LIMIT), here)
+        # asked for more than the first: those stay as they were told, and the rest follow, the best first (what the
+        # view asked from shows before the rest)
         chosen = {id(pair[0]) for pair in first}
-        taken = first + [pair for pair in found if id(pair[0]) not in chosen][:max(0, limit - len(first))]
+        rest = sorted((pair for pair in found if id(pair[0]) not in chosen), key=lambda pair: pair[0].result["kind"] not in here)
+        taken = first + rest[:max(0, limit - len(first))]
         phrase = list(asked)
-        return {"results": [dict(thing.result, detail=_told(thing, score[1], phrase), score=score[0]) for thing, score in taken],
-                "more": len(found) - len(taken), "off": off}
+        answer = {"results": [dict(thing.result, detail=_told(thing, score[1], phrase), score=score[0]) for thing, score in taken],
+                  "more": len(found) - len(taken), "off": off}
+        if here:
+            answer["here"] = list(here)
+        return answer
 
 
-def _first(found, limit):
+def _first(found, limit, here=()):
     """The first to be told of what was found (the best first): the best few of each kind, then the best of the
-    rest, in the order of how well they fit."""
+    rest, in the order of how well they fit. Asked from a view (``here``: the kinds of thing it shows), what it
+    shows comes first, as many as there is room for beside the best few (ELSEWHERE) of what the others show."""
+    if here:
+        own = [pair for pair in found if pair[0].result["kind"] in here]
+        others = [pair for pair in found if pair[0].result["kind"] not in here]
+        mine = _first(own, limit - min(len(others), ELSEWHERE, limit // 4))
+        return mine + _first(others, limit - len(mine))
     taken, of_kind = [], {}
     for pair in found:
         kind = pair[0].result["kind"]

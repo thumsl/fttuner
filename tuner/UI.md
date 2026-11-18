@@ -41,6 +41,8 @@ A change to the page keeps all of them.
 - Anything can be searched for: names, FT Manager's own names (InjFastDecayPulse, a setting's path, a
   channel's key), where things are, the views and the menu. The best dozen come first, a few of each kind;
   "Show all" adds the rest below without moving them. A word in a name counts more than one in the help.
+- What the view on show shows comes first, then a few of the rest: the Tables view's pages, tables and
+  settings; Live data's live values; the Logs view's log files. The views and the menu rank among the view's own.
 
 ## Pages of settings
 
@@ -71,6 +73,8 @@ A change to the page keeps all of them.
   numbers. A cell's value has its unit too ("7.747 → 6.972 ms").
 - Every tool has a button and a key, and the key is shown on the button (I, V, H, S, =, +, -, *, undo,
   select all).
+- The arrow keys move the chosen cell over the grid as it is drawn, Shift with them takes the block from where it
+  began (with nothing chosen, the first cell is). On a page of settings they scroll it until a cell is chosen.
 
 ## Words
 
@@ -91,6 +95,8 @@ A change to the page keeps all of them.
 
 - Live data begins with the top row's values in its order (the row itself is hidden there), then the starred
   cards (a slight yellow star), then the rest.
+- A live value the search finds opens Live data with all its cards, that one brought into sight and ringed for a
+  moment; one the ECU does not send opens the list to ask for it.
 - A page takes live values in only while it is on show. A tab behind another, or a window put away, lets go of
   its connection and takes it up again when looked at: its traces begin again, and what changed meanwhile is
   drawn. A browser keeps six connections to fttune across all its tabs, so nothing on the page holds one
@@ -99,11 +105,34 @@ A change to the page keeps all of them.
   with the part shown marked. It is drawn as it comes in. A log is a recording like a Scope capture, with the
   same moves, keys and buttons (`timeline.js` holds what both share).
 - A log opens showing all of it; "The run" is a button.
+- The logs on the ECU and on this computer are two tabs over one list, so that the channels under it keep the
+  room; the ECU's is greyed while there is none, and the tab chosen is remembered.
+- The channels ticked are listed first, in the order of their strips, whatever is looked for; a tick moves its row
+  there, and the rows under it stay where they are.
 - A log's strips share the window's height: every ticked channel is in sight, nothing scrolls vertically, so
-  the wheel over a strip only ever zooms. With many ticked the strips are low: names say less, and in the lowest
-  the name lies over its line. Never a strip out of sight.
+  the wheel over a strip only ever zooms. A line takes its strip's whole height: its name, unit and range lie over
+  it, each on a little of the surface. With many ticked the strips are low and names say less. Never a strip out
+  of sight.
+- A channel that rests at nought (a third of its readings or more, as a correction does) has a dashed nought line
+  and is filled faintly in its colour where it is off nought: where it acts stands out in the lowest strip. One
+  going either side of nought has the line.
+- Any channels can share a strip: a channel dragged onto another in the list is drawn in its strip, on one scale
+  where they share a unit, each line on its own where not (each name then says its unit). Dragged between the rows
+  of those shown it moves there, up among them it is shown, out of them it is not. Nothing in the list moves while
+  dragging: a line says where it would go, a ring which strip it would join, words beside the pointer what the
+  drop does. Joining takes the middle of a row and holds while the pointer stays well inside it, so that joining
+  and moving do not flicker. ⊕ (with the pointer on its row) draws a channel in the strip of its kind: of its
+  unit, the one FT Manager lists nearest (each cylinder's EGT, spark, injection; a unit alone does not tell, the
+  engine's and the air's temperature are °C too); ⊖ gives it its own again. One drawn in another's strip is
+  listed under that strip's first; under the pointer each says its value in its colour.
+- Views keep the channels shown, their order and shared strips, under a name (prefs); their list lies over the
+  channels. A log opens with what the last one showed, as far as it has those channels.
+- A log is called by its file's name, ".ftml" left out: one read out of an ECU is "Log 5, 2026-11-18 21h40" until
+  renamed, the mark the ECU's list knows it by kept at the end of its file name and left out on the page. ✎ beside
+  its name, F2 or a double-click renames it in place, and its file with it. In the list a log is its name on one
+  line, its size and source under it.
 - Each channel shown has its own colour, the same on its strip and its tick, kept while it is shown: a few cool
-  hues, never the whole spectrum. Warm hues are the cuts'.
+  hues, never the whole spectrum, and no two alike in one strip. Warm hues are the cuts'.
 - The moment under the pointer is said once, on the time axis; each strip says only its value there.
 - What takes long lies over the part it replaces, blurred, in a card saying what is being done and how far, with
   Cancel (and Escape). What was on show stays under it, and stays if cancelled. As soon as there is something

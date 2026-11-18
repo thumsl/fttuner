@@ -213,7 +213,7 @@ class SessionPagesTest(unittest.TestCase):
 
     def test_state_lists_what_ft_manager_lists_and_says_what_is_off(self):
         state = self.session.state()
-        self.assertEqual(state["page"], 11)
+        self.assertEqual(state["page"], 12)
         tables = {table["parameter"]: table for table in state["tables"]}
         self.assertEqual((tables[IGN_MAP]["in_use"], tables[IGN_TPS]["in_use"]), (True, False))
         main = state["menu"][0]
@@ -262,6 +262,16 @@ class SessionPagesTest(unittest.TestCase):
         self.assertEqual((again.get("show_off"), again.get("agent_level"), again.get("favourites"), again.get("edit_off")),
                          (True, "careful", [125, 3], False))
         self.assertNotIn("no_such_thing", again.values)
+
+    def test_views_of_a_logs_channels_are_kept_each_name_once(self):
+        self.session.set_prefs({"log_views": [
+            {"name": "  Drag   pass ", "channels": [24, "206", 207, 24], "joined": [207, 999], "cuts": True},
+            {"name": "drag pass", "channels": [1]},                     # a name taken before (in another case)
+            {"name": "", "channels": [1]}, {"name": "broken", "channels": ["x"]}, "not a view",
+            {"name": "Street", "channels": [3, 2], "cuts": False}]})
+        self.assertEqual(Prefs(self.prefs.path).get("log_views"), [
+            {"name": "Drag pass", "channels": [24, 206, 207], "joined": [207], "cuts": True},
+            {"name": "Street", "channels": [3, 2], "joined": [], "cuts": False}])
 
     def test_page_and_preferences_over_http(self):
         server = serve(self.session, port=0)

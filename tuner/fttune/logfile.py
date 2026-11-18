@@ -455,6 +455,57 @@ class LogFile:
         }
 
 
+# A log read out of an ECU is in a file called as ecu_title says, with its mark (logmemory.mark_of: what the log is
+# known again by in the ECU's list) in brackets at the end, where the page does not show it: "Log 5, 2026-11-18 21h40
+# [50484f23c9].ftml". Renamed, it keeps the mark. Those read out before 2026-11-18 are "<serial>-log5-<mark>.ftml".
+_MARKED = re.compile(r"^(.*) \[([0-9a-f]{10})\]$")
+_OLD_ECU = re.compile(r"^[0-9A-Za-z]+-log(\d+)-([0-9a-f]{10})$")
+_NOT_IN_NAMES = '<>:"/\\|?*'                    # what no file name may hold on one of the systems fttune runs on
+_KEPT_NAMES = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)$", re.IGNORECASE)     # names Windows keeps for itself
+LONGEST_NAME = 120
+
+
+def ecu_title(number, when=None):
+    """What a log read out of an ECU is called until a person renames it: its number in the ECU, as FT Manager calls
+    it, and when it was read out (a log holds no clock time of its own)."""
+    return "Log %d, %s" % (number, time.strftime("%Y-%m-%d %Hh%M", time.localtime(when)))
+
+
+def mark_in(file):
+    """The mark of a log read out of an ECU that its file name carries, or None."""
+    stem = file[:-5] if file.lower().endswith(".ftml") else file
+    found = _MARKED.match(stem) or _OLD_ECU.match(stem)
+    return found.group(2) if found else None
+
+
+def title_of(file, modified=None):
+    """What a log is called on the page: its file's name without ".ftml", and without the mark of a log read out of an
+    ECU; one named the old way is called as a new one would be, by when its file was written (``modified``)."""
+    stem = file[:-5] if file.lower().endswith(".ftml") else file
+    old = _OLD_ECU.match(stem)
+    if old:
+        return ecu_title(int(old.group(1)), modified)
+    marked = _MARKED.match(stem)
+    return marked.group(1) if marked else stem
+
+
+def fit_title(title):
+    """A name a person gave a log, as its file can be called on every system fttune runs on: words with one space
+    between them, no ".ftml" at the end. ValueError, with the reason, where it will not do."""
+    title = " ".join((title or "").split())
+    if title.lower().endswith(".ftml"):
+        title = title[:-5].rstrip()
+    if not title:
+        raise ValueError(tr("A log needs a name."))
+    if any(ch in _NOT_IN_NAMES or not ch.isprintable() for ch in title):
+        raise ValueError(tr("A log's name cannot hold any of these: %s") % " ".join(_NOT_IN_NAMES))
+    if title.startswith(".") or title.endswith(".") or _KEPT_NAMES.match(title):
+        raise ValueError(tr("A log cannot be called “%s”.") % title)
+    if len(title) > LONGEST_NAME:
+        raise ValueError(tr("A log's name is %d letters at most.") % LONGEST_NAME)
+    return title
+
+
 class Shelf:
     """The log files of one folder, opened when asked for; beside them those read out of an ECU's own log memory
     (logmemory.py), which are in a folder of their own, and those handed over on the page."""
@@ -480,7 +531,41 @@ class Shelf:
         entry = (name, time.time(), len(data), log, bool(ecu), bytes(data))
         with self._lock:
             self._added = ([e for e in self._added if e[0] != name] + [entry])[-self._keep_added:]
-        return {"file": name, "bytes": len(data), "modified": entry[1], "added": True, "ecu": bool(ecu)}
+        return {"file": name, "name": title_of(name), "bytes": len(data), "modified": entry[1], "added": True, "ecu": bool(ecu)}
+
+    def title(self, name):
+        """What the log with this file name is called on the page (title_of)."""
+        try:
+            log, path = self._where(name)
+        except KeyError:
+            return title_of(name)
+        return title_of(name, os.path.getmtime(path) if path else None)
+
+    def rename(self, name, title):
+        """Call the log with this file name something else (fit_title): its file is renamed in its folder, keeping the
+        mark of a log read out of an ECU at the end of the name; a log handed over is called so while fttune runs.
+        Returns its entry as list() has it. KeyError if there is no such log; ValueError, with the reason, where the
+        name will not do or the file cannot be renamed."""
+        title = fit_title(title)
+        log, path = self._where(name)
+        if any(entry["name"].lower() == title.lower() and entry["file"] != name for entry in self.list()):
+            raise ValueError(tr("There is a log called “%s” already.") % title)
+        mark = mark_in(name)
+        new = "%s%s.ftml" % (title, " [%s]" % mark if mark else "")
+        if path is None:
+            with self._lock:
+                self._added = [(new,) + entry[1:] if entry[0] == name else entry for entry in self._added]
+        else:
+            target = os.path.join(os.path.dirname(path), new)
+            try:
+                if os.path.exists(target) and not os.path.samefile(target, path):
+                    raise ValueError(tr("There is a log called “%s” already.") % title)
+                os.rename(path, target)
+            except OSError as exc:
+                raise ValueError(tr("The log could not be renamed: %s") % (exc.strerror or exc))
+            with self._lock:
+                self._open = [entry for entry in self._open if entry[0] != path]
+        return next(entry for entry in self.list() if entry["file"] == new)
 
     def has(self, name):
         """Whether there is a log with this file name."""
@@ -496,19 +581,20 @@ class Shelf:
             for name in os.listdir(folder):
                 path = os.path.join(folder, name)
                 if name.lower().endswith(".ftml") and os.path.isfile(path) and name not in taken:
-                    found.append({"file": name, "bytes": os.path.getsize(path), "modified": os.path.getmtime(path),
-                                  "added": False, "ecu": ecu})
+                    modified = os.path.getmtime(path)
+                    found.append({"file": name, "name": title_of(name, modified), "bytes": os.path.getsize(path),
+                                  "modified": modified, "added": False, "ecu": ecu})
         return found
 
     def list(self):
-        """The log files on offer, newest first: file name, size, when last changed, whether it was handed over, and
-        whether it was read out of an ECU.
+        """The log files on offer, newest first: file name, what the log is called on the page (title_of), size, when
+        last changed, whether it was handed over, and whether it was read out of an ECU.
 
         Logs handed over come first; after them those read out of an ECU and the folder's own, newest first.
         """
         with self._lock:
-            added = [{"file": entry[0], "bytes": entry[2], "modified": entry[1], "added": True, "ecu": entry[4]}
-                     for entry in reversed(self._added)]
+            added = [{"file": entry[0], "name": title_of(entry[0]), "bytes": entry[2], "modified": entry[1], "added": True,
+                      "ecu": entry[4]} for entry in reversed(self._added)]
         taken = {entry["file"] for entry in added}
         found = self._found_in(self.ecu_folder, True, taken)
         found += self._found_in(self.folder, False, taken | {entry["file"] for entry in found})

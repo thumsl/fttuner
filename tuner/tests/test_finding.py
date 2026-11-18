@@ -71,6 +71,27 @@ class RankTest(unittest.TestCase):
         self.assertEqual(len(answer["results"]), 2)
         self.assertEqual(answer["more"], 2)
 
+    def test_what_the_view_asked_from_shows_comes_first_then_a_few_of_the_rest(self):
+        kinds = lambda answer: [result["kind"] for result in answer["results"]]
+        tune = ("page", "table", "setting")
+        # the live value fits best; asked from the tables, the tune's own come first and the live value after them
+        self.assertEqual(kinds(self.index.rank("fuel")), ["channel", "page", "page", "setting"])
+        answer = self.index.rank("fuel", here=tune)
+        self.assertEqual(kinds(answer), ["page", "page", "setting", "channel"])
+        self.assertEqual(answer["here"], list(tune))
+        self.assertNotIn("here", self.index.rank("fuel"))
+        small = self.index.rank("fuel", limit=2, here=tune)
+        self.assertEqual(titles(small), ["Acceleration fuel enrichment and decay", "Fans and pumps"])
+        self.assertEqual(small["more"], 2)
+        # however much the view has, a few of what the others show are told after it, and the rest counted
+        crowded = Index([Thing("page", "Fuel %d" % n, "Fuel", "#page/%d" % n) for n in range(15)] +
+                        [Thing("channel", "Fuel flow %d" % n, "live value", "#live/%d" % n) for n in range(2)])
+        answer = crowded.rank("fuel", here=("page",))
+        self.assertEqual(kinds(answer), ["page"] * 10 + ["channel"] * 2)
+        self.assertEqual(answer["more"], 5)
+        # "Show all": what was told stays where it was, and what the view shows comes first among the rest
+        self.assertEqual(kinds(crowded.rank("fuel", limit=200, here=("page",))), ["page"] * 10 + ["channel"] * 2 + ["page"] * 5)
+
 
 if __name__ == "__main__":
     unittest.main()

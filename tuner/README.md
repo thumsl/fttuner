@@ -89,13 +89,19 @@ among them.
 - **Live data**: everything the ECU sends, each with its range and the last twelve seconds as a line. The top
   bar's values come first, then starred ones, then the rest. "Add channels" asks the ECU for more than the
   default 47.
-- **Logs**: `.ftml` files from the folder, from *Open log file…*, or dropped on the page. With an ECU connected,
-  the list starts with the logs in the ECU's own memory (see [below](#reading-the-logs-an-ecu-keeps)). A log
-  opens whole, with its channels stacked over one time axis, each in its own colour. Every ticked channel stays
-  in view. Drag to move, scroll or `+` `−` to zoom around the pointer, Shift-drag to pick a stretch, `←` `→`,
-  `0`, Home and End. The strip of the whole log underneath frames the part shown. **Cuts** combines every
-  cause that cut the engine on one strip, with how long and how hard each cut, and for the safe mode, the
-  event that set it off. *Save log file…* saves the log byte for byte.
+- **Logs**: `.ftml` files from the folder, from *Open log file…*, or dropped on the page, under the tab *This
+  computer*; with an ECU connected, the tab *ECU* lists the logs in its own memory (see
+  [below](#reading-the-logs-an-ecu-keeps)). A log is renamed with ✎ beside its name, F2 or a double-click: its
+  file is renamed. A log opens whole, with its channels stacked over one time axis, each in its own colour, the
+  ticked ones listed first. Every ticked channel stays in view. Drag a channel in the list to move its strip,
+  onto another channel to draw both in one strip (one scale where they share a unit, each its own where not), up
+  among those shown to show it, out of them to stop; ⊕ draws it in the strip of its kind (each cylinder's EGT,
+  spark, injection). A channel resting at 0 (a correction) is filled where it is off 0. *Views* keeps the
+  channels shown, strips and all, under a name; the next log opens with what the last showed. Drag to move,
+  scroll or `+` `−` to zoom around the pointer, Shift-drag to pick a stretch, `←` `→`, `0`, Home and End. The
+  strip of the whole log underneath frames the part shown. **Cuts** combines every cause that cut the engine
+  on one strip, with how long and how hard each cut, and for the safe mode, the event that set it off. *Save
+  log file…* saves the log byte for byte, under its name.
 - **Scope**: the ECU's oscilloscope on its crank and cam inputs, moved about like a log. It reports teeth,
   gaps and rpm per turn. Live values pause during a capture. On a real ECU it needs `--allow-writes`, and the
   first capture must be taken with the engine stopped.
@@ -272,8 +278,10 @@ nor starts or stops a recording.
   are laid out otherwise and refused. Where fttune already holds it,
   the log opens at once, and is made again once the fresh tune is in. Cancel (Escape) stops the read; nothing
   is kept of a stopped or failed read.
-- **Where it goes**: from a real ECU into `logs/`, named `<serial>-log<N>-<mark>.ftml`, with a line in the
-  journal. If the bytes cannot be made into a file, they are kept as `.bin`. From the simulated ECU nothing is
+- **Where it goes**: from a real ECU into `logs/`, named `Log <N>, <date> <hour>h<minute> [<mark>].ftml` (when it
+  was read out), with a line in the journal. The mark, which the page leaves out, is how the ECU's list knows a
+  log was read out before: a log renamed keeps it, and reading it out again goes to that file. Files of before
+  2026-11-18 (`<serial>-log<N>-<mark>.ftml`) are shown the same way. If the bytes cannot be made into a file, they are kept as `.bin`. From the simulated ECU nothing is
   written to disk. A log recorded on a password-locked tune cannot be read. fttune does not look at the ECU's
   own password.
 

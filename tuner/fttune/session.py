@@ -97,7 +97,7 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 11                               # what the page needs of this program: it says so when it is given less
+PAGE = 12                               # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
@@ -2160,16 +2160,20 @@ class Session:
                 "group": kind.group_name, "in_use": None if use is None else use["in_use"],
                 "why": None if use is None else use["why"]}
 
-    def search(self, query, limit=finding.LIMIT, logs=()):
+    def search(self, query, limit=finding.LIMIT, logs=(), here=()):
         """Everything that has to do with some words, the best first (see finding): pages (FT Manager's help text
         for them included), tables, settings of the tune, live values, and the log files named in ``logs``.
         {"results": [{"kind", "title", "detail", "go", "off", "score"}], "more": how many more were found than
         told, "off": how many were found among what is not in use, and left out}. What is not in use is found
-        only when a person chose that in the preferences."""
+        only when a person chose that in the preferences. ``here``: the kinds of thing shown where it is asked
+        from, which come first."""
         with self._lock:
             index, off_too = self._findable(), bool(self.prefs.get("show_off"))
+        shelf = self.shelf
         return index.rank(query, limit, off_too, more=[
-            finding.Thing("log", name, tr("log file"), "#logs/" + urllib.parse.quote(name), keys=[name]) for name in logs])
+            finding.Thing("log", shelf.title(name) if shelf is not None else name, tr("log file"), "#logs/" + urllib.parse.quote(name),
+                          keys=[name]) for name in logs],
+            here=here)
 
     def _findable(self):
         """What the search looks through (a finding.Index), made again when what is on show changes; one for each
