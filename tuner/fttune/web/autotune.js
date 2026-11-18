@@ -3,13 +3,12 @@
 // packet, whether this view is open or not; the view starts and stops it, sets it, and shows on the table what is
 // being changed right now, what was changed already and which way.
 
-import { $, api, app, decimalsNeeded, esc, fmt, HEAT, inkOn, isDark, locate, niceTicks, post, rampAt, sized, store, TRAIL, withUnit } from './core.js';
+import { $, api, app, decimalsNeeded, esc, fmt, FONT, HEAT, inkOn, isDark, locate, niceTicks, post, rampAt, sized, store, TRAIL, withUnit } from './core.js';
 import { t } from './i18n.js';
 import { liveIsFresh, refresh } from './connection.js';
 import { notify } from './menu.js';
 import { sheetKind, showSheet } from './dialogs.js';
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const LAYERS = ['changed', 'error', 'coverage', 'table'];
 // the mark of the gate row that stands for what holds learning back, for each reason the program gives
 const BLOCKS = { stopped: 'engine', lambda: 'lambda', rpm: 'rpm', load: 'load', cold: 'temp', cut: 'steady', throttle: 'steady',

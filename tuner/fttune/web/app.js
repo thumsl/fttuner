@@ -1,7 +1,7 @@
 // fttune, the page
 // The page: its views, its theme, the loop that draws live values, and wiring everything up at the start.
 
-import { $, api, app, backend, esc, isDark, PAGE, readColours, store } from './core.js';
+import { $, api, app, backend, esc, FONT, isDark, PAGE, readColours, store } from './core.js';
 import { choose, t, useLanguage } from './i18n.js';
 import { paintNumbers, refresh, renderConnection } from './connection.js';
 import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, pageOf, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
@@ -134,7 +134,8 @@ export async function start() {
   // the language first, before anything is drawn: the one chosen in the preferences, else the system's
   let language = 'auto';
   try { language = (await api('/api/prefs')).language; } catch { /* the program does not answer yet: the system's */ }
-  await useLanguage(choose(language));
+  // and the page's face, so that what is drawn on a canvas is drawn in it from the first
+  await Promise.all([useLanguage(choose(language)), document.fonts.load(`13px ${FONT}`).catch(() => null)]);
   const theme = store.get('fttune-theme');
   if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
   app.swapped = store.get('fttune-swapped') === '1';

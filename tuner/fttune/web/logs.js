@@ -4,7 +4,7 @@
 // layer over the view while a log is being opened, with a way to stop that. The strips share the height the view
 // has, each channel in a colour of its own: none lies out of sight, and nothing here scrolls up or down.
 
-import { $, api, app, backend, esc, fmt, niceTicks, post, prefs, sized, store, withLanguage, withUnit } from './core.js';
+import { $, api, app, backend, esc, fmt, FONT, niceTicks, post, prefs, sized, store, withLanguage, withUnit } from './core.js';
 import { t } from './i18n.js';
 import { TAGS } from './tables.js';
 import { busyWith, hideNotice, notify, openTuneFile } from './menu.js';
@@ -901,7 +901,7 @@ function whyOf(cuts, [from, to, cause]) {
 /** Beside each cut the ECU noted a reason for, that reason in words, where there is the room: after its band, or
  *  before it; one that would lie on a band or on the words before it is left to the pointer and to the head. */
 function reasons(ctx, cuts, x, wide, top) {
-  ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.font = `11px ${FONT}`;
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   ctx.fillStyle = app.colours.ink;
@@ -1058,7 +1058,7 @@ export function drawStrips() {
   }
   const { ctx, width: wide } = sized(logs.axis);
   ctx.fillStyle = colours.muted;
-  ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.font = `11px ${FONT}`;
   ctx.textBaseline = 'middle';
   // the moment under the pointer is said here, once for all the strips; a mark of the axis it would lie on gives way
   const pointed = logs.hover != null && !logs.drag ? `${fmt(logs.hover, 2)} s` : '';

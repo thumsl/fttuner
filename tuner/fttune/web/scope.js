@@ -1,7 +1,7 @@
 // fttune, part of the page
 // The ECU's own oscilloscope: taking a capture of its two inputs, seeing it come in, and moving about in it.
 
-import { $, api, app, fmt, post, sized } from './core.js';
+import { $, api, app, fmt, FONT, post, sized } from './core.js';
 import { t } from './i18n.js';
 import { grip, gripCursor, marks, wheelSays } from './timeline.js';
 
@@ -146,7 +146,7 @@ function plot(index) {
   const [least, most] = coming ? spread(data, index) : scope.ranges[index];
   const x = (ms) => LEFT + (ms - view.start) / view.length * wide;
   const y = (volts) => TOP + deep * (1 - (volts - least) / (most - least));
-  ctx.font = '11px system-ui, sans-serif';
+  ctx.font = `11px ${FONT}`;
   ctx.lineWidth = 1;
   ctx.strokeStyle = app.colours.grid;
   ctx.fillStyle = app.colours.muted;
@@ -202,7 +202,7 @@ function strip() {
   const whole = coming ? coming.asked : total();
   if (!whole) return;
   const wide = width - LEFT - RIGHT, x = (ms) => LEFT + ms / whole * wide, half = (height - 6) / 2;
-  ctx.font = '11px system-ui, sans-serif';
+  ctx.font = `11px ${FONT}`;
   ctx.fillStyle = app.colours.muted;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';

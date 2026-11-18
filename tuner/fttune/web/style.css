@@ -73,7 +73,7 @@ body {
   flex-direction: column;
   background: var(--plane);
   color: var(--ink-1);
-  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 13px/1.45 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -149,6 +149,12 @@ h2 { margin: 0; font-size: 14px; font-weight: 650; }
 }
 .said p { flex: 1; margin: 3px 0; line-height: 1.45; }
 .said .ghost { flex: none; }
+/* Inter (The Inter Project Authors, SIL Open Font License 1.1, see fonts/Inter-OFL.txt; Latin, Greek and symbols
+   only): the page's face, the same on every system and its capitals in the middle of their line. A system's own face
+   can sit them high (Linux's Nimbus Sans, by a seventh of its size), and every label then looks off its box's centre.
+   Shown only once loaded (index.html asks for it first), so that nothing is laid out twice. Monospaced text names
+   Linux's faces before its own "monospace" (Nimbus Mono, which sets capitals higher still). */
+@font-face { font-family: "Inter"; src: url("fonts/Inter.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
 /* Michroma (The Michroma Project Authors, SIL Open Font License 1.1, see fonts/Michroma-OFL.txt): the squarish figures
    of instrument faces of the early nineties, for the dash design drawn after one */
 @font-face { font-family: "Michroma"; src: url("fonts/Michroma-Regular.ttf") format("truetype"); font-display: swap; }
@@ -1270,7 +1276,7 @@ body.grabbing, body.grabbing .scope-plot canvas { cursor: grabbing !important; u
   padding: 5px 8px; border: 0; border-radius: 6px; background: var(--plane); box-shadow: inset 0 0 0 1px var(--axis);
   font: inherit; font-size: 13px; color: var(--ink-1); outline: none;
 }
-.formula textarea { resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.45; }
+.formula textarea { resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Adwaita Mono", "DejaVu Sans Mono", "Liberation Mono", monospace; font-size: 12.5px; line-height: 1.45; }
 .formula input:focus, .formula textarea:focus { box-shadow: inset 0 0 0 2px var(--series-1); }
 .formula .seg button { padding: 4px 11px; }
 .f-offer {

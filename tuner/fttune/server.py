@@ -20,6 +20,7 @@ WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 # Windows takes these from its registry, which can say text/plain for .js; a browser then refuses the page's modules
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("application/json", ".json")
+mimetypes.add_type("font/woff2", ".woff2")
 LIVE_HZ = 20.0
 LARGEST_LOG = 256 * 1024 * 1024         # bytes; FT Manager's sample logs are under half a megabyte
 # where fttune's page is served from the web (tuner/deploy): opened there, it uses the fttune on the computer it is

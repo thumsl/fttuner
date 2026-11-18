@@ -1,7 +1,7 @@
 // fttune, part of the page
 // A table drawn as lines and as a surface, and a one-row table's curve whose points can be pulled.
 
-import { $, app, BLUES_RGB, decimalsNeeded, esc, fmt, isDark, niceTicks, rampAt, sized, valueAt, withUnit } from './core.js';
+import { $, app, BLUES_RGB, decimalsNeeded, esc, fmt, FONT, isDark, niceTicks, rampAt, sized, valueAt, withUnit } from './core.js';
 import { hideTooltip, renderTable } from './tables.js';
 import { afterEdit, sendEdit } from './editing.js';
 
@@ -138,7 +138,7 @@ export function drawSurface() {
   ctx.stroke();
   // the four corners of the floor say which row and column they stand for
   ctx.fillStyle = colours.muted;
-  ctx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.font = `11px ${FONT}`;
   ctx.textBaseline = 'middle';
   const columnDecimals = decimalsNeeded(columns), rowDecimals = decimalsNeeded(rows);
   [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].forEach(([x, y], i) => {

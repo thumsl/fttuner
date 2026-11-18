@@ -203,6 +203,9 @@ export const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 export const COMMAND = MAC ? '⌘' : 'Ctrl';
 
+/** The page's face (style.css), for what is drawn on a canvas. */
+export const FONT = '"Inter", system-ui, -apple-system, "Segoe UI", sans-serif';
+
 export function readColours() {
   const css = getComputedStyle(document.documentElement);
   const colour = (name) => css.getPropertyValue(name).trim();

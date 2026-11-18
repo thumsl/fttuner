@@ -16,6 +16,9 @@ A change to the page keeps all of them.
 
 - Marks are quiet: an edited cell marks its number, not its box; tags ("off", "extra") are small. FT Manager's
   help sits folded at the bottom, because it is often wrong.
+- Text sits in the middle of its box: a label in a button, a placeholder in a field, the state in its pill. The
+  page has its own face (Inter, `web/fonts/`), the same on every system, since a system's own can set capitals
+  high (Linux's Nimbus Sans); what is drawn on a canvas uses it too (`FONT` in `core.js`).
 - Chrome is small: file actions live in the menu beside the logo; what is open (ECU or tune file) is told in
   the top row; the sidebar holds the list and nothing else (no notes, banners, big buttons).
 - What is used all the time is a visible button (Save to ECU), not a menu entry.
