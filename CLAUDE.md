@@ -29,8 +29,8 @@ something works on a real ECU, read `tuner/README.md` "What has run on a real EC
 
 ## Open work
 
-- The installed app's first release waits for the six map-format layouts, missing from the repository: what and
-  why in `docs/superpowers/specs/2026-11-18-desktop-app-design.md` ("Status"). Remove this note once released.
+- The installed app has had no release yet. Its data is all in the repository; the steps left are in
+  `docs/superpowers/specs/2026-11-18-desktop-app-design.md` ("Status"). Remove this note once released.
 
 ## How to work here
 

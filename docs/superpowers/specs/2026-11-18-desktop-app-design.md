@@ -56,27 +56,24 @@ also built into an app each system installs the usual way, that runs in the back
 
 ## Status (2026-11-18)
 
-Built and committed: everything above. No release yet, and none can be made until the files below are added:
-`tuner/packaging/check_data.py` (run by `tuner/tools/release.py` and the workflow) refuses.
+Built and committed: everything above, and all the data the app carries: `tuner/packaging/check_data.py` (run by
+`tuner/tools/release.py` and the workflow) finds the twelve files and the six checked layouts. No release yet.
 
-**Missing from the repository: the six layouts**, `tuner/fttune/data/layout_{127,156,157,168,182,189}.json`.
-`tools/gen_layout.py` peaks above 9 GB of memory; on the Linux machine (15 GB) the kernel killed it every time.
-Add them from the device that has them (or make them where memory allows: `cd tuner && python3 -I -B
-tools/gen_layout.py 182 189 127 156 157 168`, about 20 minutes a format; dotnet and the built harness needed,
-see docs/INSTALL.md). Each must have `"checked": true`. The other twelve data files are in the repository, made
-on the Linux machine from FT Manager 5.72; `screens.json` was made afresh there, so where a hand-changed one
-exists on another device, that one wins.
+The six layouts, `tuner/fttune/data/layout_{127,156,157,168,182,189}.json`, came from the Mac that had made them:
+`tools/gen_layout.py` peaks above 9 GB of memory, and on the Linux machine (15 GB) the kernel killed it every
+time. The other twelve data files were added on the Linux machine, from FT Manager 5.72. Eleven are the Mac's
+byte for byte, `screens.json` among them; `names.json` was of an older form there, without the names of the
+events an ECU notes in a log, and the Mac's took its place.
 
-Then, in order:
+What is left, in order:
 
-1. commit the layouts; `python3 -I tuner/packaging/check_data.py` says whether all is there;
-2. make the repository public (until then GitHub answers update checks with 404, and the page's download
+1. make the repository public (until then GitHub answers update checks with 404, and the page's download
    buttons cannot fetch anything);
-3. optionally run the workflow by hand (Actions, release, Run workflow): it builds everything without
+2. optionally run the workflow by hand (Actions, release, Run workflow): it builds everything without
    publishing, the first time the Windows and Mac builds run at all;
-4. `python3 -I tuner/tools/release.py 0.1.0 --push`: tags the present version and publishes the first release.
+3. `python3 -I tuner/tools/release.py 0.1.0 --push`: tags the present version and publishes the first release.
 
-Since the push of 2026-11-18, the page at tuner.thums.com.br offers downloads that do not exist until step 4, and
+Since the push of 2026-11-18, the page at tuner.thums.com.br offers downloads that do not exist until step 3, and
 tells those running fttune from git that their fttune is older than the page (PAGE 15).
 
 ## Not checked here
