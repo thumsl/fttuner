@@ -173,6 +173,21 @@ class InstallTest(unittest.TestCase):
         self.assertIsNone(made.state()["installing"])
 
 
+class BundleTest(unittest.TestCase):
+    def test_only_an_app_bundle_is_ever_named_for_replacing(self):
+        root = tempfile.mkdtemp()
+        app = os.path.join(root, "fttuner.app")
+        os.makedirs(os.path.join(app, "Contents", "MacOS"))
+        program = os.path.join(app, "Contents", "MacOS", "fttuner")
+        for path in (program, os.path.join(app, "Contents", "Info.plist")):
+            open(path, "w").close()
+        self.assertEqual(updates.app_bundle(program), os.path.realpath(app))
+        os.makedirs(os.path.join(root, "bin"))
+        for elsewhere in (os.path.join(root, "bin", "fttuner"), "/usr/bin/python3"):
+            with self.assertRaises(ValueError):
+                updates.app_bundle(elsewhere)
+
+
 class PlacesTest(unittest.TestCase):
     def test_how_it_was_installed_is_what_the_build_wrote(self):
         here = tempfile.mkdtemp()

@@ -127,8 +127,14 @@ def clean_leftovers():
 
 
 def app_bundle(executable=None):
-    """The fttuner.app this program runs in, on a Mac (…/fttuner.app/Contents/MacOS/fttuner)."""
-    return os.path.dirname(os.path.dirname(os.path.dirname(executable or sys.executable)))
+    """The fttuner.app this program runs in, on a Mac (…/fttuner.app/Contents/MacOS/fttuner). ValueError where this
+    program is not inside an app bundle: nothing is then replaced (an update removes the bundle it names)."""
+    executable = os.path.realpath(executable or sys.executable)
+    bundle = os.path.dirname(os.path.dirname(os.path.dirname(executable)))
+    if not (bundle.endswith(".app") and os.path.dirname(executable) == os.path.join(bundle, "Contents", "MacOS")
+            and os.path.isfile(os.path.join(bundle, "Contents", "Info.plist"))):
+        raise ValueError("fttune does not run inside an app bundle here (%s)" % executable)
+    return bundle
 
 
 def ready(kind, path, folder):
