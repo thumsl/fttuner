@@ -36,7 +36,7 @@ HARNESS = THERE and yardstick.harness() is not None
 FORMAT = 182
 READY = THERE and DATA and sending.missing_layout(FORMAT) is None
 NOT_READY = ("FT Manager's sample maps, the data the log decoder reads (tools/gen_logdecode.py) or a checked layout of "
-             "map format %d (tools/gen_layout.py) are not here" % FORMAT)
+             "map format %d are not here" % FORMAT)
 _FOLDER = tempfile.mkdtemp(prefix="fttune-test-")
 
 

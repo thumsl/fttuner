@@ -328,12 +328,15 @@ class PlanTest(unittest.TestCase):
         self.assertIsNone(sending.cannot_send(self.status, self.tune))
         self.assertIsNone(sending.cannot_send(self.status, current.made_from()))       # file version 124 is
 
-    def test_ecu_of_a_map_format_without_a_layout_is_refused_and_it_says_how_to_make_one(self):
+    def test_ecu_of_a_map_format_without_a_layout_is_refused_and_no_tool_to_run_is_named(self):
         for compat in (175, 172):
             with self.assertRaises(sending.SendError) as caught:
                 sending.plan_for(current.path(), 1, status(compat), active_slot=0)
             self.assertIn("map format %d" % compat, str(caught.exception))
-        self.assertIn("tools/gen_layout.py 175", str(sending.cannot_send(status(175), self.tune)))
+            self.assertNotIn("gen_layout", str(caught.exception))
+        said = str(sending.cannot_send(status(175), self.tune))
+        self.assertIn("no layout of map format 175", said)
+        self.assertNotIn("gen_layout", said)
 
     @unittest.skipUnless(layout.known(127), "the layout of map format 127 is not here")
     def test_ecu_of_map_format_127_is_refused_as_ft_managers_own_write_fails_there(self):
@@ -726,10 +729,11 @@ class ReadingTest(unittest.TestCase):
         with self.assertRaises(sending.SendError):
             self.read()
 
-    def test_ecu_of_a_map_format_without_a_layout_is_refused_and_it_says_how_to_make_one(self):
+    def test_ecu_of_a_map_format_without_a_layout_is_refused_and_no_tool_to_run_is_named(self):
         with self.assertRaises(sending.SendError) as caught:
             sending.read_settings(self.unit, status(175), 0)
-        self.assertIn("tools/gen_layout.py 175", str(caught.exception))
+        self.assertIn("no layout of map format 175", str(caught.exception))
+        self.assertNotIn("gen_layout", str(caught.exception))
         self.assertEqual([c for c, _ in self.device.requests if c == 512], [])
 
 

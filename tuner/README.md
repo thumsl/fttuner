@@ -458,8 +458,8 @@ and what the tests compare with (`tools/yardstick.py`, skipped where dotnet and 
   FT Manager's rule copied from its code (the simulated ECU's tests), not compared with FT Manager running, as the
   harness has no stand-in that answers command 528. FT Manager's own order of the parameters there (built from its
   table menu, the audit's section 1) is not copied: fttune writes what differs in `WriteAdjust`'s order.
-- **Refused, with the reason**: any other map format (`gen_layout.py N` makes its layout; 133, 135, 172 and 173
-  did not pass), sending to format 127 (FT Manager's own write fails there), older tune files, a tune for another
+- **Refused, with the reason**: any other map format (the layouts of 133, 135, 172 and 173 did not pass their
+  checks), sending to format 127 (FT Manager's own write fails there), older tune files, a tune for another
   kind of ECU, a tune lacking settings its format keeps, a table lacking a cell for an ECU below format 157 (FT
   Manager's converter stops there), a tune file with a digital input set to RisingPeriod or FallingPeriod
   (FuelTech's loader cannot read it), what FT Manager's send dialog refuses, an idle actuator FT Manager's rules

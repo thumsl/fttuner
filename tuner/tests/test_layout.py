@@ -284,7 +284,7 @@ def _owners_tune():
     return None
 
 
-@unittest.skipUnless(_generated(182), "no generated layout for map format 182 (tools/gen_layout.py)")
+@unittest.skipUnless(_generated(182), "the layout of map format 182 is not here")
 class Generated182(unittest.TestCase):
     def setUp(self):
         layout.forget()

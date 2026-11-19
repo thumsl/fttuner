@@ -42,8 +42,7 @@ def record(unit, status, slots, say=print):
     compat = status.compat
     known = compat if layout.known(compat) else demo._nearest_known(compat)
     if known is None:
-        raise SystemExit("fttune has no layout of any map format here (tools/gen_layout.py makes one), so it does not "
-                         "know which parameters to ask for")
+        raise SystemExit("fttune has no layout of any map format here, so it does not know which parameters to ask for")
     order = [parameter for parameter in layout.read_order(known) if parameter != sending.TUNERS_PASSWORD]
     began = time.monotonic()
     while time.monotonic() - began < 2.0 and unit.live.snapshot()[3] is None:

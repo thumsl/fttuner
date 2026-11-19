@@ -208,8 +208,8 @@ def _status(status_payload):
 
 
 def missing_layout(compat):
-    """Why fttune's own code does not know the settings of map format ``compat``, in words that say what to do (kept
-    for later); None where it does (a layout that passed its checks against FuelTech's converter)."""
+    """Why fttune's own code does not know the settings of map format ``compat`` (kept for later); None where it
+    does (a layout that passed its checks against FuelTech's converter)."""
     if compat is not None and layout.known(compat):
         return None
     if compat is not None and os.path.exists(os.path.join(layout.DATA, "layout_%d.json" % int(compat))):
@@ -217,8 +217,7 @@ def missing_layout(compat):
                                 "converter, so fttune neither reads nor writes the settings of a tune in that format")
                      % compat)
     return later(lambda: tr("fttune has no layout of map format %s yet, so it neither reads nor writes the settings of a "
-                            "tune in that format. On a computer with FT Manager unpacked and dotnet, tools/gen_layout.py "
-                            "%s makes it (about 20 minutes)") % (compat, compat))
+                            "tune in that format") % compat)
 
 
 def refusal(exc):
