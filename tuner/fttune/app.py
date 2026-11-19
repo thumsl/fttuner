@@ -98,8 +98,11 @@ def main(argv=None):
     folder = places.user_folder() if installed else None
     if installed:
         os.makedirs(folder, exist_ok=True)
-        log_to(folder)
+        if sys.stdout is None:                      # (a windowed app on Windows has nowhere else to write to)
+            log_to(folder)
     args = cli.parser().parse_args(rest)            # (--version and --help say their piece and leave here)
+    if installed and not getattr(sys.stdout, "name", "").endswith("fttuner.log"):
+        log_to(folder)
     if mine.after:
         wait_gone(mine.after)
     updates_module.clean_leftovers()
