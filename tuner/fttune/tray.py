@@ -10,6 +10,7 @@ AppIndicator (GTK, through the system's PyGObject). Where there is none, ``Tray`
 without an icon.
 """
 import os
+import sys
 import threading
 
 from . import __version__, autostart, desktop, i18n, places
@@ -71,7 +72,17 @@ class Tray:
 
     def stop(self):
         self._stopping.set()
-        self.icon.stop()
+        self._on_main(self.icon.stop)
+
+    @staticmethod
+    def _on_main(work):
+        """Do ``work`` to the icon on the thread that drew it: a Mac's AppKit takes it from no other (pystray's Mac
+        part does not see to that; its Windows and Linux parts do)."""
+        if sys.platform == "darwin":
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(work)
+        else:
+            work()
 
     def _watch(self):
         while not self._stopping.wait(EVERY_S):
@@ -85,10 +96,16 @@ class Tray:
             if shown == self._shown:
                 return
             self._shown = shown
-            self.icon.icon = self._images[connected]
-            self.icon.title = "fttuner: %s" % shown[1]
-            self.icon.update_menu()
+            self._on_main(lambda: self._show(self._images[connected], "fttuner: %s" % shown[1]))
         except Exception as exc:                # (the icon may be gone while fttune stops)
+            print("fttuner: the tray icon was not brought up to date (%s)" % exc)
+
+    def _show(self, image, title):
+        try:
+            self.icon.icon = image
+            self.icon.title = title
+            self.icon.update_menu()
+        except Exception as exc:
             print("fttuner: the tray icon was not brought up to date (%s)" % exc)
 
     def status(self):
@@ -178,15 +195,19 @@ class Tray:
         state = self.updates.state()
         if state["available"] and state["latest"] != self._told and getattr(self.icon, "HAS_NOTIFICATION", False):
             self._told = state["latest"]
-            try:
-                self.icon.notify(self.t("fttune {version} is out. Update from this menu, or from the page.")
-                                 .replace("{version}", state["latest"]), "fttuner")
-            except Exception:
-                pass
+            told = self.t("fttune {version} is out. Update from this menu, or from the page.").replace(
+                "{version}", state["latest"])
+            self._on_main(lambda: self._notify(told))
         installing = state["installing"]
         if installing and installing["stage"] == "failed" and installing["attempt"] != self._failed:
             self._failed, problem = installing["attempt"], installing["problem"]
             self._in_thread(lambda: desktop.alert(self.t("fttuner was not updated"), said(problem)))
+
+    def _notify(self, text):
+        try:
+            self.icon.notify(text, "fttuner")
+        except Exception:
+            pass
 
     def _quit_chosen(self, icon, item):
         self._quit()
