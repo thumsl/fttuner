@@ -169,6 +169,7 @@ class CutsTest(unittest.TestCase):
         self.assertEqual(log.events(0.05, 0.2), [(0.06, OVERBOOST)])
 
 
+@unittest.skipUnless(os.path.exists(TURBO), "FT Manager's sample logs are not here")
 class SeriesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

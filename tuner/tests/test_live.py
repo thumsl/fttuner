@@ -162,6 +162,7 @@ class _Unhurried(demo.DemoUnit):
         return None
 
 
+@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class LateAnswersTest(unittest.TestCase):
     """An answer that comes late is the answer to the request it was late for, and to no other."""
 

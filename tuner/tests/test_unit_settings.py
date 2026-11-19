@@ -336,6 +336,7 @@ class UnitSettingsTest(unittest.TestCase):
         self.assertEqual(self.writes(), [])
 
 
+@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class WithoutTheSettingsTest(unittest.TestCase):
     def test_plain_simulated_unit_says_why_a_setting_cannot_be_changed(self):
         session = Session(check_every_s=0.1)
@@ -359,6 +360,7 @@ class LimitsOnSettingsTest(unittest.TestCase):
             limits.check_setting("x", "4", "5", "0")                # four steps in all from nothing
 
 
+@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class NotesTest(unittest.TestCase):
     def test_notes_about_a_real_unit_are_kept_in_a_file_named_after_it_and_read_back(self):
         folder = tempfile.mkdtemp()

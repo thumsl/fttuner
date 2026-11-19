@@ -552,6 +552,8 @@ class OnLoadTest(unittest.TestCase):
         self.assertEqual([(c.findtext("Key/double"), c.findtext("Value/double")) for c in cells], [("0", "0")])
 
     def test_a_file_of_version_136_gets_six_injector_banks_all_a(self):
+        if not _fresh_here():
+            self.skipTest("FT Manager's starting values (the layout data) are not on this computer")
         tune = made(version=136)
         flags = tune._root.find("Config/ProNitroFlags")
         flags.remove(flags.find("StageInjBank"))
