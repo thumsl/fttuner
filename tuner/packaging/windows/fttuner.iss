@@ -58,6 +58,29 @@ Filename: "{app}\fttuner.exe"; Parameters: "--background --after {param:after|0}
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM fttuner.exe /F"; Flags: runhidden; RunOnceId: "StopFttuner"
 
 [Code]
+var
+  Installed: Boolean;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    Installed := True;
+end;
+
+procedure DeinitializeSetup();
+var
+  AppExe: String;
+  Code: Integer;
+begin
+  { an update the app ran silently, and stopped for, that did not get through: the app is started again as it is }
+  if WizardSilent and not Installed then
+  begin
+    AppExe := ExpandConstant('{localappdata}\Programs\fttuner\fttuner.exe');
+    if FileExists(AppExe) then
+      Exec(AppExe, '--background', '', SW_HIDE, ewNoWait, Code);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   { the app set itself to start at login (fttune/autostart.py): that goes with it }
