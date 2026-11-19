@@ -155,18 +155,28 @@ def ready(kind, path, folder):
     return path
 
 
-def hand_over(kind, path, pid):
-    """Start what puts the new fttune in place of this one (process ``pid``), and the new one after it. This one
-    has to stop next."""
+# a Mac's app is replaced once this one has stopped: the old bundle set aside, the new one moved in, and the old one
+# put back if that fails; whichever is there is then opened
+SWAP = ('while kill -0 "$1" 2>/dev/null; do sleep 0.3; done; '
+        'if mv "$2" "$2.old"; then '
+        'if mv "$3" "$2"; then rm -rf "$2.old"; /usr/bin/xattr -dr com.apple.quarantine "$2"; '
+        'else mv "$2.old" "$2"; fi; fi; '
+        '/usr/bin/open "$2" --args --background')
+
+
+def hand_over(kind, path, pid, idle=lambda: None):
+    """Start what puts the new fttune in place of this one (process ``pid``), and the new one after it; this one has
+    to stop next. ``idle()`` waits until nothing is going on that stopping would break, and is called last before
+    anything starts that leads to this one stopping."""
     if kind == "windows":
         # the installer closes what is left of this app, installs, and starts the new one (--after this one)
+        idle()
         subprocess.Popen([path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
                           "/after=%d" % pid], creationflags=0x00000008 | 0x00000200, close_fds=True)
     elif kind == "macos":
-        script = ('while kill -0 "$1" 2>/dev/null; do sleep 0.3; done; '
-                  'rm -rf "$2" && mv "$3" "$2" && /usr/bin/xattr -dr com.apple.quarantine "$2"; '
-                  '/usr/bin/open "$2" --args --background')
-        subprocess.Popen(["/bin/sh", "-c", script, "fttune-update", str(pid), app_bundle(), path],
+        bundle = app_bundle()
+        idle()
+        subprocess.Popen(["/bin/sh", "-c", SWAP, "fttune-update", str(pid), bundle, path],
                          start_new_session=True, close_fds=True)
     elif kind in ("deb", "rpm"):
         done = subprocess.run(["pkexec", "dpkg", "-i", path] if kind == "deb" else ["pkexec", "rpm", "-U", path],
@@ -174,6 +184,7 @@ def hand_over(kind, path, pid):
         if done.returncode != 0:
             told = (done.stderr.strip().splitlines() or [""])[-1]
             raise ValueError(later(lambda: tr("The package was not installed (%s).") % (told or tr("no password given"))))
+        idle()                                  # (installed: the new one starts once this one may stop)
         subprocess.Popen([LAUNCHER, "--background", "--after", str(pid)], start_new_session=True, close_fds=True)
     else:
         raise ValueError("nothing hands over to a new fttune installed as %s" % kind)
@@ -194,6 +205,7 @@ class Updates:
         self.installing = None                  # an update: its version, stage, how far, what went wrong
         self._attempts = 0
         self.listeners = []                     # told whenever any of that changes (the tray)
+        self._busy = None                       # what says whether fttune may stop now (install's busy)
         self._lock = threading.Lock()
         self._stopping = threading.Event()
 
@@ -204,7 +216,7 @@ class Updates:
         def asking():
             wait = first_after_s
             while not self._stopping.wait(wait):
-                self.check()
+                self.check()                    # (never raises: what goes wrong is its problem)
                 wait = every_s
         threading.Thread(target=asking, name="fttune-updates", daemon=True).start()
 
@@ -215,7 +227,7 @@ class Updates:
         """Ask GitHub for the latest release now. Returns ``state()``."""
         try:
             release = release_of(self._fetch())
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except Exception as exc:                # (http.client's exceptions too: a reply cut short)
             problem = later(lambda: tr("GitHub did not say which fttune is the latest (%s).") % exc)
             with self._lock:
                 self.problem, self.checked = problem, time.time()
@@ -244,6 +256,8 @@ class Updates:
         """Download the latest release for this computer and hand over to it, in a thread of its own; this fttune
         then stops. ValueError, with the reason, if that cannot be done now. Returns ``state()``."""
         why = busy() if busy else None
+        if self.quit is None and self.kind != "source":
+            raise ValueError(tr("This fttune was started from the command line: start the fttuner app to update it."))
         with self._lock:
             latest = self.latest
             if self.installing is not None and self.installing["stage"] not in OVER:
@@ -260,8 +274,9 @@ class Updates:
             if why:
                 raise ValueError(why)
             self._attempts += 1
+            self._busy = busy
             self.installing = {"version": latest["version"], "stage": "downloading", "done": 0, "total": 0,
-                               "problem": None, "attempt": self._attempts}
+                               "problem": None, "attempt": self._attempts, "waiting": None}
         threading.Thread(target=self._install, args=(latest, name), name="fttune-update", daemon=True).start()
         self._tell()
         return self.state()
@@ -278,8 +293,8 @@ class Updates:
                 raise ValueError(later(lambda: tr("What was downloaded is not the file the release lists (its SHA-256 "
                                                   "differs): nothing was installed.")))
             self._stage("starting")
-            self._start_new(self.kind, self._ready(self.kind, path, folder), os.getpid())
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self._start_new(self.kind, self._ready(self.kind, path, folder), os.getpid(), self._idle)
+        except Exception as exc:                # (whatever it was, the update is over and may be tried again)
             shutil.rmtree(folder, ignore_errors=True)
             if isinstance(exc, urllib.error.URLError):
                 why = exc.reason
@@ -288,6 +303,20 @@ class Updates:
             return
         if self.quit:
             self.quit()
+
+    def _idle(self):
+        """Wait until nothing is going on that stopping fttune would break (a person may have begun something while
+        the update was downloaded, or while the system asked for a password); the update says what it waits for."""
+        while True:
+            why = self._busy() if self._busy else None
+            with self._lock:
+                changed = self.installing["waiting"] != why
+                self.installing["waiting"] = why
+            if changed:
+                self._tell()
+            if not why:
+                return
+            time.sleep(1.0)
 
     def _progress(self, done, total):
         with self._lock:

@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -45,9 +46,10 @@ class Fake:
         progress(len(self.body), len(self.body))
         return path
 
-    def start_new(self, kind, path, pid):
+    def start_new(self, kind, path, pid, idle):
         if self.refuse:
             raise ValueError(self.refuse)
+        idle()
         with open(path, "rb") as fh:
             self.handed.append((kind, fh.read(), pid))
 
@@ -171,6 +173,41 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.refused(made, busy=lambda: "Autotune is running: stop it first."),
                          "Autotune is running: stop it first.")
         self.assertIsNone(made.state()["installing"])
+
+
+class WaitingTest(unittest.TestCase):
+    def test_what_began_during_the_download_is_waited_for_before_handing_over(self):
+        fake, going = Fake(), ["A tune is being sent to the ECU: wait until that is over."]
+        made = fake.updates()
+        made.check()
+        made.install(busy=lambda: going[0] if len(going) > 1 else None)
+        going.append(True)                      # a sending begins once the update is under way
+        deadline = time.monotonic() + 5
+        while (made.state()["installing"] or {}).get("waiting") is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual((made.state()["installing"]["waiting"], fake.handed), (going[0], []))
+        going.pop()                             # it is over
+        self.assertTrue(fake.done.wait(5))
+        self.assertEqual((len(fake.handed), made.state()["installing"]["waiting"]), (1, None))
+
+    def test_a_reply_cut_short_fails_the_update_instead_of_leaving_it_downloading(self):
+        import http.client
+        fake = Fake()
+        made = fake.updates()
+        made.check()
+
+        def cut(url, path=None, progress=None):
+            raise http.client.IncompleteRead(b"")
+        made._get = cut
+        made.install()
+        self.assertTrue(fake.done.wait(5))
+        self.assertEqual(made.state()["installing"]["stage"], "failed")
+
+    def test_without_a_way_to_stop_itself_an_installed_fttune_is_not_updated(self):
+        made = updates.Updates(version="1.0.0", kind="deb", fetch=lambda: release())
+        made.check()
+        with self.assertRaises(ValueError):
+            made.install()
 
 
 class BundleTest(unittest.TestCase):
