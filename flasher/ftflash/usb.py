@@ -6,6 +6,7 @@ Before anything else is sent, the unit's descriptor is read and checked against 
 """
 import ctypes
 import ctypes.util
+import os
 import sys
 import time
 
@@ -43,8 +44,19 @@ else:
     INSTALL_LIBUSB = "Install your system's libusb 1.0 package (libusb on Arch, libusb-1.0-0 on Debian and Ubuntu)."
 
 
+def bundled():
+    """The libusb an installed app carries (PyInstaller unpacks it beside the code, in sys._MEIPASS). On Windows
+    libusbK.dll lies beside it, through which libusb reaches a device on the libusb0 driver FT Manager installs."""
+    folder = getattr(sys, "_MEIPASS", None)
+    if not folder:
+        return []
+    names = {"win32": ("libusb-1.0.dll",), "darwin": ("libusb-1.0.dylib", "libusb-1.0.0.dylib")}.get(
+        sys.platform, ("libusb-1.0.so.0", "libusb-1.0.so"))
+    return [os.path.join(folder, name) for name in names]
+
+
 def load_libusb(paths=None, search=True):
-    candidates = list(LIBUSB_PATHS if paths is None else paths)
+    candidates = bundled() + list(LIBUSB_PATHS if paths is None else paths)
     if search:
         # Windows names the file libusb-1.0.dll, and find_library looks along PATH for the name as given
         for name in ("usb-1.0", "libusb-1.0") if sys.platform == "win32" else ("usb-1.0",):
