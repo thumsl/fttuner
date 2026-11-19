@@ -3,9 +3,8 @@
 /decompiled/
 /flasher/tools/oracle/lib/
 
-# Made from FuelTech's software by our own scripts, or cut out of its decompiled code. It is FuelTech's content
-# in another form, so it is rebuilt on the spot and not kept here.
-/tuner/fttune/data/*.json
+# Made from FuelTech's software by our own scripts, or cut out of its decompiled code, for the tests. (What fttune
+# reads at run time, tuner/fttune/data/*.json, is kept here: the installed app carries it.)
 /flasher/tests/golden/
 /flasher/tests/fixtures/*.ftfw
 /flasher/docs/reference/

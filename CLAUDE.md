@@ -7,9 +7,10 @@ something works on a real ECU, read `tuner/README.md` "What has run on a real EC
 
 ## Rules that always hold
 
-- **FuelTech's material stays out of git.** Only what was written here is committed. Anything unpacked,
-  decompiled or generated from FT Manager is listed in `.gitignore`, and the script that makes it is what gets
-  committed. Look at every new file before a commit.
+- **FuelTech's own files stay out of git**: its installer, DLLs and decompiled code (`.gitignore`). What our
+  generators (`tuner/tools/gen_*.py`) make of them for fttune to read, `tuner/fttune/data/*.json`, is committed,
+  since the installed app carries it; anything else made from FT Manager is not. Look at every new file before a
+  commit.
 - **Commit with this repository's own identity** (`git config --local user.email`); if empty, ask. Commit and
   push when asked.
 - **A real ECU may be plugged in.** A test instance is `./bin/fttune --demo` or `--map FILE`, on port 8791 to
