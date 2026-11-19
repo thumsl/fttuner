@@ -23,6 +23,7 @@ and a small backend you run on your own computer to talk to the ECU over USB.
 - **Search everything** (Ctrl+K or ⌘K): any page, table, setting, live value or log.
 - **Dash** and **Scope**: full-screen gauges, and the ECU's oscilloscope for crank and cam signals.
 - **Simulated ECU** (`--demo`): try all of it without a car.
+- **An app** for Windows, macOS and Linux that sits in the tray and updates itself.
 - English, Portuguese and Spanish.
 
 | Autotune | Logs |
@@ -35,25 +36,34 @@ and a small backend you run on your own computer to talk to the ECU over USB.
 
 ## How it works
 
-The **page** runs in your browser. The **backend** (`tuner/`) is a small Python program on your computer that
-talks to the ECU over USB and, for now, also serves the page at http://127.0.0.1:8765. It listens on your
-computer only, and only reads from a real ECU unless started with `--allow-writes`.
+The **page** is at **https://tuner.thums.com.br** and runs in your browser. **fttune** (`tuner/`) is a small
+program on the computer the ECU's USB cable is plugged into: it talks to the ECU and answers the page. It listens
+on your computer only, and only reads from a real ECU until you allow writing.
 
 ## Quick start
 
-You need Python 3.9 or newer (no packages) and libusb 1.0. [docs/INSTALL.md](docs/INSTALL.md) has the steps for
-macOS, Linux and Windows, the one-time data setup a fresh copy needs before it starts, and the setup for AI
-agents.
+Install the **fttuner app**, which runs fttune in the background with an icon in the tray (the menu bar on a Mac),
+starts at login and updates itself:
+
+- [Windows](https://github.com/thumsl/fttuner/releases/latest/download/fttuner-windows-x64-setup.exe) ·
+  [macOS, Apple silicon](https://github.com/thumsl/fttuner/releases/latest/download/fttuner-macos-arm64.dmg) ·
+  [Ubuntu, Debian, Mint (.deb)](https://github.com/thumsl/fttuner/releases/latest/download/fttuner-linux.deb) ·
+  [Fedora, openSUSE (.rpm)](https://github.com/thumsl/fttuner/releases/latest/download/fttuner-linux.rpm)
+
+Then open https://tuner.thums.com.br: it finds fttune by itself. [docs/INSTALL.md](docs/INSTALL.md) says how to open
+the app the first time (it is not signed yet), and how to set up AI agents.
+
+Or run fttune from the repository, with Python 3.9 or newer (no packages) and libusb 1.0:
 
 ```sh
 git clone https://github.com/thumsl/fttuner.git
 cd fttuner
-./tuner/bin/fttune --demo        # a simulated ECU: nothing to plug in
 ./tuner/bin/fttune               # the ECU on the USB cable
 ./tuner/bin/fttune --map T.ftm   # a tune file on its own
+./tuner/bin/fttune --demo T.ftm  # a simulated ECU holding a tune file: nothing to plug in
 ```
 
-The backend opens the page in your browser. Ctrl-C stops it.
+It opens the page in your browser. Ctrl-C stops it.
 
 ## Safety
 
@@ -67,7 +77,7 @@ you write anything:
 ## Repository
 
 ```
-tuner/      fttune: the backend, the page and the AI tools (see tuner/README.md)
+tuner/      fttune: the backend, the page, the AI tools and the app's packaging (see tuner/README.md)
 flasher/    ftflash: firmware updates and maps over USB, with a simulated ECU (see flasher/README.md)
 docs/       installation, screenshots
 analysis/, usb-bridge/, tune-poc/, firmware/, run-ftmanager.sh

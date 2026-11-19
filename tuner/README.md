@@ -4,7 +4,9 @@ The backend and page of fttuner: a FuelTech ECU's tune, live data, logs, scope a
 same data for AI agents over MCP. Python standard library only; the page is plain HTML, CSS and JavaScript
 modules, with no framework and no build step. Not made or approved by FuelTech.
 
-Installation for each system: [../docs/INSTALL.md](../docs/INSTALL.md).
+Installation for each system: [../docs/INSTALL.md](../docs/INSTALL.md). Most people install the app (Windows,
+macOS, Linux): fttune in the background with an icon in the tray, started at login and updated with a click
+(see [The app](#the-app)).
 
 ## Start it
 
@@ -39,6 +41,30 @@ One program at a time can hold the ECU's USB connection; a second one is refused
 listens on 127.0.0.1 only. It refuses requests addressed to another host name, or sent by a page from another
 origin than its own and https://tuner.thums.com.br (`SITES` in `fttune/server.py`), so a website open in your
 browser cannot reach the ECU. Programs on this computer can, the MCP server among them.
+
+## The app
+
+`bin/fttune-app` (`fttune/app.py`) is fttune with an icon in the tray (`fttune/tray.py`, drawn by pystray): the
+icon is greyed while no ECU answers, and its menu says what is connected and offers *Open fttuner* (the page at
+tuner.thums.com.br), *Allow writing to the ECU*, *Start at login*, *Update to fttune X* and *Quit*. A second start
+opens the page and leaves; started at login (`--background`) it opens nothing. It takes fttune's own options.
+
+Installed, it is built from `packaging/`: PyInstaller makes the Windows app (an Inno Setup installer for the user
+alone, carrying libusb and libusbK so that the ECU is reached on FT Manager's own driver) and the Mac app (menu bar
+only, with libusb); the Linux .deb and .rpm run the system's Python, with its PyGObject for the tray, and set a udev
+rule. The build writes how it was installed into `fttune/installed_by`; with that file, fttune keeps what it writes
+in the user's data folder instead of the tuner folder (`fttune/places.py`) and starts at login from its first start
+(`fttune/autostart.py`).
+
+**Updates** (`fttune/updates.py`): fttune, the app or not, asks GitHub for the repository's latest release a few
+seconds after it starts and every six hours, sending nothing but its version (`--no-update-check` stops it), and
+`/api/state` says what it found (`version`, `update`). The page's note says when a newer one is out, with *Update
+now*; the icon's menu too. Update now (`POST /api/update`) downloads the release's file for how this fttune was
+installed, checks it against the release's `SHA256SUMS`, and hands over: the Windows installer runs silently, a
+Mac's app is replaced, a Linux package is installed through pkexec. fttune then stops, and the new one starts once
+it is gone (`--after PID`). Refused while Autotune runs, a tune is being sent, a log is read out or a capture is
+taken. Run from the repository, the note says to `git pull`. A release is a tag `vX.Y.Z` made by
+`tools/release.py`; `.github/workflows/release.yml` builds and publishes it.
 
 ## The page
 
@@ -135,7 +161,8 @@ browser cannot reach the ECU. Programs on this computer can, the MCP server amon
 
 ## Writing to an ECU
 
-A real ECU is only read unless fttune was started with `--allow-writes`.
+A real ECU is only read unless fttune was started with `--allow-writes`, or, in the app, *Allow writing to the ECU*
+was chosen in its icon's menu (which asks first, and is off again at every start).
 
 ### Changing the tune it runs
 
@@ -489,7 +516,8 @@ fttune's own. Sending a tune has only run on simulated ECUs, one of which holds 
 FT550 (`tests/test_recorded_ecu.py`).
 
 Not yet on a real ECU: sending a tune file; what an ignition cycle does to unsaved changes; stopping a log read
-midway; saving a log file; the agent's log tools; the settings pages and what is "off".
+midway; saving a log file; the agent's log tools; the settings pages and what is "off"; the installed app on any
+system (on Windows, libusb reaching the ECU through libusbK on FT Manager's driver; on a Mac, the libusb it carries).
 Nothing fttune showed has been compared with the ECU's own screen. Compare a few live values and one table with
 it before trusting anything.
 
@@ -515,7 +543,7 @@ ECU's log memory or starting and stopping its recording; sending a slot's backup
 ## Inside
 
 ```
-bin/fttune, bin/fttune-mcp      launchers
+bin/fttune, bin/fttune-mcp      launchers (bin/fttune-app: the app)
 fttune/catalog.py               channels, tables, names, menu groups (from data/*.json)
 fttune/screens.py               FT Manager's menu, screens and rules applied to the tune: the list, a page, what is off
 fttune/features.py              our rules where FT Manager's don't reach (bank B, simple mode)
@@ -538,15 +566,20 @@ fttune/computed.py              channels worked out from a log's: FT Manager's m
 fttune/scope.py                 the ECU's oscilloscope
 fttune/agent.py, mcp_server.py  the agent tools
 fttune/prefs.py                 preferences (prefs.json)
+fttune/app.py, tray.py          the app: fttune with an icon in the tray, and its menu
+fttune/updates.py               a newer release: asking GitHub, downloading, checking, handing over
+fttune/places.py, autostart.py  how fttune was installed, where it then keeps its files, starting at login
+fttune/desktop.py               the system's message boxes, language and browser, for the app
 fttune/web/                     the page (UI.md: the rules it holds to)
 tools/                          generators for data/*.json, ui_look.py, shoot.mjs (drives the page in headless Chrome),
-                                yardstick.py (FuelTech's code, for tests to compare with)
+                                yardstick.py (FuelTech's code, for tests to compare with), release.py
+packaging/                      the app's builds: PyInstaller (Windows, Mac), Inno Setup, .deb and .rpm, icons
 journal/, backups/, logs/, notes/   written while running, per ECU (not in git)
 ```
 
 The page's modules: `app.js` (start, routing, the live loop), `core.js`, `i18n.js`, `connection.js`,
 `tables.js`, `pages.js`, `editing.js`, `charts.js`, `dialogs.js`, `menu.js`, `sending.js`, `live.js`,
-`autotune.js`, `logs.js`, `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`,
+`autotune.js`, `logs.js`, `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
 `tips.js`, and for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on
 two layers, the static one behind the moving one, so a frame redraws only needles and digits.
 

@@ -1,16 +1,70 @@
 # Installing fttuner
 
-The backend is a Python program with nothing to install from pip. It needs:
+Most people install **the fttuner app** and use the page at **https://tuner.thums.com.br**. The app is fttune,
+the program that talks to the ECU over USB, running in the background with an icon in the tray (the menu bar on a
+Mac). It starts when you log in, and the page finds it by itself. Those who would rather run fttune from the
+repository can: see [From the repository](#from-the-repository).
+
+## The app
+
+Download it for your system (always the latest release, from
+[github.com/thumsl/fttuner/releases](https://github.com/thumsl/fttuner/releases)):
+
+| System | File |
+|---|---|
+| Windows 10 or 11 (64-bit) | [fttuner-windows-x64-setup.exe](https://github.com/thumsl/fttuner/releases/latest/download/fttuner-windows-x64-setup.exe) |
+| macOS 11 or newer, Apple silicon | [fttuner-macos-arm64.dmg](https://github.com/thumsl/fttuner/releases/latest/download/fttuner-macos-arm64.dmg) |
+| Ubuntu, Debian, Mint | [fttuner-linux.deb](https://github.com/thumsl/fttuner/releases/latest/download/fttuner-linux.deb) |
+| Fedora, openSUSE | [fttuner-linux.rpm](https://github.com/thumsl/fttuner/releases/latest/download/fttuner-linux.rpm) |
+
+The page at https://tuner.thums.com.br offers the right one while it does not find fttune on your computer.
+
+- **Windows**: run the installer. It installs for you alone (no administrator), adds fttuner to the Start menu and
+  starts it. The files are not signed yet, so Windows may say it protected your PC: choose *More info*, then *Run
+  anyway*. The app carries libusb and libusbK, through which it reaches the ECU on the USB driver FT Manager
+  installs, so FT Manager keeps working. On a PC that never had FT Manager, install FT Manager once for its driver,
+  or give the ECU the WinUSB driver with Zadig (see [Windows](#windows) below). Not yet tried with a real ECU.
+- **macOS**: open the .dmg and drag fttuner to Applications. It is not signed by Apple yet: the first time you open
+  it, macOS refuses; open *System Settings → Privacy & Security* and choose *Open Anyway*. fttuner then sits in the
+  menu bar, with no Dock icon. Intel Macs: run it [from the repository](#from-the-repository).
+- **Linux**: install the package (open it, or `sudo apt install ./fttuner-linux.deb`, `sudo dnf install
+  ./fttuner-linux.rpm`), then start *fttuner* from your applications. The package lets the user at the computer
+  reach the ECU over USB (a udev rule), and uses the system's Python. Its icon needs a tray that shows
+  AppIndicator icons: KDE, Cinnamon, XFCE and Ubuntu's GNOME have one; on Fedora's GNOME, add the *AppIndicator
+  and KStatusNotifierItem Support* extension. Without one, fttuner runs all the same, and starting it again from
+  your applications opens the page.
+
+The icon's menu says what is connected and offers:
+
+- **Open fttuner**: the page;
+- **Allow writing to the ECU**: what `--allow-writes` does (see [tuner/README.md](../tuner/README.md#writing-to-an-ecu)).
+  It asks first, and is off again at every start;
+- **Start at login**: on from the first start;
+- **Update to fttune X**, once a newer release is out (or **Check for updates**);
+- **Quit fttuner**.
+
+The app keeps your preferences, the journal of changes made to an ECU, slot backups, notes and the logs read out of
+an ECU in your own folder: `%LOCALAPPDATA%\fttuner` on Windows, `~/Library/Application Support/fttuner` on a Mac,
+`~/.local/share/fttuner` on Linux; what it says goes to `fttuner.log` there. Installing again or updating keeps them.
+
+**Updates**: fttune asks GitHub for the latest release when it starts and every six hours, sending nothing but its
+version. When there is a newer one, the page says so with *Update now*, and so does the icon's menu. Update now
+downloads it, checks it against the release's SHA-256 sums and installs it; fttune starts again by itself and the
+page reconnects. It is refused while Autotune runs, a tune is being sent or a log is read out of the ECU. On Linux
+the system asks for your password. Nothing is installed without your click.
+
+## From the repository
+
+fttune is a Python program with nothing to install from pip. It needs:
 
 - **Python 3.9 or newer**
 - **libusb 1.0**, to reach the ECU over USB (not needed for `--demo` or `--map`)
 - **git**, or download the repository as a ZIP from GitHub
 - **[uv](https://docs.astral.sh/uv/)**, only for AI agents (see [AI agents](#ai-agents-mcp))
 
-fttune also needs data made once from FT Manager (see [FT Manager's data](#ft-managers-data-made-once)): it
-is not in the repository, and on a fresh copy `--demo` stops for want of FT Manager's sample tune. Once
-installed and made, start it from the repository's folder. It prints an address (http://127.0.0.1:8765) and
-opens it in your browser:
+Start it from the repository's folder. It prints an address (http://127.0.0.1:8765) and opens it in your browser.
+`--demo` without a file needs FT Manager's sample tune, unpacked into `installer-payload/` (see [FT Manager's
+data](#ft-managers-data-made-once)); `--demo FILE.ftm` takes any tune file.
 
 ```sh
 ./tuner/bin/fttune --demo        # a simulated ECU, to check that everything works
@@ -25,10 +79,16 @@ opens it in your browser:
 | `--port N` | serve on another port (default 8765) |
 | `--no-browser` | don't open the browser |
 | `--allow-writes` | allow writing to a real ECU. Read [tuner/README.md](../tuner/README.md) first |
+| `--no-update-check` | don't ask GitHub whether a newer fttune is out |
+| `--version` | say fttune's version |
 
-Only one program at a time can hold the ECU's USB connection. Close FT Manager (or a second fttune) first.
+`tuner/bin/fttune-app` starts the same with the app's tray icon, given pystray and Pillow (and, on Linux,
+PyGObject with AyatanaAppIndicator3) where your Python finds them.
 
-## macOS
+Only one program at a time can hold the ECU's USB connection. Close FT Manager (or a second fttune, the app among
+them) first.
+
+### macOS
 
 ```sh
 xcode-select --install                     # Python 3 and git (skip if you have them)
@@ -40,7 +100,7 @@ cd fttuner
 
 No driver is needed. Apple Silicon and Intel Macs both work.
 
-## Linux
+### Linux
 
 Install Python, libusb and git:
 
@@ -69,12 +129,12 @@ cd fttuner
 `tuner/bin/fttune` runs `/usr/bin/python3`. If your Python is somewhere else (NixOS, for example), run
 `python3 -I tuner/bin/fttune` instead.
 
-## Windows
+### Windows
 
 Windows support is new and has not yet been tried with a real ECU. There are two ways to run it. The native
 way is simpler; WSL is the fallback if the native one gives you trouble.
 
-### Native
+#### Native
 
 1. **Python**: install Python 3 from [python.org](https://www.python.org/downloads/windows/). It comes with the
    `py` launcher.
@@ -99,7 +159,7 @@ way is simpler; WSL is the fallback if the native one gives you trouble.
 
    With no git, download the ZIP from GitHub, extract it, and run the last line from inside the extracted folder.
 
-### WSL (alternative)
+#### WSL (alternative)
 
 Run the Linux version inside WSL 2, and pass the ECU's USB connection into it with
 [usbipd-win](https://github.com/dorssel/usbipd-win). FT Manager's driver stays as it is.
@@ -117,8 +177,9 @@ Then follow the [Linux](#linux) steps inside WSL, and open http://127.0.0.1:8765
 
 What fttune knows of FuelTech's formats (channels and tables, FT Manager's screens and texts, how each map format
 keeps a tune's settings) is read out of FT Manager 5.72 by the generators in `tuner/tools/` into
-`tuner/fttune/data/`. It is FuelTech's content in another form, so it is made on your computer and not kept in
-the repository. Making it needs FT Manager unpacked and .NET (`dotnet`); running fttune afterwards needs neither.
+`tuner/fttune/data/`, which is in the repository: running fttune needs none of what follows. It is for making the
+data again, for a new FT Manager or a map format not yet covered. That needs FT Manager unpacked and .NET
+(`dotnet`).
 
 1. Unpack FT Manager 5.72's installer (`SetupFTManager_v5.72.exe`) into `installer-payload/`, and copy its
    `FTManager_Bll.dll` and `FTManager_USB.dll` into `flasher/tools/oracle/lib/`. Two of the generators
@@ -133,9 +194,11 @@ the repository. Making it needs FT Manager unpacked and .NET (`dotnet`); running
 3. From `tuner/`, run the generators (each says at its top what it needs):
    `gen_tables.py`, `gen_measures.py`, `gen_names.py`, `gen_table_names.py`, `gen_screens.py`, `gen_texts.py`,
    `gen_help.py`, `gen_log_fixups.py`, `gen_logdecode.py` (how a log read out of an ECU is made into a file),
-   `gen_tidy.py` (FT Manager's starting tables), and `gen_layout.py N` for your ECU's map format N (how it keeps a
+   `gen_tidy.py` (FT Manager's starting tables), and `gen_layout.py N` for a map format N (how it keeps a
    tune's settings, checked against FuelTech's converter: about 20 minutes a format). Without a checked layout
-   of its format, fttune shows an ECU's tables but neither reads nor writes its settings, and says so.
+   of its format, fttune shows an ECU's tables but neither reads nor writes its settings, and says so. Where the
+   system's temporary folder is small, point `TMPDIR` and `FTTUNE_LAYOUT_WORK` at a larger one.
+   `python3 -I tuner/packaging/check_data.py` says whether everything a release carries is there.
 
 ## AI agents (MCP)
 
@@ -159,9 +222,24 @@ agent change tables…*), and then only within the limits set there. If the back
 
 ## Updating
 
+The app updates itself (see [The app](#the-app)). From the repository:
+
 ```sh
 git pull
 ```
 
 Your preferences, the journal of changes made to an ECU, and the logs read out of it stay in `tuner/` and are
 not touched by an update.
+
+## Making a release
+
+```sh
+python3 -I tuner/tools/release.py 0.2.0      # sets the version, commits, tags v0.2.0
+git push origin main v0.2.0
+```
+
+The tag runs `.github/workflows/release.yml`: it checks that the tag is fttune's version and that
+`tuner/fttune/data` is complete, runs the tests, builds the Windows installer, the Mac app and the Linux packages
+(`tuner/packaging/`, each buildable by hand on its own system), and publishes them with `SHA256SUMS` as the release.
+Every fttune running then offers the update. Run by hand from the Actions tab, the workflow builds without
+publishing.
