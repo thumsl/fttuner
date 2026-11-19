@@ -34,3 +34,7 @@ __pycache__/
 
 # written by the build of the installed app (tuner/packaging): how it was installed
 /tuner/fttune/installed_by
+
+# what a build of the installed app makes (tuner/packaging)
+/build/
+/dist/

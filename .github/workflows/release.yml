@@ -1,0 +1,119 @@
+name: release
+
+# A tag vX.Y.Z (tuner/tools/release.py makes one) builds the fttuner app for Windows, macOS and Linux and publishes
+# the files as the release vX.Y.Z. Every fttune running asks GitHub for the latest release and offers it, and the
+# page's download buttons take the latest release's files by names that never change (tuner/fttune/updates.py).
+# Run by hand (Actions, release, Run workflow), it builds the same files without publishing them, to look at.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON: "3.12"
+  BUILD_PACKAGES: pyinstaller==6.22.3 pystray==0.19.5 pillow==13.0.0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON }}
+      - name: The tag is the version fttune says
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          said=$(python3 -I -c "import sys; sys.path.insert(0, 'tuner'); import fttune; print(fttune.__version__)")
+          test "v$said" = "$GITHUB_REF_NAME" || { echo "the tag is $GITHUB_REF_NAME, fttune says $said"; exit 1; }
+      - name: fttune/data holds what the app carries
+        run: python3 -I tuner/packaging/check_data.py
+      - name: Tests (fttune)
+        working-directory: tuner
+        run: python3 -I -B -m unittest discover -s tests -t .
+      - name: Tests (ftflash)
+        working-directory: flasher
+        run: python3 -I -B -m unittest discover -s tests -t .
+
+  windows:
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON }}
+      - run: python -m pip install ${{ env.BUILD_PACKAGES }}
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: Build
+        shell: pwsh
+        run: tuner/packaging/windows/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/fttuner-windows-x64-setup.exe
+          if-no-files-found: error
+
+  macos:
+    needs: check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON }}
+      - run: python3 -m pip install ${{ env.BUILD_PACKAGES }}
+      - name: Build
+        run: tuner/packaging/macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/fttuner-macos-arm64.dmg
+            dist/fttuner-macos-arm64.zip
+          if-no-files-found: error
+
+  linux:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm python3-pip
+      - name: Build
+        run: tuner/packaging/linux/build.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/fttuner-linux.deb
+            dist/fttuner-linux.rpm
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum fttuner-* > SHA256SUMS && cat SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "fttune ${GITHUB_REF_NAME#v}" \
+            --generate-notes dist/*
