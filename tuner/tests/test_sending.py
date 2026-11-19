@@ -1028,6 +1028,9 @@ class NoFuelTechCodeTest(unittest.TestCase):
     # what reaching FuelTech's code would take: the harness's module, dotnet, the harness itself, the unpacked program
     WORDS = ("fueltech.py", "import fueltech", "yardstick", "Oracle", "fake_device_server", "which(\"dotnet\"",
              "\"dotnet\"", "subprocess", "decompiled", "spec_from_file_location", ".dll")
+    # the installed app's own modules start the system's programs (an update's installer, pkexec, osascript, zenity,
+    # the launch agent's open): never FuelTech's, which every other word keeps out of them as well
+    SYSTEM = ("app.py", "autostart.py", "desktop.py", "updates.py")
 
     def test_the_package_does_not_reach_fuel_techs_code(self):
         package = os.path.join(TUNER, "fttune")
@@ -1038,7 +1041,8 @@ class NoFuelTechCodeTest(unittest.TestCase):
             with open(os.path.join(package, name), encoding="utf-8") as fh:
                 for number, line in enumerate(fh, 1):
                     code = line.split("#")[0]
-                    found += ["%s:%d %s" % (name, number, word) for word in self.WORDS if word in code]
+                    found += ["%s:%d %s" % (name, number, word) for word in self.WORDS if word in code
+                              and not (word == "subprocess" and name in self.SYSTEM)]
                     if "installer-payload" in code and name != "cli.py":
                         found.append("%s:%d installer-payload" % (name, number))
         self.assertEqual(found, [])
