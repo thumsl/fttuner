@@ -1409,5 +1409,7 @@
 "This fttune was started without looking for updates.": "Este fttune foi iniciado sem procurar atualizações.",
 "The download failed (%s).": "O download falhou (%s).",
 "In the fttuner app, that is Allow writing to the ECU, in its icon's menu.": "No app fttuner, isso é Permitir gravar na ECU, no menu do ícone dele.",
-"In the fttuner app, that is Allow writing to the ECU, in its icon’s menu.": "No app fttuner, isso é Permitir gravar na ECU, no menu do ícone dele."
+"In the fttuner app, that is Allow writing to the ECU, in its icon’s menu.": "No app fttuner, isso é Permitir gravar na ECU, no menu do ícone dele.",
+"fttune {version} is ready, and starts once this is over: {why}": "O fttune {version} está pronto e inicia quando isto terminar: {why}",
+"This fttune was started from the command line: start the fttuner app to update it.": "Este fttune foi iniciado pela linha de comando: inicie o app fttuner para atualizá-lo."
 }

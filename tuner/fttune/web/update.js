@@ -68,7 +68,14 @@ export function sayUpdate() {
     return say(`done|${info.version}`, t('fttune was updated to {version}.', { version: info.version }));
   }
   if (installing && installing.stage !== 'failed') {
+    // an update under way, wherever it was asked for (here, another tab, the icon's menu): while fttune is away
+    // for it, the card says so (connection.js)
+    app.updating = installing.version || true;
     const share = installing.total ? ` ${Math.floor((100 * installing.done) / installing.total)} %` : '';
+    if (installing.waiting) {
+      return say(`waiting|${installing.waiting}`, t('fttune {version} is ready, and starts once this is over: {why}',
+        { version: installing.version, why: installing.waiting }));
+    }
     return say(`installing|${installing.stage}|${share}`, installing.stage === 'starting'
       ? t('fttune {version} is starting; this page connects to it by itself.', { version: installing.version })
       : t('Downloading fttune {version}…{share}', { version: installing.version, share }));
