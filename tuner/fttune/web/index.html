@@ -16,6 +16,10 @@
     <img class="away-mark" src="logo.svg" alt="" width="40" height="40">
     <h1 id="away-title"></h1>
     <p class="away-lead" id="away-lead"></p>
+    <div class="away-get" id="away-get" hidden>
+      <div class="away-downloads" id="away-downloads"></div>
+      <p class="away-why" id="away-get-why"></p>
+    </div>
     <ul class="away-ways" id="away-ways"></ul>
     <p class="away-look" id="away-look"><span class="away-pulse" aria-hidden="true"></span><span id="away-where"></span></p>
     <p class="away-note" id="away-note" hidden>If your browser asked whether this site may reach apps and services on this device, allow it. Reload the page to be asked again.</p>
@@ -25,6 +29,10 @@
         <label class="away-port"><span>fttune’s port</span><input class="num" id="away-port" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="away-port-why"></label>
         <button type="button" class="ghost" id="away-connect">Connect</button>
         <p class="away-why" id="away-port-why">For an fttune started with --port. Kept in this browser.</p>
+        <div class="away-source" id="away-source" hidden>
+          <p class="away-why">Or run fttune from the repository’s folder:</p>
+          <ul class="away-ways" id="away-source-ways"></ul>
+        </div>
       </div>
     </div>
   </div>
@@ -336,7 +344,7 @@
   </div>
 </div>
 <div class="panel" id="agent-panel" role="dialog" aria-label="What an agent may do" hidden></div>
-<div class="said" id="notice" role="status" hidden><p id="notice-text"></p><button class="ghost" id="notice-close" type="button">Close</button></div>
+<div class="said" id="notice" role="status" hidden><p id="notice-text"></p><span class="said-acts" id="notice-acts"></span><button class="ghost" id="notice-close" type="button">Close</button></div>
 <div class="tooltip" id="tooltip" hidden></div>
 <script type="module" src="app.js"></script>
 </body>

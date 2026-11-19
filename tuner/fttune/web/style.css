@@ -147,8 +147,13 @@ h2 { margin: 0; font-size: 14px; font-weight: 650; }
   max-width: min(480px, calc(100vw - 24px)); padding: 10px 10px 10px 14px; border-radius: 10px;
   background: var(--surface); color: var(--ink-1); box-shadow: 0 0 0 1px var(--border), 0 16px 40px rgba(0, 0, 0, 0.22);
 }
+.said { flex-wrap: wrap; }
 .said p { flex: 1; margin: 3px 0; line-height: 1.45; }
 .said .ghost { flex: none; }
+/* what can be done about it (an update: Update now, What's new, Later), on a line of its own under the words */
+.said-acts { order: 1; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.said-acts[hidden] { display: none; }
+.said-acts a { text-decoration: none; display: inline-flex; align-items: center; }
 /* Inter (The Inter Project Authors, SIL Open Font License 1.1, see fonts/Inter-OFL.txt; Latin, Greek and symbols
    only): the page's face, the same on every system and its capitals in the middle of their line. A system's own face
    can sit them high (Linux's Nimbus Sans, by a seventh of its size), and every label then looks off its box's centre.
@@ -261,6 +266,14 @@ h2 { margin: 0; font-size: 14px; font-weight: 650; }
   font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, "Adwaita Mono", "DejaVu Sans Mono", "Liberation Mono", monospace; color: var(--ink-1); white-space: nowrap; user-select: all;
 }
 .away-ways span { color: var(--ink-3); font-size: 12px; }
+/* the app for this computer's system, to download: a button for each of its files, and how to open it */
+.away-get { margin: 0 0 18px; }
+.away-downloads { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.away-downloads a.primary { display: inline-flex; align-items: center; padding: 7px 14px; text-decoration: none; }
+.away-downloads a.ghost { display: inline-flex; align-items: center; padding: 7px 14px; text-decoration: none; }
+.away-get .away-why a { color: inherit; }
+.away-source { flex-basis: 100%; margin-top: 8px; }
+.away-source .away-ways { margin: 6px 0 4px; }
 .away-look {
   display: flex; align-items: center; gap: 9px; margin: 0; padding-top: 14px; border-top: 1px solid var(--line);
   color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums;

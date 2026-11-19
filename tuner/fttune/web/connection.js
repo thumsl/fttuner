@@ -9,6 +9,7 @@ import { buildTiles, renderDebug } from './live.js';
 import { route } from './app.js';
 import { refreshDash } from './dash.js';
 import { shownAs } from './units.js';
+import { downloads, howToOpen, RELEASES, sayUpdate, system } from './update.js';
 
 export function liveIsFresh() {
   const frame = app.frame;
@@ -103,33 +104,55 @@ export function renderAway() {
   askReach();
   const windows = /Win/.test(navigator.platform);
   const where = BACKEND ? BACKEND.replace(/^https?:\/\//, '') : window.location.host;
-  const [title, lead] = BACKEND && reach === 'denied'
+  // the page from the web before any fttune answered: this computer may not have it yet, so the card offers it first
+  const fresh = Boolean(BACKEND) && !app.info;
+  const blocked = Boolean(BACKEND) && reach === 'denied';
+  // how the fttune that answered last was installed: the app is started again from the system, not by a command
+  const kind = app.info && app.info.update ? app.info.update.installed : null;
+  const installedApp = Boolean(kind) && kind !== 'source';
+  const again = { windows: t('Start fttuner again from the Start menu, and the page connects by itself.'),
+    mac: t('Open fttuner again from Applications, and the page connects by itself.'),
+    linux: t('Start fttuner again from your applications, and the page connects by itself.') }[system()];
+  const [title, lead] = blocked
     ? [t('This browser keeps the page from fttune'),
       t('Allow this site to reach apps and services on this device, in the site’s settings beside the address, then reload the page.')]
     : BACKEND && reach === 'prompt' && !app.down
       ? [t('Allow the page to reach fttune'),
         t('Your browser asks whether this site may reach apps and services on this device. Allow it, and the page finds the fttune running on this computer.')]
-      : BACKEND && !app.info
-        ? [t('Start fttune on this computer'),
-          t('This page shows an ECU’s tune, live data and logs through fttune, which runs on the computer the ECU’s USB cable is plugged into. Start it in the fttuner folder, and the page connects by itself.')]
-        : [t('fttune stopped'), t('The program behind this page stopped answering. Start it again, and the page connects by itself.')];
+      : app.updating
+        ? [t('fttune is being updated'), t('It starts again by itself in a moment, and the page connects to it.')]
+        : fresh
+          ? [t('Start fttuner on this computer'),
+            t('This page shows an ECU’s tune, live data and logs through fttuner, which runs on the computer the ECU’s USB cable is plugged into. Install it and start it, and the page connects by itself.')]
+          : [t('fttune stopped'), installedApp && again ? again
+            : t('The program behind this page stopped answering. Start it again, and the page connects by itself.')];
   const command = windows ? 'py tuner\\bin\\fttune' : './tuner/bin/fttune';
-  const ways = reach === 'denied' && BACKEND ? '' : [[command, t('the ECU on the USB cable')], [`${command} --demo`, t('a simulated ECU, to look around')]]
+  const lines = [[command, t('the ECU on the USB cable')], [`${command} --demo`, t('a simulated ECU, to look around')]]
     .map(([line, what]) => `<li><code translate="no">${esc(line)}</code><span>${esc(what)}</span></li>`).join('');
+  const ways = !blocked && !app.updating && !fresh && !installedApp ? lines : '';
+  const get = fresh && !blocked ? downloads() : [];
+  const getting = get.map((file, at) => `<a class="${at ? 'ghost' : 'primary'}" href="${esc(file.href)}">${esc(file.label)}</a>`).join('')
+    + `<a class="ghost" href="${RELEASES}" target="_blank" rel="noopener">${esc(get.length ? t('Other systems') : t('Download fttuner'))}</a>`;
   // Chrome not yet allowed to let this page reach this computer: a question closed without an answer is no refusal,
   // and fttune is then out of reach as if it were not running, so the card says both
-  const unasked = Boolean(BACKEND) && reach === 'prompt' && app.down && Boolean(ways);
-  const html = `${esc(title)}|${esc(lead)}|${ways}|${where}|${unasked}`;
+  const unasked = Boolean(BACKEND) && reach === 'prompt' && app.down && !blocked;
+  const html = `${esc(title)}|${esc(lead)}|${ways}|${fresh && !blocked ? getting : ''}|${where}|${unasked}|${blocked}|${app.updating}`;
   if (away.dataset.html === html) return;
   away.dataset.html = html;
   $('away-title').textContent = title;
   $('away-lead').textContent = lead;
   $('away-ways').innerHTML = ways;
   $('away-ways').hidden = !ways;
-  $('away-look').hidden = !ways;
+  $('away-get').hidden = !(fresh && !blocked);
+  $('away-downloads').innerHTML = fresh && !blocked ? getting : '';
+  $('away-get-why').textContent = howToOpen();
+  $('away-get-why').hidden = !howToOpen();
+  $('away-look').hidden = blocked;
   $('away-where').textContent = t('Looking for fttune at {address}', { address: where });
   $('away-note').hidden = !unasked;
-  $('away-more').hidden = !BACKEND || !ways;
+  $('away-more').hidden = !BACKEND || blocked || Boolean(app.updating);
+  $('away-source').hidden = !fresh;
+  $('away-source-ways').innerHTML = fresh ? lines : '';
   if (document.activeElement !== $('away-port')) $('away-port').value = new URL(BACKEND || window.location.href).port || String(DEFAULT_PORT);
 }
 
@@ -195,6 +218,7 @@ export async function refresh() {
   renderConnection();
   renderDebug();
   refreshDash();
+  sayUpdate();
 }
 
 // ---- always in view: the engine's main values --------------------------------------------------

@@ -96,7 +96,10 @@ A change to the page keeps all of them.
 - While fttune does not answer, nothing empty is shown: the page lies blurred under a card that says how to start
   fttune and that the page connects by itself, looking for it meanwhile; for the page served from the web, what the
   browser asks first, or that it keeps the page out, and while it has not let it in, to allow it if asked (a
-  question closed unanswered refuses nothing, and looks like an fttune not running). The layer is there from the first paint, so the page is never
+  question closed unanswered refuses nothing, and looks like an fttune not running). The page from the web that
+  has not yet found an fttune offers the app for the visitor's system first (a button for each of its files, and
+  how to open it the first time); the commands of the repository are folded under Advanced. An fttune that was the
+  installed app is started again from the system, not by a command; one being updated says so. The layer is there from the first paint, so the page is never
   seen sharp and then blurred; only the card fades in. The port of an fttune started with --port is set under
   Advanced on the card (kept in the browser), not only in the address.
 - "N changes not saved" opens the list of those changes. "Agent on" opens the agent's panel: one click there

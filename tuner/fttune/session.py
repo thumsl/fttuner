@@ -97,7 +97,7 @@ def unsaved_in(folder, unit, slot):
     return found
 
 
-PAGE = 14                               # what the page needs of this program: it says so when it is given less
+PAGE = 15                               # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):

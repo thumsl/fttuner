@@ -1,7 +1,7 @@
 // fttune, the page
 // The page: its views, its theme, the loop that draws live values, and wiring everything up at the start.
 
-import { $, api, app, backend, esc, FONT, isDark, PAGE, readColours, store } from './core.js';
+import { $, api, app, backend, esc, FONT, isDark, readColours, store } from './core.js';
 import { choose, t, useLanguage } from './i18n.js';
 import { paintNumbers, refresh, renderAway, renderConnection, wireAway } from './connection.js';
 import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, measureGrid, pageOf, paintCursor, renderTable, showTable, showTooltip } from './tables.js';
@@ -11,7 +11,7 @@ import { wireDialogs } from './dialogs.js';
 import { openScope, wireScope } from './scope.js';
 import { drawSurface, surface } from './charts.js';
 import { afterEdit, sendEdit, wirePick } from './editing.js';
-import { menuAct, notify, wireMenu } from './menu.js';
+import { menuAct, wireMenu } from './menu.js';
 import { buildTiles, openPicker, paintTiles, pickerChanged, record, renderDebug, renderPicker, spotlight, wireLive } from './live.js';
 import { drawStrips, fetchLogSeries, logs, openLogs, wireLogs } from './logs.js';
 import { wireComputed } from './computed.js';
@@ -330,9 +330,6 @@ export async function start() {
   const slow = setTimeout(() => { app.slow = true; renderAway(); }, 600);
   await refresh();
   clearTimeout(slow);
-  if (app.info && app.info.page !== PAGE) {
-    notify(t('This page is newer than the fttune running behind it: stop fttune and start it again. Until then some of the page will not work.'));
-  }
   if (!app.info) route();
   listen();
   setInterval(refresh, 2000);

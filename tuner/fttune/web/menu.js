@@ -15,9 +15,21 @@ export const menu = { sure: false, saving: false };
 
 export const working = { count: 0 };
 
-/** Tell something that is not about the table on screen: a note under the top bar that stays until it is closed. */
-export function notify(message) {
+/** Tell something that is not about the table on screen: a note under the top bar that stays until it is closed.
+ *  ``actions``: buttons beside it, each { label, run } (a function; the first is the main one) or { label, href }
+ *  (a page that opens beside this one). */
+export function notify(message, actions = []) {
   $('notice-text').textContent = message;
+  const acts = $('notice-acts');
+  acts.replaceChildren(...actions.map((action, at) => {
+    const element = document.createElement(action.href ? 'a' : 'button');
+    element.className = at === 0 && action.run ? 'primary' : 'ghost';
+    element.textContent = action.label;
+    if (action.href) Object.assign(element, { href: action.href, target: '_blank', rel: 'noopener' });
+    else Object.assign(element, { type: 'button', onclick: action.run });
+    return element;
+  }));
+  acts.hidden = !actions.length;
   $('notice').hidden = false;
 }
 

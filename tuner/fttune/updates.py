@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 
 from . import __version__, places
@@ -274,6 +275,9 @@ class Updates:
             self._start_new(self.kind, self._ready(self.kind, path, folder), os.getpid())
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             shutil.rmtree(folder, ignore_errors=True)
+            if isinstance(exc, urllib.error.URLError):
+                why = exc.reason
+                exc = ValueError(later(lambda: tr("The download failed (%s).") % why))
             self._stage("failed", problem=reason(exc))
             return
         if self.quit:
