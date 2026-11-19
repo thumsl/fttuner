@@ -1,0 +1,4 @@
+#!/bin/sh
+# fttuner, as the Linux packages install it: fttune with an icon in the tray (tuner/fttune/app.py), run by the
+# system's Python 3, which also gives it PyGObject (the tray) and libusb.
+exec /usr/bin/python3 -I /opt/fttuner/tuner/bin/fttune-app "$@"

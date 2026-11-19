@@ -1,0 +1,2 @@
+# FuelTech ECUs on USB: the user at the computer may reach them (fttuner, installed by its package)
+SUBSYSTEM=="usb", ATTR{idVendor}=="1c5e", MODE="0660", TAG+="uaccess"

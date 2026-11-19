@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=fttuner
+GenericName=ECU tuning
+Comment=FuelTech ECU tuning: the program behind tuner.thums.com.br
+Exec=fttuner
+Icon=fttuner
+Terminal=false
+Categories=Utility;Development;
+Keywords=FuelTech;ECU;tune;tuning;
+StartupNotify=false
