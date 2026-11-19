@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-from . import autotune, catalog, computed, demo, edit, features, finding, i18n, layout, mapfile, onunit, screens, sending
+from . import autotune, catalog, computed, demo, edit, features, finding, i18n, layout, mapfile, onunit, places, screens, sending
 from . import prefs as prefs_module
 from . import scope as scope_module
 from . import tables as tables_module
@@ -95,6 +95,11 @@ def unsaved_in(folder, unit, slot):
         if cells or settings:
             found[parameter] = {"cells": cells, "settings": settings}
     return found
+
+
+def _in_the_app():
+    """Said after "started with --allow-writes" in the installed app, where that switch is in the icon's menu."""
+    return " " + tr("In the fttuner app, that is Allow writing to the ECU, in its icon's menu.") if places.installed() else ""
 
 
 PAGE = 15                               # what the page needs of this program: it says so when it is given less
@@ -358,7 +363,7 @@ class Session:
         if self.source == "usb" and not self.allow_writes:
             return False, tr("Changing the tune a real ECU runs is locked: it has never been tried on one. fttune has to "
                              "be started with --allow-writes for it. A tune file can be changed without that: open one "
-                             "from the menu beside the name.")
+                             "from the menu beside the name.") + _in_the_app()
         if self._slot_in_use() is None:
             return False, tr("The ECU has not said which of its map slots is in use.")
         return True, None
@@ -1526,7 +1531,7 @@ class Session:
                 raise ValueError(tr("No ECU is connected to take a capture from."))
             if self.source == "usb" and not self.allow_writes:
                 raise ValueError(tr("The oscilloscope switches a real ECU into another mode for the time of a capture. "
-                                    "fttune does that only when it was started with --allow-writes."))
+                                    "fttune does that only when it was started with --allow-writes.") + _in_the_app())
             if self._scoping or (self.sending is not None and self.sending["stage"] not in OVER) or self.logbook.busy():
                 raise ValueError(tr("The ECU is busy with a capture, a tune being sent or a log being read out: try again "
                                     "when that is over."))
@@ -1740,7 +1745,7 @@ class Session:
         can, why = self._reach_state()
         if can and self.source == "usb" and not self.allow_writes:
             return False, tr("Writing to a real ECU is locked: it has never been tried on one. Read \"Sending a tune to a "
-                             "unit\" in the README first; fttune then has to be started with --allow-writes.")
+                             "unit\" in the README first; fttune then has to be started with --allow-writes.") + _in_the_app()
         return can, why
 
     def _engine_must_be_stopped(self, unit, rule=None):

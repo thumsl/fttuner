@@ -317,7 +317,9 @@ function render() {
     $('scope-empty').textContent = scope.why || (!there ? t('No ECU is connected to take a capture from.')
       : seen ? t('The ECU answered with {count} bytes, but no samples could be read from them.', { count: seen.bytes })
         : [t('No capture yet.'), t('The ECU samples two of its inputs itself (what FT Manager calls its oscilloscope) and sends the samples; its live values stop for that time.'),
-          t('On a real ECU the first capture is taken with the engine stopped, and fttune has to be started with --allow-writes.')].join(' '));
+          t('On a real ECU the first capture is taken with the engine stopped, and fttune has to be started with --allow-writes.'),
+          app.info && app.info.update && app.info.update.installed !== 'source'
+            ? t('In the fttuner app, that is Allow writing to the ECU, in its icon’s menu.') : ''].filter(Boolean).join(' '));
     $('scope-sub').textContent = t('The ECU’s own oscilloscope: its crank trigger and cam sync inputs, sampled by the ECU itself.');
   }
   paint();

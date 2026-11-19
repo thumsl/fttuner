@@ -1407,5 +1407,7 @@
 "The release's SHA256SUMS does not list %s.": "O SHA256SUMS da versão não lista %s.",
 "What was downloaded is not the file the release lists (its SHA-256 differs): nothing was installed.": "O que foi baixado não é o arquivo que a versão lista (o SHA-256 é outro): nada foi instalado.",
 "This fttune was started without looking for updates.": "Este fttune foi iniciado sem procurar atualizações.",
-"The download failed (%s).": "O download falhou (%s)."
+"The download failed (%s).": "O download falhou (%s).",
+"In the fttuner app, that is Allow writing to the ECU, in its icon's menu.": "No app fttuner, isso é Permitir gravar na ECU, no menu do ícone dele.",
+"In the fttuner app, that is Allow writing to the ECU, in its icon’s menu.": "No app fttuner, isso é Permitir gravar na ECU, no menu do ícone dele."
 }
