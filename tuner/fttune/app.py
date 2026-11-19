@@ -105,12 +105,12 @@ def main(argv=None):
         log_to(folder)
     if mine.after:
         wait_gone(mine.after)
-    updates_module.clean_leftovers()
     url = page_url(args.port)
     if answering(args.port):                        # already running: its page is what was asked for
         if not mine.background:
             desktop.open_url(url)
         return 0
+    updates_module.clean_leftovers()                # (only now: a running one's update may be in there)
 
     stopped, tray = threading.Event(), []
 
@@ -124,7 +124,7 @@ def main(argv=None):
         kept = places.folders(folder)
         session = Session(settings_from_unit=True, prefs=Prefs(kept["prefs"]), journal=kept["journal"],
                           backups=kept["backups"], notes=kept["notes"], ecu_logs=kept["logs"])
-    updates = None if args.no_update_check else updates_module.Updates(quit=quit)
+    updates = None if args.no_update_check or args.share else updates_module.Updates(quit=quit)
     told = io.StringIO()
     try:
         with contextlib.redirect_stderr(told):
