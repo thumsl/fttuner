@@ -2149,6 +2149,20 @@ class Session:
                                 "firmware": model.version_text(tune.firmware_version)}
             return state
 
+    def busy(self):
+        """Why fttune should not stop now (to be updated): Autotune running, a tune being sent, a log being read out
+        of the ECU, a capture being taken; None when nothing of the kind is going on."""
+        with self._lock:
+            if self._autotune is not None and self._autotune.state == "running":
+                return tr("Autotune is running: stop it first.")
+            if self.sending is not None and self.sending["stage"] not in OVER:
+                return tr("A tune is being sent to the ECU: wait until that is over.")
+            if self.logbook.busy():
+                return tr("A log is being read out of the ECU: wait until that is over, or cancel it.")
+            if self._scoping:
+                return tr("A capture is being taken: wait until that is over.")
+        return None
+
     def _autotune_brief(self):
         run = self._autotune
         if run is None:

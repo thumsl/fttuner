@@ -6,10 +6,12 @@ import tempfile
 import threading
 import webbrowser
 
+from . import __version__
 from .logfile import Shelf
 from .prefs import Prefs
 from .server import serve
 from .session import Session
+from .updates import Updates
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_SAMPLE = os.path.join(ROOT, "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
@@ -40,6 +42,10 @@ def _parser():
                              "tune file to a spare map slot. Neither has ever been tried on a real ECU: read "
                              "\"Changing the tune an ECU runs\" and \"Sending a tune to an ECU\" in the README first. "
                              "Without this a real ECU is only ever read.")
+    parser.add_argument("--no-update-check", action="store_true",
+                        help="do not ask GitHub whether a newer fttune is out (asked at start and every six hours, "
+                             "sending nothing but this version)")
+    parser.add_argument("--version", action="version", version="fttune %s" % __version__)
     parser.add_argument("--share", action="store_true",
                         help="with --demo only: answer requests that come from elsewhere, so the page can be shown "
                              "through a tunnel (cloudflared, ngrok). Your preferences file and the logs read out of "
@@ -60,8 +66,9 @@ def _what(session):
     return "no ECU yet: %s  (it is picked up as soon as it answers)" % (state["problem"] or "nothing found on USB")
 
 
-def start(argv=None, session=None):
-    """Open what was asked for and start serving it. Returns (session, server)."""
+def start(argv=None, session=None, updates=None):
+    """Open what was asked for and start serving it. Returns (session, server); ``server.updates`` is what is known
+    of fttune's latest release (``updates``, else one made here unless --no-update-check or --share), or None."""
     parser = _parser()
     args = parser.parse_args(argv)
     if args.logs and not os.path.isdir(args.logs):
@@ -85,19 +92,25 @@ def start(argv=None, session=None):
     except (OSError, ValueError) as exc:
         session.close()
         parser.error(str(exc) if isinstance(exc, ValueError) else "%s: %s" % (args.demo or args.map, exc.strerror or exc))
+    if updates is None and not (args.no_update_check or args.share):
+        updates = Updates()
     try:
-        server = serve(session, port=args.port, shelf=shelf, anyone=args.share)
+        server = serve(session, port=args.port, shelf=shelf, anyone=args.share, updates=updates)
     except OSError as exc:
         session.close()
         parser.error("port %d cannot be used (%s). Is fttune already running? Try --port." % (args.port, exc.strerror or exc))
+    server.updates = updates
+    if updates is not None:
+        updates.start()
     url = "http://127.0.0.1:%d" % server.server_address[1]
-    print("fttune: %s" % _what(session))
+    print("fttune %s: %s" % (__version__, _what(session)))
     print("        %s" % url)
     print("        Ctrl-C stops it. %s" % ("WRITING TO THE UNIT IS UNLOCKED (--allow-writes)." if args.allow_writes
                                                else "A real ECU is only read, never written to."))
     if args.share:
         print("        SHARED: answered from anywhere, e.g. cloudflared tunnel --url %s" % url)
-    sys.stdout.flush()
+    if sys.stdout:                                  # (none in the installed app on Windows)
+        sys.stdout.flush()
     if not args.no_browser:
         webbrowser.open(url)
     return session, server

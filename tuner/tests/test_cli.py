@@ -28,7 +28,8 @@ class StartTest(unittest.TestCase):
     def start(self, *arguments):
         out = io.StringIO()
         with redirect_stdout(out):
-            session, server = cli.start(list(arguments) + ["--port", "0", "--no-browser"], session=NoUsbSession())
+            session, server = cli.start(list(arguments) + ["--port", "0", "--no-browser", "--no-update-check"],
+                                        session=NoUsbSession())
         self.addCleanup(session.close)
         self.addCleanup(server.shutdown)
         self.said = out.getvalue()
@@ -101,7 +102,8 @@ class RefusalTest(unittest.TestCase):
     def refused(self, *arguments):
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as caught:
-            session, server = cli.start(list(arguments) + ["--port", "0", "--no-browser"], session=NoUsbSession())
+            session, server = cli.start(list(arguments) + ["--port", "0", "--no-browser", "--no-update-check"],
+                                        session=NoUsbSession())
             server.shutdown()
             session.close()
         return caught.exception.code, err.getvalue()

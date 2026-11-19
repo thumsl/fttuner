@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import catalog, computed, finding, i18n
+from . import __version__, catalog, computed, finding, i18n
 from .i18n import said, tr
 from .logfile import CUTS, EVERY, Shelf
 
@@ -39,7 +39,7 @@ def _bounds(query):
     return None
 
 
-def _handler(session, shelf, anyone=False):
+def _handler(session, shelf, anyone=False, updates=None):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -185,7 +185,9 @@ def _handler(session, shelf, anyone=False):
             url = urlparse(self.path)
             query = parse_qs(url.query)
             if url.path == "/api/state":
-                return self._json(session.state())
+                # with this fttune's version, and what is known of a newer one (updates.py)
+                return self._json(dict(session.state(), version=__version__,
+                                       update=said(updates.state()) if updates is not None else None))
             if url.path == "/api/autotune":
                 return self._json(session.autotune_state(brief=query.get("brief", [""])[0] in ("1", "true")))
             if url.path == "/api/table":
@@ -305,6 +307,14 @@ def _handler(session, shelf, anyone=False):
             i18n.use(self.headers.get("X-Language"))
             url = urlparse(self.path)
             length = int(self.headers.get("Content-Length") or 0)
+            if url.path == "/api/update":                 # put the latest release in place of this fttune, which stops
+                self.rfile.read(length)
+                if updates is None:
+                    return self._json({"error": tr("This fttune was started without looking for updates.")}, 409)
+                try:
+                    return self._json({"update": said(updates.install(busy=session.busy))})
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 409)
             if url.path == "/api/tune/close":
                 session.close_tune()
                 return self._json({"viewing": session.state()["viewing"]})
@@ -495,23 +505,27 @@ def _handler(session, shelf, anyone=False):
     return Handler
 
 
-def serve(session, port=8765, host="127.0.0.1", shelf=None, anyone=False):
+def serve(session, port=8765, host="127.0.0.1", shelf=None, anyone=False, updates=None):
     """Start serving in a background thread; returns the server (``shutdown()`` stops it).
 
     ``shelf`` is the folder of log files to offer (a logfile.Shelf); without one, only the logs read out of an ECU.
     The session puts the logs it reads out of a simulated ECU on it. ``anyone``: requests are answered whatever
     name they call this computer by and wherever the page that sent them came from, while the ECU is a simulated one.
+    ``updates`` (updates.Updates): what is known of fttune's latest release, and putting it in place; without it, the
+    page is told of none.
     """
     shelf = shelf or Shelf(None)
     shelf.ecu_folder = shelf.ecu_folder or session.shelf.ecu_folder      # the logs read out of a real ECU are listed too
     session.shelf = shelf
-    server = ThreadingHTTPServer((host, port), _handler(session, shelf, anyone))
+    server = ThreadingHTTPServer((host, port), _handler(session, shelf, anyone, updates))
     server.daemon_threads = True
     server.stopping = threading.Event()
     stop = server.shutdown
 
     def shutdown():
         server.stopping.set()
+        if updates is not None:
+            updates.stop()
         stop()
         server.server_close()
 
