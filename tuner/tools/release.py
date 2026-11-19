@@ -3,8 +3,9 @@
     python3 -I tuner/tools/release.py 0.2.0             then: git push origin main v0.2.0
     python3 -I tuner/tools/release.py 0.2.0 --push      pushes both itself
 
-Refused when the working tree has changes, the branch is not main, the version does not come after the present
-one, or fttune/data lacks what the app carries (packaging/check_data.py). On the tag, the GitHub workflow
+Refused when the working tree has changes, the branch is not main, the version comes before the present one or
+is tagged already, or fttune/data lacks what the app carries (packaging/check_data.py). The present version itself
+(the first release) is tagged as it is. On the tag, the GitHub workflow
 (.github/workflows/release.yml) runs the tests, builds the Windows installer, the Mac app and the Linux packages,
 and publishes them as the release; every fttune running then offers the update.
 """
@@ -35,7 +36,7 @@ def main(argv):
     with open(VERSION_FILE) as fh:
         source = fh.read()
     present = re.search(r'^__version__ = "([^"]+)"$', source, re.M).group(1)
-    if not updates.newer(version, present):
+    if version != present and not updates.newer(version, present):     # (the present one: tagged as it is)
         raise SystemExit("%s does not come after the present version, %s" % (version, present))
     if git("status", "--porcelain"):
         raise SystemExit("the working tree has changes: commit them first")
@@ -46,10 +47,11 @@ def main(argv):
     missing = check_data.problems()
     if missing:
         raise SystemExit("fttune/data is not complete: %s" % "; ".join(missing))
-    with open(VERSION_FILE, "w") as fh:
-        fh.write(re.sub(r'^__version__ = "[^"]+"$', '__version__ = "%s"' % version, source, flags=re.M))
-    git("add", VERSION_FILE)
-    git("commit", "-m", "chore: release v%s" % version)
+    if version != present:
+        with open(VERSION_FILE, "w") as fh:
+            fh.write(re.sub(r'^__version__ = "[^"]+"$', '__version__ = "%s"' % version, source, flags=re.M))
+        git("add", VERSION_FILE)
+        git("commit", "-m", "chore: release v%s" % version)
     git("tag", "-a", "v" + version, "-m", "fttune %s" % version)
     if "--push" in argv:
         git("push", "origin", "main", "v" + version)
