@@ -9,8 +9,7 @@ Update now (``install``) downloads the release's file for the way this fttune wa
 
 - windows:  the installer runs silently and starts the app again once it is done (its [Run] section);
 - macos:    the new fttuner.app takes the place of this one once this one has stopped, and is opened;
-- appimage: the new AppImage takes the place of the file $APPIMAGE names, and is started;
-- deb:      the package is installed through pkexec (which asks for the password), and the app started again.
+- deb, rpm: the package is installed through pkexec (which asks for the password), and the app started again.
 
 This fttune then stops (``quit``). The new one waits until it is gone (--after), so that the ECU's USB connection and
 the port are free for it. Nothing is installed without a person asking, and not while ``busy`` says something is
@@ -41,7 +40,8 @@ EVERY_S = 6 * 3600.0                    # and then
 # the file of a release for each way of being installed; the names never change, so that
 # RELEASES/latest/download/<name> is always the newest (the page's download buttons use that too)
 ASSETS = {"windows": "fttuner-windows-x64-setup.exe", "macos": "fttuner-macos-arm64.zip",
-          "appimage": "fttuner-linux-x86_64.AppImage", "deb": "fttuner-linux-amd64.deb"}
+          "deb": "fttuner-linux.deb", "rpm": "fttuner-linux.rpm"}
+LAUNCHER = "/usr/bin/fttuner"           # what the Linux packages start the app with
 SUMS = "SHA256SUMS"
 LEFTOVERS = "fttune-update-"            # the folders downloads are made in: what is left of them goes at the next start
 CHUNK = 256 * 1024
@@ -145,8 +145,6 @@ def ready(kind, path, folder):
         if not os.path.isdir(new):
             raise ValueError(later(lambda: tr("The download holds no fttuner.app.")))
         return new
-    if kind == "appimage":
-        os.chmod(path, 0o755)
     return path
 
 
@@ -163,17 +161,13 @@ def hand_over(kind, path, pid):
                   '/usr/bin/open "$2" --args --background')
         subprocess.Popen(["/bin/sh", "-c", script, "fttune-update", str(pid), app_bundle(), path],
                          start_new_session=True, close_fds=True)
-    elif kind == "appimage":
-        target = os.environ["APPIMAGE"]
-        os.replace(path, target)                # (the running one keeps its own copy open)
-        subprocess.Popen([target, "--background", "--after", str(pid)], start_new_session=True, close_fds=True)
-    elif kind == "deb":
-        done = subprocess.run(["pkexec", "dpkg", "-i", path], capture_output=True, text=True)
+    elif kind in ("deb", "rpm"):
+        done = subprocess.run(["pkexec", "dpkg", "-i", path] if kind == "deb" else ["pkexec", "rpm", "-U", path],
+                              capture_output=True, text=True)
         if done.returncode != 0:
             told = (done.stderr.strip().splitlines() or [""])[-1]
             raise ValueError(later(lambda: tr("The package was not installed (%s).") % (told or tr("no password given"))))
-        subprocess.Popen(["/opt/fttuner/fttuner", "--background", "--after", str(pid)], start_new_session=True,
-                         close_fds=True)
+        subprocess.Popen([LAUNCHER, "--background", "--after", str(pid)], start_new_session=True, close_fds=True)
     else:
         raise ValueError("nothing hands over to a new fttune installed as %s" % kind)
 
@@ -191,6 +185,7 @@ class Updates:
         self.checked = None                     # when GitHub was last asked (time.time())
         self.problem = None                     # why the last question to GitHub went unanswered
         self.installing = None                  # an update: its version, stage, how far, what went wrong
+        self._attempts = 0
         self.listeners = []                     # told whenever any of that changes (the tray)
         self._lock = threading.Lock()
         self._stopping = threading.Event()
@@ -257,18 +252,16 @@ class Updates:
                                  % (latest["version"], latest["url"]))
             if why:
                 raise ValueError(why)
+            self._attempts += 1
             self.installing = {"version": latest["version"], "stage": "downloading", "done": 0, "total": 0,
-                               "problem": None}
+                               "problem": None, "attempt": self._attempts}
         threading.Thread(target=self._install, args=(latest, name), name="fttune-update", daemon=True).start()
         self._tell()
         return self.state()
 
     def _install(self, release, name):
         folder = tempfile.mkdtemp(prefix=LEFTOVERS)
-        # an AppImage is downloaded beside the file it replaces, so that it can take its place in one step
-        beside = os.path.dirname(os.environ.get("APPIMAGE", "")) if self.kind == "appimage" else ""
-        path = os.path.join(beside if beside and os.access(beside, os.W_OK) else folder, (".%s.new" % name) if beside
-                            else name)
+        path = os.path.join(folder, name)
         try:
             sums = sums_of(self._get(release["assets"][SUMS]).decode("utf-8", "replace"))
             if name not in sums:
@@ -280,8 +273,6 @@ class Updates:
             self._stage("starting")
             self._start_new(self.kind, self._ready(self.kind, path, folder), os.getpid())
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            if os.path.dirname(path) != folder and os.path.exists(path):
-                os.remove(path)
             shutil.rmtree(folder, ignore_errors=True)
             self._stage("failed", problem=reason(exc))
             return

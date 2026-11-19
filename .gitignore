@@ -31,3 +31,6 @@ __pycache__/
 
 # whole-desktop screenshots taken along the way: no document refers to them
 /analysis/*.png
+
+# written by the build of the installed app (tuner/packaging): how it was installed
+/tuner/fttune/installed_by

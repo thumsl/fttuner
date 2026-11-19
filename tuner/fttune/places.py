@@ -1,42 +1,36 @@
 """Where fttune keeps what it writes, and how it was installed.
 
 Run from the repository (bin/fttune), what it writes stays beside its code, in the tuner folder: prefs.json,
-journal/, backups/, notes/ and logs/ (session.py, cli.py). Run as the installed app, its code is replaced by every
-update and may not be writable, so the same go to the user's own data folder: %LOCALAPPDATA%\\fttuner on Windows,
+journal/, backups/, notes/ and logs/ (session.py, cli.py). Installed, its code is replaced by every update and may
+not be writable, so the same go to the user's own data folder: %LOCALAPPDATA%\\fttuner on Windows,
 ~/Library/Application Support/fttuner on a Mac, $XDG_DATA_HOME/fttuner (~/.local/share/fttuner) elsewhere.
+
+How it was installed is written by the build that made the installed app (tuner/packaging), into the file
+``installed_by`` beside this code.
 """
 import os
 import sys
 
 NAME = "fttuner"
+HERE = os.path.dirname(os.path.abspath(__file__))
+# how fttune can have been installed, which is also how it is updated (updates.py):
+#   windows  the Windows installer's app (PyInstaller)       macos  a Mac's fttuner.app (PyInstaller)
+#   deb      a Debian or Ubuntu package (/opt/fttuner)       rpm    a Fedora or openSUSE package (/opt/fttuner)
+KINDS = ("windows", "macos", "deb", "rpm")
 
 
-def frozen():
-    """Whether this is the installed app (PyInstaller's build), not Python running the repository's code."""
-    return bool(getattr(sys, "frozen", False))
-
-
-def how_installed(is_frozen=None, platform=None, environ=None, executable=None):
-    """How this fttune was installed, which is also how it is updated:
-
-    "windows"  the Windows installer's app
-    "macos"    a Mac's fttuner.app
-    "appimage" Linux's AppImage (the file $APPIMAGE names is the app)
-    "deb"      Linux's deb (the app in /opt/fttuner)
-    "source"   the repository's code, run by Python (bin/fttune, bin/fttune-app): updated with git
-    """
-    if not (frozen() if is_frozen is None else is_frozen):
+def how_installed(here=None):
+    """One of KINDS, or "source": the repository's code run by Python (bin/fttune, bin/fttune-app), updated with git."""
+    try:
+        with open(os.path.join(here or HERE, "installed_by")) as fh:
+            kind = fh.read().strip()
+    except OSError:
         return "source"
-    platform = platform or sys.platform
-    environ = os.environ if environ is None else environ
-    executable = executable or sys.executable or ""
-    if platform == "win32":
-        return "windows"
-    if platform == "darwin":
-        return "macos" if ".app/Contents/MacOS/" in executable else "source"
-    if environ.get("APPIMAGE"):
-        return "appimage"
-    return "deb" if executable.startswith("/opt/%s/" % NAME) else "source"
+    return kind if kind in KINDS else "source"
+
+
+def installed():
+    return how_installed() != "source"
 
 
 def user_folder(platform=None, environ=None, home=None):

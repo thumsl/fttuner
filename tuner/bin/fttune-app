@@ -1,0 +1,21 @@
+#!/usr/bin/python3 -I
+"""fttuner as an app: fttune with an icon in the tray (fttune/app.py). Runs isolated (-I) so nothing in the current
+folder can shadow its modules.
+
+The Linux packages start the app with this (from /usr/bin/fttuner), with pystray beside the code in vendor/. Run
+from the repository it needs pystray and Pillow (and on Linux PyGObject with AyatanaAppIndicator3) where Python finds
+them; without them it runs with no icon. Windows and Mac apps are built with PyInstaller from packaging/fttuner.py.
+"""
+import os
+import sys
+
+sys.dont_write_bytecode = True
+TUNER = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, TUNER)
+VENDOR = os.path.join(os.path.dirname(TUNER), "vendor")      # what the Linux packages carry that the system lacks
+if os.path.isdir(VENDOR):
+    sys.path.insert(1, VENDOR)
+
+from fttune.app import main  # noqa: E402
+
+sys.exit(main())

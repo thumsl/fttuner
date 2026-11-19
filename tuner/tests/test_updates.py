@@ -13,11 +13,11 @@ from fttune.server import serve
 from fttune.session import Session
 
 NEW = b"the new fttune"
-SUMS = ("%s  fttuner-windows-x64-setup.exe\n%s *fttuner-linux-amd64.deb\n" % (
+SUMS = ("%s  fttuner-windows-x64-setup.exe\n%s *fttuner-linux.deb\n" % (
     hashlib.sha256(NEW).hexdigest(), "0" * 64)).encode()
 
 
-def release(tag="v9.0.0", names=("fttuner-windows-x64-setup.exe", "fttuner-linux-amd64.deb", "SHA256SUMS"), **more):
+def release(tag="v9.0.0", names=("fttuner-windows-x64-setup.exe", "fttuner-linux.deb", "SHA256SUMS"), **more):
     return dict({"tag_name": tag, "html_url": "https://github.com/thumsl/fttuner/releases/tag/%s" % tag,
                  "published_at": "2026-11-18T00:00:00Z",
                  "assets": [{"name": name, "browser_download_url": "https://example.invalid/" + name} for name in names]},
@@ -88,7 +88,7 @@ class VersionTest(unittest.TestCase):
     def test_sums_are_read_in_both_of_their_forms(self):
         self.assertEqual(updates.sums_of(SUMS.decode() + "not a line\n"),
                          {"fttuner-windows-x64-setup.exe": hashlib.sha256(NEW).hexdigest(),
-                          "fttuner-linux-amd64.deb": "0" * 64})
+                          "fttuner-linux.deb": "0" * 64})
 
 
 class CheckTest(unittest.TestCase):
@@ -174,16 +174,14 @@ class InstallTest(unittest.TestCase):
 
 
 class PlacesTest(unittest.TestCase):
-    def test_how_it_was_installed(self):
-        self.assertEqual(places.how_installed(is_frozen=False), "source")
-        self.assertEqual(places.how_installed(True, "win32", {}, r"C:\Users\a\AppData\Local\Programs\fttuner\fttuner.exe"),
-                         "windows")
-        self.assertEqual(places.how_installed(True, "darwin", {}, "/Applications/fttuner.app/Contents/MacOS/fttuner"),
-                         "macos")
-        self.assertEqual(places.how_installed(True, "linux", {"APPIMAGE": "/home/a/fttuner.AppImage"}, "/tmp/.mount/x"),
-                         "appimage")
-        self.assertEqual(places.how_installed(True, "linux", {}, "/opt/fttuner/fttuner"), "deb")
-        self.assertEqual(places.how_installed(True, "linux", {}, "/home/a/dist/fttuner/fttuner"), "source")
+    def test_how_it_was_installed_is_what_the_build_wrote(self):
+        here = tempfile.mkdtemp()
+        self.assertEqual(places.how_installed(here), "source")
+        for written, kind in (("deb\n", "deb"), ("windows", "windows"), ("something else", "source")):
+            with open(os.path.join(here, "installed_by"), "w") as fh:
+                fh.write(written)
+            self.assertEqual(places.how_installed(here), kind)
+        self.assertEqual(places.how_installed(), "source")          # this repository's code
 
     def test_the_users_own_folder(self):
         self.assertEqual(places.user_folder("win32", {"LOCALAPPDATA": r"C:\Users\a\AppData\Local"}, "/h"),

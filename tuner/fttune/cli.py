@@ -18,9 +18,10 @@ DEFAULT_SAMPLE = os.path.join(ROOT, "installer-payload", "C:", "Fueltech", "_SAM
                               "FT550 VQ35DE 60-2 VVT.ftm")
 SAMPLE_LOGS = os.path.join(ROOT, "installer-payload", "C:", "Fueltech", "Samples")
 TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # where prefs.json is kept: the tuner folder
+DEFAULT_PORT = 8765
 
 
-def _parser():
+def parser():
     parser = argparse.ArgumentParser(
         prog="fttune",
         description="Look at a FuelTech tune and at the engine's live values, in the browser. "
@@ -33,7 +34,8 @@ def _parser():
     source.add_argument("--map", metavar="FILE", help="a map file (.ftm) on its own: its tables, no live values")
     parser.add_argument("--logs", metavar="FOLDER",
                         help="the folder of FT Manager log files (.ftml) to show (default: FT Manager's sample logs)")
-    parser.add_argument("--port", type=int, default=8765, help="where the page is served on this computer (default 8765)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT,
+                        help="where the page is served on this computer (default %d)" % DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true", help="do not open the page in the browser")
     parser.add_argument("--prefs", metavar="FILE", default=os.path.join(TUNER, "prefs.json"),
                         help="the file what you choose under Preferences is kept in (default: prefs.json in the tuner folder)")
@@ -69,12 +71,12 @@ def _what(session):
 def start(argv=None, session=None, updates=None):
     """Open what was asked for and start serving it. Returns (session, server); ``server.updates`` is what is known
     of fttune's latest release (``updates``, else one made here unless --no-update-check or --share), or None."""
-    parser = _parser()
-    args = parser.parse_args(argv)
+    reader = parser()
+    args = reader.parse_args(argv)
     if args.logs and not os.path.isdir(args.logs):
-        parser.error("%s is not a folder" % args.logs)
+        reader.error("%s is not a folder" % args.logs)
     if args.share and not args.demo:
-        parser.error("--share is only for --demo: a real ECU or a map file is answered only on this computer")
+        reader.error("--share is only for --demo: a real ECU or a map file is answered only on this computer")
     # the app reads an ECU's settings too, and keeps what a person chose in a file. Shared, choices are kept only
     # while it runs, and logs it reads out go to an empty folder, so that the ones read out of the car are not offered.
     session = session or (Session(settings_from_unit=True, prefs=Prefs(None), ecu_logs=tempfile.mkdtemp(prefix="fttune-"))
@@ -91,14 +93,14 @@ def start(argv=None, session=None, updates=None):
             session.open_usb()
     except (OSError, ValueError) as exc:
         session.close()
-        parser.error(str(exc) if isinstance(exc, ValueError) else "%s: %s" % (args.demo or args.map, exc.strerror or exc))
+        reader.error(str(exc) if isinstance(exc, ValueError) else "%s: %s" % (args.demo or args.map, exc.strerror or exc))
     if updates is None and not (args.no_update_check or args.share):
         updates = Updates()
     try:
         server = serve(session, port=args.port, shelf=shelf, anyone=args.share, updates=updates)
     except OSError as exc:
         session.close()
-        parser.error("port %d cannot be used (%s). Is fttune already running? Try --port." % (args.port, exc.strerror or exc))
+        reader.error("port %d cannot be used (%s). Is fttune already running? Try --port." % (args.port, exc.strerror or exc))
     server.updates = updates
     if updates is not None:
         updates.start()
