@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 
 from . import __version__, places
-from .i18n import later, reason, tr
+from .i18n import later, reason, said, tr
 
 REPOSITORY = "thumsl/fttuner"
 LATEST = "https://api.github.com/repos/%s/releases/latest" % REPOSITORY
@@ -228,7 +228,7 @@ class Updates:
         try:
             release = release_of(self._fetch())
         except Exception as exc:                # (http.client's exceptions too: a reply cut short)
-            problem = later(lambda: tr("GitHub did not say which fttune is the latest (%s).") % exc)
+            problem = later(lambda detail=reason(exc): tr("GitHub did not say which fttune is the latest (%s).") % said(detail))
             with self._lock:
                 self.problem, self.checked = problem, time.time()
         else:
