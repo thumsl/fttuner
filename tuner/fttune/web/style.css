@@ -786,6 +786,14 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
 .strip.cuts .label { flex: none; }
 .strip .unit, .strip .span { color: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
 .strip .span { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.strip .member .span { margin-left: 2px; font-weight: 400; }
+/* a strip's lowest and highest reading in the part shown: the pointer on one shows where it was, a press puts the
+   cursor there */
+.strip .extreme {
+  pointer-events: auto; cursor: pointer; padding: 0; border: 0; border-radius: 2px; background: none;
+  color: inherit; font: inherit;
+}
+.strip .extreme:hover, .strip .extreme:focus-visible { color: var(--ink-1); text-decoration: underline; text-underline-offset: 2px; }
 .strip .now { flex: none; margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
 .strip canvas { display: block; width: 100%; height: 100%; }
 /* A channel's line takes the whole height of its strip: its name, unit and range lie over the line ("over"), each on a
@@ -807,6 +815,7 @@ body.dropping #view-logs .stage, body.dropping #view-tables .stage, body.droppin
    frames the part shown */
 #strips { cursor: default; }
 #strips .strip canvas { cursor: grab; }
+#strips.on-cursor .strip canvas { cursor: pointer; }       /* on the cursor's line: a press takes it away */
 body.grabbing #strips canvas { cursor: grabbing !important; }
 .time-axis canvas.overview { height: 34px; border-radius: 4px; }
 /* what cut the engine: one strip, a hue for each cause, and in its head the causes that cut, each with what set it off

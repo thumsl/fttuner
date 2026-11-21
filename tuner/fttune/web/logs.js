@@ -33,16 +33,21 @@ const CUT_HUES = ['#e34948', '#eb6834', '#d99a00', '#a8552d', '#c2255c', '#8e44a
 // name, unit and range lie over the line.)
 const TALLEST = 200, ROOMY = 64, LOW = 54, LOW_TIGHT = 22, CUTS_TIGHT = 38, HEAD = 26, HEAD_TIGHT = 17, OVER = 38;
 const RESTS = 1 / 3;                   // a channel at nought for this share of its readings or more rests at nought
+const STEPS = 10;                      // a strip's scale spans at least this many steps of the last decimal it is shown with
+const NEAR = 5;                        // px either side of the cursor's line where a press takes the cursor away
 
 // whole: the readings of the channels shown over the whole log, thinned ({from, to, series: Map id -> series}): what
 // the strip of the whole is drawn from, and the strips while nothing finer is there. detail: the part looked at, and as
 // much again on either side, fetched finer a moment after the last move. range: the part looked at, in seconds.
+// hover: the moment under the pointer on a strip. cursor: the moment the cursor was put at (a press on a strip, or on
+// a lowest or highest reading in a strip's head), whose readings are said while the pointer is not on a strip, and
+// which zooming keeps in its place while it is in sight; near: the pointer is on its line (a press takes it away).
 // hues: which of the colours each channel shown has (id -> its place among app.colours.lines). tight: see ROOMY.
 // tab: which list of logs the sidebar shows, the ECU's ('ecu') or this computer's ('files'), as a person last chose;
 // the ECU's is shown only while one is there (ecuThere, with ecuCount logs: ecu-logs.js keeps those). joined: the
 // channels drawn in the strip of the one before them in ``picked`` (see groups).
 export const logs = { list: null, folder: null, file: null, summary: null, picked: [], joined: new Set(), cutsOn: false, range: null,
-  whole: null, detail: null, strips: [], hover: null, drag: null, asked: 0, finer: 0, timer: 0, frame: 0, opening: null,
+  whole: null, detail: null, strips: [], hover: null, cursor: null, near: false, drag: null, asked: 0, finer: 0, timer: 0, frame: 0, opening: null,
   hues: new Map(), tight: false, tab: store.get('fttune-log-tab') === 'files' ? 'files' : 'ecu', ecuThere: false, ecuCount: 0,
   families: new Map(), familyOf: new Map(), unfolded: new Set(), held: null };   // (unfolded: the families listed one by one;
 // held: the row ticked or let go of under the pointer, which keeps its place until the pointer leaves it)
@@ -393,7 +398,7 @@ export async function openLog(file, { again = false } = {}) {
   if (logs.opening !== opening) return;
   logs.opening = null;
   Object.assign(logs, { file, summary, picked, joined, cutsOn, range, whole, hues, detail: null, hover: null, drag: null,
-    name: summary.name || name, families: familiesOf(summary.channels) });
+    cursor: again && logs.file === file ? logs.cursor : null, name: summary.name || name, families: familiesOf(summary.channels) });
   logs.familyOf = new Map([...logs.families.values()].flatMap((family) => family.ids.map((id) => [id, family.key])));
   colour();
   renderLogList();
@@ -754,7 +759,8 @@ function hue(cause) {
 }
 
 /** Lay out a strip for each channel shown, or for channels drawn together (the cuts first), the time axis and the
- *  strip of the whole log. A strip of several names each in its colour; its range is theirs together, one scale. */
+ *  strip of the whole log. A strip of several names each in its colour; its range is theirs together, one scale, or
+ *  each one's after its name where each line has its own. The ranges are those of the part looked at (sayRange). */
 function layout() {
   if (!logs.whole) { logMessage(t('Tick a channel on the left to see it.')); return; }
   const shown = [...(logs.cutsOn ? [[CUTS]] : []), ...groups()].map((ids) => ids.filter((id) => logs.whole.series.has(id))).filter((ids) => ids.length);
@@ -772,16 +778,17 @@ function layout() {
     const names = ids.length === 1 ? `<span class="label">${esc(series.label)}</span>`
       : many ? `<span class="label">${esc(familyLabel(ids.map(channelOf)))}</span>` : ids.map((one) => {
       const member = logs.whole.series.get(one);
-      return `<span class="label member"><i style="background:${lineToken(one)}"></i>${esc(member.label)}${scale.own && member.unit ? ` <span class="unit">${esc(member.unit)}</span>` : ''}</span>`;
+      return `<span class="label member"><i style="background:${lineToken(one)}"></i>${esc(member.label)}${scale.own ? `${member.unit
+        ? ` <span class="unit">${esc(member.unit)}</span>` : ''} <span class="span" data-of="${one}"></span>` : ''}</span>`;
     }).join('');
-    const range = scale.samples ? t('{low} to {high}', { low: fmt(scale.min, decimals.get(id)), high: fmt(scale.max, decimals.get(id)) }) : t('nothing recorded here');
     return `<div class="strip${ids.every((one) => logs.whole.series.get(one).kind !== 'analog') ? ' flag' : ''}${ids.length > 1 ? ' together' : ''}"><div class="head">
-    ${names}${scale.own ? '' : `<span class="unit">${esc(series.unit)}</span><span class="span">${range}</span>`}
+    ${names}${scale.own ? '' : `<span class="unit">${esc(series.unit)}</span><span class="span"></span>`}
     <span class="now"></span></div><canvas></canvas></div>`;
   }).join('') + `<div class="time-axis"><canvas class="ticks"></canvas><canvas class="overview" aria-label="${esc(t('The whole log, with the part shown above marked'))}"></canvas></div>`;
   const nodes = [...$('strips').querySelectorAll('.strip')];
   logs.strips = shown.map((ids, i) => ({ id: ids[0], ids, decimals: new Map(ids.map((id) => [id, decimals.get(id) || 0])), node: nodes[i],
     canvas: nodes[i].querySelector('canvas'), now: nodes[i].querySelector('.now'),
+    spans: [...nodes[i].querySelectorAll('.span')].map((span) => [span.dataset.of ? Number(span.dataset.of) : null, span]),
     low: ids[0] === CUTS || ids.every((one) => logs.whole.series.get(one).kind !== 'analog'), ...scales[i] }));
   logs.axis = $('strips').querySelector('.time-axis .ticks');
   logs.overview = $('strips').querySelector('.time-axis .overview');
@@ -797,7 +804,8 @@ function layout() {
 /** A strip's scale, over the whole log: from the lowest reading of its channels to the highest ("samples": whether
  *  there are any); and how it shows nought. A channel alone that rests there (RESTS of its readings, or more) and
  *  leaves it at times is acting where it is off nought, as a correction does: its nought line is drawn and the
- *  stretches off it are filled ("fill"). One, or several together, going either side of nought has the line ("line"). */
+ *  stretches off it are filled ("fill"). One, or several together, going either side of nought has the line ("line").
+ *  What the part looked at is drawn on is worked out from this as it is drawn (seenScale). */
 function scaleOf(ids) {
   const all = ids[0] === CUTS ? [] : ids.map((id) => logs.whole.series.get(id)).filter((series) => series && series.samples && series.values.length);
   if (!all.length) return { samples: 0, min: 0, max: 0, line: false, fill: false, own: null };
@@ -816,6 +824,91 @@ function scaleOf(ids) {
   }
   scale.line = scale.fill || (min < 0 && max > 0);
   return scale;
+}
+
+/** The lowest and the highest reading of a channel in the part looked at, each where it was first: {low, lowAt, high,
+ *  highAt}, or null where it has none. Looked at closer than it is recorded, with no reading inside, those on either
+ *  side. The readings fetched keep the lowest and the highest of each stretch they thin (logfile.py): these are the
+ *  log's own. */
+function extremes(series, from, to) {
+  if (!series || !series.samples || !series.values.length) return null;
+  const [first, last] = within(series.seconds, from, to);
+  let low = -1, high = -1;
+  for (const inside of [true, false]) {
+    for (let i = first; i <= last; i += 1) {
+      const value = series.values[i];
+      if (value == null || (inside && (series.seconds[i] < from || series.seconds[i] > to))) continue;
+      if (low < 0 || value < series.values[low]) low = i;
+      if (high < 0 || value > series.values[high]) high = i;
+    }
+    if (low >= 0) break;
+  }
+  return low < 0 ? null : { low: series.values[low], lowAt: series.seconds[low], high: series.values[high], highAt: series.seconds[high] };
+}
+
+/** A scale from ``low`` to ``high`` no narrower than STEPS of the last decimal shown: a reading that hardly moves is
+ *  not blown up into a zigzag over the whole strip. It is widened about its middle, as far as ``whole`` (what the
+ *  whole log reaches) allows, so that a channel resting at its lowest lies low; one that never moves more is drawn
+ *  on that. */
+function widen(low, high, whole, decimals) {
+  const least = STEPS * 10 ** -decimals;
+  if (high - low >= least) return [low, high];
+  if (whole.max - whole.min <= least) return [whole.min, whole.max];
+  const start = Math.max(whole.min, Math.min(whole.max - least, (low + high - least) / 2));
+  return [start, start + least];
+}
+
+/** What the part looked at is drawn on in a strip: from the lowest reading of its channels there to the highest
+ *  (widen), nought kept in sight for one resting at nought; a switch or a state over the whole log, since where it
+ *  lies says what it is. {seen: id -> its extremes there, min, max} for one scale; {seen, own: id -> {min, max}}
+ *  where each line has its own. */
+function seenScale(strip, from, to) {
+  const seen = new Map();
+  for (const id of strip.ids) {
+    const found = extremes(source(id), from, to);
+    if (found) seen.set(id, found);
+  }
+  const drawnOn = (ids) => {
+    let low = Infinity, high = -Infinity, least = Infinity, most = -Infinity, decimals = 0;
+    for (const id of ids) {
+      const all = logs.whole.series.get(id), found = seen.get(id);
+      if (!all || !all.samples || !(all.kind !== 'analog' || found)) continue;
+      low = Math.min(low, all.kind === 'analog' ? found.low : all.min);
+      high = Math.max(high, all.kind === 'analog' ? found.high : all.max);
+      least = Math.min(least, all.min);
+      most = Math.max(most, all.max);
+      decimals = Math.max(decimals, strip.decimals.get(id) || 0);
+    }
+    if (!(low <= high)) return { min: 0, max: 0 };
+    if (strip.fill) { low = Math.min(low, 0); high = Math.max(high, 0); }
+    const [min, max] = widen(low, high, { min: Math.min(least, low), max: Math.max(most, high) }, decimals);
+    return { min, max };
+  };
+  if (strip.own) return { seen, own: new Map(strip.ids.map((id) => [id, drawnOn([id])])) };
+  return { seen, ...drawnOn(strip.ids) };
+}
+
+/** A strip's lowest and highest reading in the part looked at, said in its head; a press on one puts the cursor where
+ *  it was, the pointer resting on one shows where first. Several channels on one scale: the strip's lowest and highest,
+ *  each in the colour of the channel that read it; lines each on its own: each one's after its name. */
+function sayRange(strip, seen) {
+  const mark = (id, value, moment, highest) => {
+    const when = { when: `${fmt(moment, 2)} s` };
+    const tip = highest ? t('Highest in the part shown, at {when}: put the cursor there', when) : t('Lowest in the part shown, at {when}: put the cursor there', when);
+    return `<button type="button" class="extreme" data-at="${moment}"${strip.ids.length > 1 && !strip.own ? ` style="color:${lineToken(id)}"` : ''} ` +
+      `data-tip="${esc(tip)}">${fmt(value, strip.decimals.get(id) || 0)}</button>`;
+  };
+  for (const [of, span] of strip.spans) {
+    let lowest = null, highest = null;
+    for (const [id, found] of seen) {
+      if (of != null && id !== of) continue;
+      if (!lowest || found.low < lowest[1].low) lowest = [id, found];
+      if (!highest || found.high > highest[1].high) highest = [id, found];
+    }
+    const said = lowest ? t('{low} to {high}', { low: mark(lowest[0], lowest[1].low, lowest[1].lowAt, false),
+      high: mark(highest[0], highest[1].high, highest[1].highAt, true) }) : esc(t('nothing recorded here'));
+    if (span.said !== said) { span.said = said; span.innerHTML = said; }
+  }
 }
 
 /** Share the height the view has among the strips (see TALLEST), so that every one of them is in sight and nothing
@@ -936,6 +1029,9 @@ export function drawStrips() {
   const { ticks, decimals: tickDecimals } = niceTicks(from, to, 8);
   const inside = ticks.filter((tick) => tick >= from && tick <= to);
   const cuts = logs.cutsOn ? source(CUTS) : null;
+  // the moment whose readings are said: the pointer's on a strip, else the cursor's, where either is in sight
+  const pointing = logs.hover != null && !logs.drag, sight = (moment) => (moment != null && moment >= from && moment <= to ? moment : null);
+  const at = sight(pointing ? logs.hover : logs.cursor), cursor = sight(logs.cursor);
   for (const strip of logs.strips) {
     const { ctx, width: wide, height } = sized(strip.canvas);
     const x = (moment) => (moment - from) / (to - from) * wide;
@@ -951,16 +1047,18 @@ export function drawStrips() {
         bands(ctx, cuts.runs, x, wide, top, height, true);
         if (top) reasons(ctx, cuts, x, wide, top);
       }
-      if (logs.hover != null && !logs.drag) {
-        const found = cuts && cutAt(cuts, logs.hover);
+      if (at != null) {
+        const found = cuts && cutAt(cuts, at);
         if (found) strip.now.textContent = `${t('{name} {percent} %', { name: label(found[0]), percent: fmt(found[1], 0) })}${found[2] ? ` · ${found[2]}` : ''}`;
       }
     } else {
       if (cuts) bands(ctx, cuts.runs, x, wide, top, height, false);
-      // one scale for the strip, whichever of its channels are drawn in it (strip.min to strip.max: see scaleOf)
-      const flat = !(strip.max > strip.min), low = height - 4, room = Math.max(1, low - top - 3);
-      const stripY = (value) => (flat ? low - room / 2 : low - room * (value - strip.min) / (strip.max - strip.min)), y = stripY;
-      if (strip.line && !flat) {
+      // one scale for the strip, whichever of its channels are drawn in it, over the part looked at (seenScale)
+      const scale = seenScale(strip, from, to);
+      sayRange(strip, scale.seen);
+      const flat = !(scale.max > scale.min), low = height - 4, room = Math.max(1, low - top - 3);
+      const stripY = (value) => (flat ? low - room / 2 : low - room * (value - scale.min) / (scale.max - scale.min)), y = stripY;
+      if (strip.line && !flat && scale.min <= 0 && scale.max >= 0) {
         // nought, dashed across the strip: what a correction rests at, and acts away from
         const base = Math.round(y(0)) + 0.5;
         ctx.save();
@@ -977,7 +1075,7 @@ export function drawStrips() {
       for (const id of strip.ids) {
         const series = source(id), mine = lineColour(id);
         if (!series || !series.samples || !series.values.length) continue;
-        const own = strip.own && strip.own.get(id), level = !own ? null : !(own.max > own.min) ? () => low - room / 2
+        const own = scale.own && scale.own.get(id), level = !own ? null : !(own.max > own.min) ? () => low - room / 2
           : (value) => low - room * (value - own.min) / (own.max - own.min);
         const y = level || stripY;
         const steps = series.kind !== 'analog';
@@ -1015,8 +1113,8 @@ export function drawStrips() {
         ctx.lineWidth = height < 40 || strip.ids.length > 2 ? 1.5 : 2;
         ctx.lineJoin = ctx.lineCap = 'round';
         ctx.stroke(line);
-        if (logs.hover != null && !logs.drag) {
-          const index = nearest(series.seconds, logs.hover), value = series.values[index];
+        if (at != null) {
+          const index = nearest(series.seconds, at), value = series.values[index];
           if (value == null) { said.push([id, '–', series.unit, null]); continue; }          // nothing to say there
           ctx.beginPath();
           ctx.arc(x(series.seconds[index]), y(value), height < 40 ? 3 : 4, 0, Math.PI * 2);
@@ -1047,7 +1145,21 @@ export function drawStrips() {
       const a = x(Math.min(logs.drag.from, logs.drag.to)), b = x(Math.max(logs.drag.from, logs.drag.to));
       ctx.fillStyle = colours.wash;
       ctx.fillRect(a, top, b - a, height - top);
-    } else if (logs.hover != null && !logs.drag) {
+    }
+    if (cursor != null) {
+      // the cursor where it was put: marked more than the pointer's line, which goes on beside it; more still with the
+      // pointer on it, where a press takes it away
+      ctx.save();
+      ctx.globalAlpha = logs.near ? 0.9 : 0.55;
+      ctx.strokeStyle = colours.ink;
+      ctx.lineWidth = logs.near ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x(cursor)) + 0.5, top);
+      ctx.lineTo(Math.round(x(cursor)) + 0.5, height);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (pointing) {
       ctx.strokeStyle = colours.axis;
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1060,10 +1172,11 @@ export function drawStrips() {
   ctx.fillStyle = colours.muted;
   ctx.font = `11px ${FONT}`;
   ctx.textBaseline = 'middle';
-  // the moment under the pointer is said here, once for all the strips; a mark of the axis it would lie on gives way
-  const pointed = logs.hover != null && !logs.drag ? `${fmt(logs.hover, 2)} s` : '';
+  // the moment under the pointer (or the cursor's) is said here, once for all the strips; a mark of the axis it would
+  // lie on gives way
+  const pointed = at != null ? `${fmt(at, 2)} s` : '';
   const long = pointed ? ctx.measureText(pointed).width + 12 : 0;
-  const left = Math.max(0, Math.min(wide - long, (logs.hover - from) / (to - from) * wide - long / 2));
+  const left = Math.max(0, Math.min(wide - long, (at - from) / (to - from) * wide - long / 2));
   for (const tick of inside) {
     const px = (tick - from) / (to - from) * wide, words = `${fmt(tick, tickDecimals)} s`, half = ctx.measureText(words).width / 2 + 4;
     if (pointed && px + half > left && px - half < left + long) continue;
@@ -1117,6 +1230,16 @@ function drawOverview() {
   ctx.fillStyle = colours.surface;
   ctx.fillRect(0, 0, a, height);
   ctx.fillRect(b, 0, wide - b, height);
+  if (logs.cursor != null) {
+    // where the cursor is in the whole log, in sight above or not
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = colours.ink;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(Math.round(x(logs.cursor)) + 0.5, 0);
+    ctx.lineTo(Math.round(x(logs.cursor)) + 0.5, height);
+    ctx.stroke();
+  }
   ctx.restore();
   ctx.strokeStyle = colours.mark;
   ctx.lineWidth = 1.5;
@@ -1139,6 +1262,34 @@ function momentAt(event) {
   if (!first || !logs.range) return null;
   const box = first.canvas.getBoundingClientRect();
   return logs.range[0] + (event.clientX - box.left) / box.width * span();
+}
+
+/** Put the cursor at a moment (null: take it away), bringing the moment into sight where it is not. */
+function putCursor(moment) {
+  logs.cursor = moment;
+  if (moment == null) feel(null);                       // (nothing left to take away under the pointer)
+  if (moment != null && (moment < logs.range[0] || moment > logs.range[1])) look(moment - span() / 2, span()); else paint();
+}
+
+/** The cursor's moment where it is in sight, else undefined: what zooming keeps in its place before the pointer. */
+const cursorShown = () => (logs.cursor != null && logs.cursor >= logs.range[0] && logs.cursor <= logs.range[1] ? logs.cursor : undefined);
+
+/** Whether a place across the strips (clientX) is on the cursor's line, near enough for a press to take it away. */
+function onCursor(clientX) {
+  const shown = cursorShown(), first = logs.strips[0];
+  if (shown === undefined || !first) return false;
+  const box = first.canvas.getBoundingClientRect();
+  return Math.abs(box.left + (shown - logs.range[0]) / span() * box.width - clientX) <= NEAR;
+}
+
+/** The pointer on the cursor's line (``clientX``; null: off the strips): the line stands out and the pointer becomes a
+ *  hand, since a press there takes the cursor away. */
+function feel(clientX) {
+  const near = clientX != null && onCursor(clientX);
+  if (near === logs.near) return;
+  logs.near = near;
+  $('strips').classList.toggle('on-cursor', near);
+  paint();
 }
 
 // ---- the mouse, the wheel and the keys ---------------------------------------------------------------------------
@@ -1421,7 +1572,8 @@ export function wireLogs() {
         range: [...logs.range] };
     } else if (event.target.closest('.strip canvas')) {
       const moment = momentAt(event);
-      logs.drag = event.shiftKey ? { how: 'pick', from: moment, to: moment } : { how: 'move', x: event.clientX, box: logs.strips[0].canvas.getBoundingClientRect(), range: [...logs.range] };
+      logs.drag = event.shiftKey ? { how: 'pick', from: moment, to: moment }
+        : { how: 'move', x: event.clientX, at: moment, moved: false, box: logs.strips[0].canvas.getBoundingClientRect(), range: [...logs.range] };
     } else return;
     logs.hover = null;
     document.body.classList.add('grabbing');
@@ -1430,26 +1582,37 @@ export function wireLogs() {
   strips.addEventListener('mousemove', (event) => {
     if (logs.drag || !logs.range) return;
     if (event.target === logs.overview) { logs.overview.style.cursor = gripCursor(onOverview(event).how); return; }
-    const before = logs.hover;
-    logs.hover = event.target.closest('.strip canvas') ? momentAt(event) : null;
+    // the pointer on a strip's lowest or highest reading shows where it was, before a press puts the cursor there
+    const before = logs.hover, mark = event.target.closest('.extreme'), onStrip = !mark && event.target.closest('.strip canvas');
+    logs.hover = mark ? Number(mark.dataset.at) : onStrip ? momentAt(event) : null;
+    feel(onStrip ? event.clientX : null);
     if (before !== logs.hover) paint();
   });
-  strips.addEventListener('mouseleave', () => { if (!logs.drag) { logs.hover = null; paint(); } });
+  strips.addEventListener('mouseleave', () => { if (!logs.drag) { logs.hover = null; feel(null); paint(); } });
+  strips.addEventListener('click', (event) => {
+    const mark = event.target.closest('.extreme');
+    if (mark) putCursor(Number(mark.dataset.at));
+  });
+  // the wheel zooms around the cursor while it is in sight (it stays where it is), else around the pointer (or the
+  // lowest or highest reading it rests on); over the strip of the whole, around the middle of the part shown
   strips.addEventListener('wheel', (event) => {
-    if (!logs.range || !(event.target === logs.overview || event.target.closest('.strip canvas'))) return;
+    if (!logs.range || !(event.target === logs.overview || event.target.closest('.strip'))) return;
     event.preventDefault();
     const says = wheelSays(event), summary = logs.summary;
     if (event.target === logs.overview) {
-      if (says.sideways != null) look(logs.range[0] + says.sideways / width() * (summary.end_s - summary.start_s), span()); else zoom(says.times);
+      if (says.sideways != null) look(logs.range[0] + says.sideways / width() * (summary.end_s - summary.start_s), span()); else zoom(says.times, cursorShown());
     } else if (says.sideways != null) move(says.sideways / width());
-    else zoom(says.times, momentAt(event));
+    else zoom(says.times, cursorShown() ?? logs.hover ?? momentAt(event));
   }, { passive: false });
   strips.addEventListener('dblclick', (event) => { if (logs.range && event.target.closest('.strip canvas')) zoom(event.shiftKey ? 2.5 : 0.4, momentAt(event)); });
   window.addEventListener('mousemove', (event) => {
     const drag = logs.drag;
     if (!drag) return;
-    if (drag.how === 'move') look(drag.range[0] - (event.clientX - drag.x) / drag.box.width * (drag.range[1] - drag.range[0]), drag.range[1] - drag.range[0]);
-    else if (drag.how === 'pick') { drag.to = momentAt(event); paint(); } else {
+    if (drag.how === 'move') {
+      if (!drag.moved && Math.abs(event.clientX - drag.x) < DRAG_FROM) return;       // not yet: a press that stays puts the cursor
+      drag.moved = true;
+      look(drag.range[0] - (event.clientX - drag.x) / drag.box.width * (drag.range[1] - drag.range[0]), drag.range[1] - drag.range[0]);
+    } else if (drag.how === 'pick') { drag.to = momentAt(event); paint(); } else {
       const summary = logs.summary, at = summary.start_s + (event.clientX - drag.box.left) / drag.box.width * (summary.end_s - summary.start_s);
       const [start, end] = drag.range;
       if (drag.how === 'slide') look(at - drag.grip, end - start);
@@ -1457,13 +1620,20 @@ export function wireLogs() {
       else look(start, at - start);
     }
   });
-  window.addEventListener('mouseup', () => {
+  window.addEventListener('mouseup', (event) => {
     const drag = logs.drag;
     if (!drag) return;
     logs.drag = null;
     document.body.classList.remove('grabbing');
     if (drag.how === 'pick' && Math.abs(drag.to - drag.from) > span() * 0.01) look(Math.min(drag.from, drag.to), Math.abs(drag.to - drag.from));
-    else paint();
+    else if (drag.how === 'move' && !drag.moved) {
+      // a press that did not move the strips puts the cursor there, or takes it away where it was on it (the second
+      // press of a double-click, which zooms there, puts it there again)
+      const away = event.detail < 2 && onCursor(drag.x);
+      logs.hover = drag.at;                              // (the pointer is still there)
+      putCursor(away ? null : drag.at);
+      feel(drag.x);
+    } else paint();
   });
   document.addEventListener('keydown', (event) => {
     if (app.view !== 'logs' || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1476,11 +1646,14 @@ export function wireLogs() {
     }
     const where = event.target instanceof Element ? event.target : null;
     if (!logs.range || loading() || (where && where.closest('input, select, textarea, [contenteditable]')) || !$('sheet').hidden) return;
+    // the keys zoom around the cursor where it is in sight, else the pointer, else the middle; Escape closes what lies
+    // over the page first (each closes itself), and takes the cursor away only where nothing does
+    const around = cursorShown() ?? logs.hover ?? undefined, over = ['spot', 'send', 'agent-panel', 'notice', 'menu-list'].some((id) => $(id) && !$(id).hidden);
     const does = {
       ArrowLeft: () => move(event.shiftKey ? -1 : -0.2), ArrowRight: () => move(event.shiftKey ? 1 : 0.2),
-      '+': () => zoom(0.5, logs.hover ?? undefined), '=': () => zoom(0.5, logs.hover ?? undefined),
-      '-': () => zoom(2, logs.hover ?? undefined), _: () => zoom(2, logs.hover ?? undefined),
+      '+': () => zoom(0.5, around), '=': () => zoom(0.5, around), '-': () => zoom(2, around), _: () => zoom(2, around),
       0: whole, Home: () => look(logs.summary.start_s, span()), End: () => look(logs.summary.end_s, span()),
+      Escape: logs.cursor != null && !over ? () => putCursor(null) : null,
     }[event.key];
     if (!does) return;
     event.preventDefault();

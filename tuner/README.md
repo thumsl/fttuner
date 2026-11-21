@@ -137,7 +137,10 @@ taken. Run from the repository, the note says to `git pull`. A release is a tag 
   spark, injection). A channel resting at 0 (a correction) is filled where it is off 0. *Views* keeps the
   channels shown, strips and all, under a name; the next log opens with what the last showed. Drag to move,
   scroll or `+` `−` to zoom around the pointer, Shift-drag to pick a stretch, `←` `→`, `0`, Home and End. The
-  strip of the whole log underneath frames the part shown. **Cuts** combines every cause that cut the engine
+  strip of the whole log underneath frames the part shown. Each strip is scaled to the part shown and says its
+  lowest and highest reading there: click one to put the cursor where it was, or click a strip to put it there;
+  click the cursor or press Escape to take it away. While the cursor is in view, zooming keeps it in place
+  instead of the pointer; with the pointer off the strips, each strip says its value at the cursor. **Cuts** combines every cause that cut the engine
   on one strip, with how long and how hard each cut, and for the safe mode, the event that set it off. *Save
   log file…* saves the log byte for byte, under its name.
 - **Scope**: the ECU's oscilloscope on its crank and cam inputs, moved about like a log. It reports teeth,

@@ -141,6 +141,12 @@ A change to the page keeps all of them.
   the wheel over a strip only ever zooms. A line takes its strip's whole height: its name, unit and range lie over
   it, each on a little of the surface. With many ticked the strips are low and names say less. Never a strip out
   of sight.
+- A strip is drawn on the scale of the part shown, and its range is that part's lowest and highest reading: looked
+  at closer, a lambda of 0.7 to 0.8 fills its strip though the whole log reaches 9.99 where the fuel was cut. A scale
+  spans at least ten steps of the last decimal shown, widened within what the whole log reaches, so that a reading
+  that hardly moves stays calm and a closed throttle lies low; a switch or a state keeps the whole log's. Lines
+  sharing a scale say its lowest and highest, each in the colour of the channel that read it; lines each on their
+  own say each one's after its name.
 - A channel that rests at nought (a third of its readings or more, as a correction does) has a dashed nought line
   and is filled faintly in its colour where it is off nought: where it acts stands out in the lowest strip. One
   going either side of nought has the line.
@@ -168,6 +174,11 @@ A change to the page keeps all of them.
 - Each channel shown has its own colour, the same on its strip and its tick, kept while it is shown: a few cool
   hues, never the whole spectrum, and no two alike in one strip. Warm hues are the cuts'.
 - The moment under the pointer is said once, on the time axis; each strip says only its value there.
+- A press on a strip puts the cursor there, a press on a strip's lowest or highest reading where that was (the
+  pointer resting on one shows where first); a press on the cursor, or Escape, takes it away (on its line the
+  pointer is a hand and the line stands out). Its line is a little stronger than the pointer's and marked on the
+  strip of the whole too; with the pointer off the strips, its moment and values are said. While it is in sight,
+  zooming (the wheel, `+`, `−`) keeps it where it is; without it, zooming keeps the moment under the pointer.
 - What takes long lies over the part it replaces, blurred, in a card saying what is being done and how far, with
   Cancel (and Escape). What was on show stays under it, and stays if cancelled. As soon as there is something
   to look at, the layer goes and what is still going on is said quietly in place.

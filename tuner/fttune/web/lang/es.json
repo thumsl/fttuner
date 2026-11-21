@@ -1411,5 +1411,7 @@
 "In the fttuner app, that is Allow writing to the ECU, in its icon's menu.": "En la app fttuner, eso es Permitir escribir en la ECU, en el menú de su icono.",
 "In the fttuner app, that is Allow writing to the ECU, in its icon’s menu.": "En la app fttuner, eso es Permitir escribir en la ECU, en el menú de su icono.",
 "fttune {version} is ready, and starts once this is over: {why}": "fttune {version} está listo y arranca cuando esto termine: {why}",
-"This fttune was started from the command line: start the fttuner app to update it.": "Este fttune se inició desde la línea de comandos: inicie la app fttuner para actualizarlo."
+"This fttune was started from the command line: start the fttuner app to update it.": "Este fttune se inició desde la línea de comandos: inicie la app fttuner para actualizarlo.",
+"Highest in the part shown, at {when}: put the cursor there": "Máximo en la parte mostrada, a los {when}: poner el cursor ahí",
+"Lowest in the part shown, at {when}: put the cursor there": "Mínimo en la parte mostrada, a los {when}: poner el cursor ahí"
 }
