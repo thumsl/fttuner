@@ -1628,5 +1628,6 @@
 "What the ECU says of each input and output right now.": "El estado de cada entrada y salida, como lo informa la ECU ahora.",
 "Test outputs": "Probar salidas",
 "The ECU’s inputs and outputs as it sees them, and an output switched on to try its wiring": "Las entradas y salidas tal como las ve la ECU, y la prueba de una salida para comprobar el cableado",
-"Diagnostics": "Diagnóstico"
+"Diagnostics": "Diagnóstico",
+"test tests testing outputs inputs injectors coils fans pumps relays solenoids harness wiring pins wires voltages diagnostic panel": "prueba pruebas probar salidas entradas inyectores bobinas ventiladores bombas relés solenoides cableado arnés pines cables tensiones voltaje panel de diagnóstico"
 }

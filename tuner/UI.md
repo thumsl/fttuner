@@ -47,6 +47,8 @@ A change to the page keeps all of them.
 - A channel is found by its name in each of the three languages, as FT Manager's program says it, and by its key:
   FT Manager's names are not alike from one language to another (the O2 target is "Sonda objetivo" in Spanish and
   "Alvo do malha fechada" in Portuguese; "S Cil. 01" beside "Sonda cil 02"), so that "sonda" or "o2" finds them all.
+- A view is found by its name, and by the words of what it is for where its name does not say it (Diagnostics by
+  "test", "output", "injector", "chicote": `ALSO` in `search.js`), a little behind what is called so.
 - What the view on show shows comes first, then a few of the rest: the Tables view's pages, tables and
   settings; Live data's live values; the Logs view's log files. The views and the menu rank among the view's own.
 

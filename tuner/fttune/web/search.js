@@ -50,16 +50,25 @@ function nameScore(words, title) {
   return score + (name === phrase ? 60 : name.startsWith(phrase) ? 40 : words.length > 1 && said.includes(` ${phrase}`) ? 25 : 0);
 }
 
-/** The page's own views and the entries of the menu that can be used now, found by their names. */
+// What a view is found by beside its name: the words of what it is for, as someone looking for it would type them
+// (said when asked, so that they are in the page's language).
+const ALSO = {
+  get io() { return t('test tests testing outputs inputs injectors coils fans pumps relays solenoids harness wiring pins wires voltages diagnostic panel'); },
+};
+
+/** The page's own views and the entries of the menu that can be used now, found by their names; a view by the
+ *  words of what it is for too, a little behind what is called so. */
 function ownFound(words) {
   const own = [...document.querySelectorAll('.views a[data-view]')].map((link) => ({
-    kind: 'view', title: link.textContent.trim(), detail: link.dataset.tip || link.title || t('In the top row'), go: link.getAttribute('href') }));
+    kind: 'view', title: link.textContent.trim(), detail: link.dataset.tip || link.title || t('In the top row'), go: link.getAttribute('href'),
+    also: ALSO[link.dataset.view] || '' }));
   for (const entry of $('menu-list').querySelectorAll('[data-act]')) {
     if (!OPENS.includes(entry.dataset.act) || entry.disabled || entry.hidden) continue;
     const title = [...entry.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('').trim();
     own.push({ kind: 'menu', title, detail: entry.dataset.tip || entry.title || t('In the menu'), act: entry.dataset.act });
   }
-  return own.map((thing) => ({ ...thing, score: nameScore(words, thing.title) })).filter((thing) => thing.score > 0);
+  return own.map((thing) => ({ ...thing, score: Math.max(nameScore(words, thing.title), thing.also ? nameScore(words, thing.also) - 10 : 0) }))
+    .filter((thing) => thing.score > 0);
 }
 
 /** A text with the words searched for marked: at the start of a word, or anywhere for three letters or more
