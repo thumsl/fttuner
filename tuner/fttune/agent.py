@@ -897,7 +897,10 @@ class App:
         log_readings with the channel "cuts" gives every cut of a stretch as [from s, to s, cause, per cent].
         Channels fttune works out from the recorded ones say so in ``computed`` ('ftmanager': FT Manager's math
         channels, such as base fuel pressure (differential); 'fttune': lambda error and the power estimate; 'custom':
-        the owner's formula) and what each is in ``about``. The power estimate (crank and wheel power, crank torque,
+        the owner's formula; 'tune': what a table of the log's own tune gives where the engine was, such as the
+        battery voltage or engine temperature compensation, which the ECU records no channel for) and what each is in
+        ``about``. A 'tune' channel is worked out when its readings are asked for (log_readings): until then its
+        ``min`` and ``max`` are null. It is the table's own value, not what the ECU did with it. The power estimate (crank and wheel power, crank torque,
         air flow, power at best mixture and timing, what mixture and timing cost, best timing) is worked out from
         fuel flow, lambda and ignition timing with the owner's settings: an estimate, never a measurement. Power is in
         kW, torque in Nm and air flow in g/s, whatever units the page shows them in.
@@ -910,7 +913,7 @@ class App:
             "run": {"from_s": summary["run"][0], "to_s": summary["run"][1]},
             "cuts": summary.get("cuts", []),
             "channels": [dict({"channel": c["id"], "name": c["label"], "unit": c["unit"], "kind": c["kind"],
-                               "every_ms": c["every_ms"], "samples": c["samples"], "min": c["min"], "max": c["max"]},
+                               "every_ms": c["every_ms"], "samples": c["samples"], "min": c.get("min"), "max": c.get("max")},
                               **({"computed": c["computed"], "about": c.get("formula") or c.get("about")} if c.get("computed") else {}))
                          for c in summary["channels"] if c["samples"]],
         }

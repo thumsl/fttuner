@@ -1,13 +1,14 @@
 // fttune, part of the page
 // The menu beside the name, the note under the top bar, the busy line, and opening a tune file.
 
-import { $, api, app, backend, MAC, withLanguage } from './core.js';
+import { $, api, app, backend, MAC, post, withLanguage } from './core.js';
 import { t } from './i18n.js';
 import { refresh } from './connection.js';
 import { afterEdit, sendEdit, undoEdit } from './editing.js';
 import { addLogFiles, logs, saveLog } from './logs.js';
 import { openSend, resumeSend } from './sending.js';
 import { openAgent, openChanges, openPrefs, openUnits, repaintOpen } from './dialogs.js';
+import { openDifferences } from './differences.js';
 
 // sure: "Discard all changes" was pressed once and asks to be pressed again;
 // saving: the changes are being written to the ECU's flash right now
@@ -59,15 +60,29 @@ export function paintMenu() {
   // live: what is on show is the ECU's own tune, and a change goes to the ECU as it is made. Then there is no
   // file to save or check; the changes are saved to the ECU (its flash), or the ECU is put back.
   const live = Boolean(edit.live), agent = info ? info.agent : null, there = Boolean(info && info.connected);
-  const usable = { 'open-tune': true, 'open-log': true, 'save-log': app.view === 'logs' && Boolean(logs.file), save: some && !live, check: some && !live, keep: some && live, changes: changes > 0,
+  // the ECU's tune kept while the ECU is away, when it is what is on show; waiting: the ECU is back, and what was
+  // changed in it has yet to be written or given up
+  const copy = info && info.copy && info.copy.shown ? info.copy : null, waiting = Boolean(copy && copy.waiting);
+  const compare = info ? info.differences : null, demo = info ? info.demo : null;
+  // a tune can be saved as a file whatever it is: a file, an ECU's own once its settings are read, or the one kept
+  const tune = Boolean(info && info.map && (!live || info.unit_settings.known));
+  const usable = { 'open-tune': true, 'open-log': true, 'save-log': app.view === 'logs' && Boolean(logs.file), save: tune, check: some && !live && !copy, keep: some && live, changes: changes > 0,
     undo: edit.can && edit.undo > 0, discard: some, 'close-tune': Boolean(info && info.viewing), send: Boolean(info && info.send),
-    agent: Boolean(agent && there), 'ecu-logs': there, prefs: true, units: true };
+    differences: Boolean(compare && compare.can), agent: Boolean(agent && there), 'ecu-logs': there, prefs: true, units: true,
+    'demo-unplug': true, 'demo-plug': true, 'demo-cycle': true };
   for (const entry of $('menu-list').querySelectorAll('[data-act]')) {
     entry.disabled = !usable[entry.dataset.act];
     if (entry.dataset.act === 'close-tune') entry.hidden = !usable['close-tune'];
     if (entry.dataset.act === 'ecu-logs') entry.hidden = !there;
-    if (entry.dataset.act === 'save' || entry.dataset.act === 'check') entry.hidden = live;
+    if (entry.dataset.act === 'check') entry.hidden = live || Boolean(copy);
+    if (entry.dataset.act === 'save') entry.querySelector('kbd').hidden = live;       // there the key saves to the ECU
     if (entry.dataset.act === 'keep') entry.hidden = !live;
+    if (entry.dataset.act === 'differences') {              // a tune file, or the tune kept, held against the ECU's own
+      entry.hidden = !there || !(info.viewing || copy);
+      entry.title = compare && !compare.can ? compare.why || '' : t('What differs, to choose what is written to the ECU');
+    }
+    if (entry.dataset.act === 'demo-unplug') entry.hidden = !(demo && demo.plugged);
+    if (entry.dataset.act === 'demo-plug' || entry.dataset.act === 'demo-cycle') entry.hidden = !(demo && !demo.plugged);
     if (entry.dataset.act === 'send') {
       entry.hidden = !there;
       if (usable.send) {
@@ -92,16 +107,19 @@ export function paintMenu() {
     }
   }
   const part = $('menu-list').querySelector('[data-part="ecu"]');
-  if (part) part.hidden = !there;
-  $('unsaved').hidden = changes === 0;
-  $('unsaved').classList.toggle('live', live);
+  if (part) part.hidden = !there && !demo;
+  $('unsaved').hidden = changes === 0 && !waiting;
+  $('unsaved').classList.toggle('live', live || waiting);
   // the count stays whatever the width; the words go when the window is narrow (see .roomy in the style sheet)
-  $('unsaved').innerHTML = live
-    ? (count === 1 ? t('{count}<span class="roomy"> change not saved</span>', { count }) : t('{count}<span class="roomy"> changes not saved</span>', { count }))
-    : (count === 1 ? t('{count}<span class="roomy"> unsaved change</span>', { count }) : t('{count}<span class="roomy"> unsaved changes</span>', { count }));
+  $('unsaved').innerHTML = waiting ? t('<span class="roomy">Write to the </span>ECU…')
+    : live ? (count === 1 ? t('{count}<span class="roomy"> change not saved</span>', { count }) : t('{count}<span class="roomy"> changes not saved</span>', { count }))
+      : copy ? (count === 1 ? t('{count}<span class="roomy"> change for the ECU</span>', { count }) : t('{count}<span class="roomy"> changes for the ECU</span>', { count }))
+        : (count === 1 ? t('{count}<span class="roomy"> unsaved change</span>', { count }) : t('{count}<span class="roomy"> unsaved changes</span>', { count }));
   $('unsaved').setAttribute('aria-label', $('unsaved').textContent);      // the same words, also where they are not shown
-  $('unsaved').title = live ? t('The engine runs on them already, from the ECU’s working memory: gone when the ignition is switched off, unless saved. Click to see them')
-    : t('Click to see what was changed');
+  $('unsaved').title = waiting ? t('The ECU is back, and your tune differs from its own: choose what is written to it')
+    : live ? t('The engine runs on them already, from the ECU’s working memory: gone when the ignition is switched off, unless saved. Click to see them')
+      : copy ? t('Made while the ECU is away, and kept on this computer. When it is back you choose what is written to it. Click to see them')
+        : t('Click to see what was changed');
   // saving them to the ECU: one press, and always in the same place while the ECU's tune can be changed
   const save = $('save-unit'), keys = MAC ? '⌘S' : 'Ctrl+S';
   save.hidden = !live;
@@ -181,10 +199,15 @@ export async function checkEdit() {
   }
 }
 
-/** Download the tune with its changes as a tune file. */
+/** What the save key does: the changes to an ECU's own tune are saved to the ECU, any other tune as a file. */
 export function saveTune() {
-  if (app.info && app.info.edit.live) { saveToUnit(); return; }      // no file: what is saved is the unit
-  if (!app.info || !app.info.edit.can || !app.info.edit.changes.length) { notify(t('There are no changes to save.')); return; }
+  if (app.info && app.info.edit.live) { saveToUnit(); return; }
+  saveTuneFile();
+}
+
+/** Download the tune on show, with what was changed in it, as a tune file. */
+export function saveTuneFile() {
+  if (!app.info || !app.info.map) { notify(t('There is no tune here to save as a file.')); return; }
   const link = document.createElement('a');
   link.href = backend('/api/edit/save');
   link.download = '';
@@ -203,8 +226,13 @@ export async function menuAct(what) {
   if (what === 'open-tune') $('tune-file').click();
   else if (what === 'open-log') $('log-file').click();
   else if (what === 'save-log') saveLog();
-  else if (what === 'save') saveTune();
+  else if (what === 'save') saveTuneFile();
   else if (what === 'keep') await saveToUnit();
+  else if (what === 'differences') openDifferences();
+  else if (what.startsWith('demo-')) {                    // the simulated ECU's cable, to rehearse a real one's going away
+    try { await post('/api/demo/cable', { plugged: what !== 'demo-unplug', cycled: what === 'demo-cycle' }); } catch (error) { notify(error.message); }
+    await refresh();
+  }
   else if (what === 'changes') openChanges();
   else if (what === 'prefs') openPrefs();
   else if (what === 'units') openUnits();
@@ -225,7 +253,11 @@ export function wireMenu() {
   for (const key of document.querySelectorAll('[data-keys]')) key.textContent = MAC ? `⌘${key.dataset.keys}` : `Ctrl+${key.dataset.keys}`;
   $('spot-open').title = t('Search everything ({keys} or /)', { keys: MAC ? '⌘K' : 'Ctrl+K' });
   $('menu-open').addEventListener('click', () => openMenu($('menu-list').hidden));
-  $('unsaved').addEventListener('click', openChanges);            // what was changed, laid out: not the menu
+  // what was changed, laid out: not the menu. (Once the ECU is back with something to decide: what sets them apart.)
+  $('unsaved').addEventListener('click', () => {
+    const copy = app.info && app.info.copy;
+    if (copy && copy.shown && copy.waiting) openDifferences(); else openChanges();
+  });
   $('agent-on').addEventListener('click', () => openAgent());     // its switch and its limits: a click alone stops nothing
   $('save-unit').addEventListener('click', saveToUnit);
   $('autotune-on').addEventListener('click', () => { window.location.hash = '#autotune'; });

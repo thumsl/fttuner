@@ -13,11 +13,13 @@ import { route } from './app.js';
 import { grip, gripCursor, wheelSays } from './timeline.js';
 import { hideTip } from './tips.js';
 import { shownAs } from './units.js';
+import { paintTunePanel, panelBands, tunePanelKey, tunePanelLog, tunePanelRange } from './tune-panel.js';
 
 export const LOG_FIRST = [24, 0, 1, 231, 55, 25];      // shown first when a log has them: speed, throttle, pressure, lambda, advance, injection
 
 const CUTS = 'cuts';                   // the cut channels as one, where a channel's number goes
 const ESTIMATED = 70001;               // fttune's estimate of crank power (computed.py): where a log has it, it has the estimate
+const TUNED = 'tune-tables';           // what folds the channels of the tune's tables in the list, as a family folds
 const ESTIMATE_ROWS = [70001, 70002, 70003, 70004, 70005, 70007, 70008, 70009];        // the estimate's channels (not lambda error)
 const OVERVIEW = 24;                   // the strip of the whole log draws engine speed where the log has it
 const HANDFUL = 6;                     // no closer than this many readings of the fastest channel shown
@@ -410,6 +412,7 @@ export async function openLog(file, { again = false } = {}) {
   layout();
   if (!again) hideLoading();
   finer();
+  tunePanelLog(file);                                   // the tune beside the log, where that is open (tune-panel.js)
 }
 
 /** The line under a log's title: what recorded it, when, how long, with which tune. A log read out of an ECU's own
@@ -586,7 +589,10 @@ export function renderLogChannels() {
   };
   const wantedHere = summary.channels.filter((channel) => channel.samples && !picked.has(channel.id) &&
     matches(filter, [channel.label, channel.key, ...(channel.names || [])], channel.hidden ? ['extra'] : []));
-  const worked = wantedHere.filter((channel) => channel.computed);
+  // what the tables of the log's own tune give (computed.py, TableChannel) is listed apart from what is worked out of
+  // the log's channels: under a heading of its own, folded until asked for, since a tune has many tables
+  const tuned = wantedHere.filter((channel) => channel.computed === 'tune');
+  const worked = wantedHere.filter((channel) => channel.computed && channel.computed !== 'tune');
   const measured = wantedHere.filter((channel) => !channel.computed && channel.kind === 'analog');
   const flags = wantedHere.filter((channel) => !channel.computed && channel.kind !== 'analog');
   // the channels worked out here: the settings of the estimate of power (where the log has it) in their heading, and
@@ -607,7 +613,10 @@ export function renderLogChannels() {
     if (family && !logs.unfolded.has(family.key)) return [familyRow(family.key, present, true)];
     return present.map((id, place) => row(known.get(id), { joined: place > 0, tool: tool(id, place > 0), folds: family && place === 0 ? family.key : null }));
   })];
-  const rest = (!logs.cutsOn && matches(filter, [t('Cuts'), 'cuts'], []) ? cuts : '') + workedPart +
+  const tunedOpen = logs.unfolded.has(TUNED) || Boolean(filter);
+  const tunedPart = tuned.length ? `<h3 class="computed"><span data-tip="${esc(t('What the tables of this log’s own tune give at each moment of the log: the tune’s own values, which the ECU does not record'))}">` +
+    `${t('From the tune')} <span class="quiet">${tuned.length}</span></span>${filter ? '' : fold(TUNED, tunedOpen)}</h3>${tunedOpen ? list(tuned).join('') : ''}` : '';
+  const rest = (!logs.cutsOn && matches(filter, [t('Cuts'), 'cuts'], []) ? cuts : '') + workedPart + tunedPart +
     (measured.length ? `<h3>${t('Measured')} <span class="quiet">${measured.length}</span></h3>${list(measured).join('')}` : '') +
     (flags.length ? `<h3>${t('Switches and states')} <span class="quiet">${flags.length}</span></h3>${list(flags).join('')}` : '');
   // the heading of those shown is there even when none is (a channel is dragged up to it), with the views at its end
@@ -716,6 +725,22 @@ function look(from, length) {
   paint();
   clearTimeout(logs.timer);
   logs.timer = setTimeout(finer, 70);
+  tunePanelRange();                                     // (the engine's path over a table is of the part on show)
+}
+
+/** The room the strips have changed, or what they mark (the tuning panel was opened, put away, or had cells chosen). */
+export function refitLogs() {
+  if (app.view !== 'logs' || !logs.range || $('strips').hidden) return;
+  fit();
+  paint();
+  clearTimeout(logs.timer);
+  logs.timer = setTimeout(finer, 70);
+}
+
+/** Move the cursor along the log by so many steps of the part on show (a three-hundredth of it each). */
+function stepCursor(steps) {
+  const summary = logs.summary, step = Math.max(0.01, span() / 300);
+  putCursor(Math.max(summary.start_s, Math.min(summary.end_s, logs.cursor + steps * step)));
 }
 
 /** Show ``times`` as much (less than 1: look closer), the moment ``at`` staying where it is on the screen. */
@@ -914,7 +939,7 @@ function sayRange(strip, seen) {
 /** Share the height the view has among the strips (see TALLEST), so that every one of them is in sight and nothing
  *  here scrolls up or down. Whether the strips are tight is kept for the drawing. */
 function fit() {
-  const box = $('strips'), stage = box.parentElement;
+  const box = $('strips'), stage = box.closest('.stage');
   if (box.hidden || !logs.strips.length || !stage.clientHeight) return;       // another view is on show: when this one is again
   const room = stage.getBoundingClientRect().bottom - parseFloat(getComputedStyle(stage).paddingBottom) - box.getBoundingClientRect().top -
     box.querySelector('.time-axis').offsetHeight - 1;
@@ -1032,10 +1057,19 @@ export function drawStrips() {
   // the moment whose readings are said: the pointer's on a strip, else the cursor's, where either is in sight
   const pointing = logs.hover != null && !logs.drag, sight = (moment) => (moment != null && moment >= from && moment <= to ? moment : null);
   const at = sight(pointing ? logs.hover : logs.cursor), cursor = sight(logs.cursor);
+  // the stretches in which the engine was in a cell chosen on the tuning panel's table (tune-panel.js)
+  const chosen = panelBands().filter(([start, end]) => end >= from && start <= to);
   for (const strip of logs.strips) {
     const { ctx, width: wide, height } = sized(strip.canvas);
     const x = (moment) => (moment - from) / (to - from) * wide;
     const top = headOf(strip);                          // where a name has its own room, what is drawn begins under it
+    if (chosen.length) {
+      ctx.save();
+      ctx.globalAlpha = 0.26;
+      ctx.fillStyle = colours.now;
+      for (const [start, end] of chosen) ctx.fillRect(x(start), top, Math.max(2, x(end) - x(start)), height - top);
+      ctx.restore();
+    }
     ctx.lineWidth = 1;
     ctx.strokeStyle = colours.grid;
     ctx.beginPath();
@@ -1200,6 +1234,7 @@ export function drawStrips() {
   $('log-in').disabled = span() <= least() + 1e-9;
   $('log-back').disabled = from <= summary.start_s + 1e-9;
   $('log-on').disabled = to >= summary.end_s - 1e-9;
+  paintTunePanel(at);                                   // the tune beside the log: its ring goes where the moment is
 }
 
 /** The whole log in a strip under the time axis: engine speed (or the first channel shown), where it cut, and the
@@ -1561,8 +1596,9 @@ export function wireLogs() {
   });
   const strips = $('strips');
   const watched = new ResizeObserver(() => { if (app.view === 'logs' && logs.range && !strips.hidden) { fit(); paint(); } });
-  watched.observe(strips.parentElement);
-  watched.observe(strips.parentElement.querySelector('.stage-head'));
+  watched.observe(strips.closest('.stage'));
+  watched.observe(strips.closest('.stage').querySelector('.stage-head'));
+  watched.observe(strips.parentElement);                // (beside the tuning panel, the strips have less room)
   strips.addEventListener('mousedown', (event) => {
     if (!logs.range || event.button !== 0) return;
     if (event.target === logs.overview) {
@@ -1649,8 +1685,13 @@ export function wireLogs() {
     // the keys zoom around the cursor where it is in sight, else the pointer, else the middle; Escape closes what lies
     // over the page first (each closes itself), and takes the cursor away only where nothing does
     const around = cursorShown() ?? logs.hover ?? undefined, over = ['spot', 'send', 'agent-panel', 'notice', 'menu-list'].some((id) => $(id) && !$(id).hidden);
+    if (!over && tunePanelKey(event)) { event.preventDefault(); return; }       // the tuning panel's own keys (tune-panel.js)
+    // with the cursor in sight the arrows move it (Shift: ten times as far), and what it says goes with it; else they
+    // move the part on show
+    const stepped = cursorShown() !== undefined;
     const does = {
-      ArrowLeft: () => move(event.shiftKey ? -1 : -0.2), ArrowRight: () => move(event.shiftKey ? 1 : 0.2),
+      ArrowLeft: () => (stepped ? stepCursor(event.shiftKey ? -10 : -1) : move(event.shiftKey ? -1 : -0.2)),
+      ArrowRight: () => (stepped ? stepCursor(event.shiftKey ? 10 : 1) : move(event.shiftKey ? 1 : 0.2)),
       '+': () => zoom(0.5, around), '=': () => zoom(0.5, around), '-': () => zoom(2, around), _: () => zoom(2, around),
       0: whole, Home: () => look(logs.summary.start_s, span()), End: () => look(logs.summary.end_s, span()),
       Escape: logs.cursor != null && !over ? () => putCursor(null) : null,

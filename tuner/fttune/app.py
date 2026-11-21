@@ -123,7 +123,7 @@ def main(argv=None):
     if installed:
         kept = places.folders(folder)
         session = Session(settings_from_unit=True, prefs=Prefs(kept["prefs"]), journal=kept["journal"],
-                          backups=kept["backups"], notes=kept["notes"], ecu_logs=kept["logs"])
+                          backups=kept["backups"], notes=kept["notes"], ecu_logs=kept["logs"], offline=kept["offline"])
     updates = None if args.no_update_check or args.share else updates_module.Updates(quit=quit)
     told = io.StringIO()
     try:

@@ -46,7 +46,8 @@ def user_folder(platform=None, environ=None, home=None):
 
 
 def folders(base):
-    """What fttune writes, under one folder: {"prefs": the preferences file, "journal", "backups", "notes", "logs"}."""
+    """What fttune writes, under one folder: {"prefs": the preferences file, "journal", "backups", "notes", "logs",
+    "offline"}."""
     return {"prefs": os.path.join(base, "prefs.json"), "journal": os.path.join(base, "journal"),
             "backups": os.path.join(base, "backups"), "notes": os.path.join(base, "notes"),
-            "logs": os.path.join(base, "logs")}
+            "logs": os.path.join(base, "logs"), "offline": os.path.join(base, "offline")}

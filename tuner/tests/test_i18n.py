@@ -179,8 +179,11 @@ class LanguageOverHttpTest(unittest.TestCase):
         self.assertEqual((titles(english)[42], titles(portuguese)[42]),
                          ("Main fuel table A (by MAP)", "Tabela principal de injeção A (por MAP)"))
         channels = lambda lang: {channel["key"]: channel["label"] for channel in self.get("/api/channels", lang)}
-        self.assertEqual(channels(None)["EngineTempIndex"], "Engine temp.")                  # FT Manager's name for it
-        self.assertEqual(channels("es")["EngineTempIndex"], i18n.words("es")["Engine temp."])  # and its own Spanish
+        # FT Manager's name for a channel, and its own Spanish; the engine's temperature is spelled out here as FT
+        # Manager spells out the air's, in words FT Manager has itself
+        self.assertEqual((channels(None)["AirTempIndex"], channels(None)["EngineTempIndex"]), ("Air temperature", "Engine temperature"))
+        self.assertEqual(channels("es")["EngineTempIndex"], i18n.fueltech("es")["Engine temperature"])
+        self.assertEqual((channels("pt")["EngineTempIndex"], channels("pt")["AirTempIndex"]), ("Temperatura do motor", "Temperatura do ar"))
         # what is off says why in the language asked for, and English to anything that does not ask
         why = lambda state: next(table["why"] for table in state["tables"] if table["parameter"] == 47)
         self.assertEqual(why(english), "Not in use with this tune: Main map load is MAP.")

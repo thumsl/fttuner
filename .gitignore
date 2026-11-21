@@ -17,11 +17,12 @@ obj/
 /usb-bridge/ftusb_helper
 
 # What fttune writes while it runs: a unit's journal, what a map slot held, notes about the car, the logs read out
-# of its own memory. They carry the unit's serial number and belong to the car, not to the code.
+# of its own memory, its tune as last known. They carry the unit's serial number and belong to the car, not to the code.
 /tuner/journal/
 /tuner/backups/
 /tuner/notes/
 /tuner/logs/
+/tuner/offline/
 /tuner/prefs.json
 
 __pycache__/

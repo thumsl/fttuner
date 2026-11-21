@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import __version__, catalog, computed, finding, i18n
+from . import __version__, catalog, computed, edit, finding, i18n, logtune
 from .i18n import said, tr
 from .logfile import CUTS, EVERY, Shelf
 
@@ -96,6 +96,11 @@ def _handler(session, shelf, anyone=False, updates=None):
             if path == "/api/log":
                 return self._json(dict(log.describe(), name=shelf.title(one("file")), display=computed.display(log.tune),
                                        estimate=computed.effective(log, session.prefs.get("power_estimate"))))
+            if path == "/api/log/tables":           # the tables of its tune the log can be followed on
+                try:
+                    return self._json({"tables": logtune.tables(log)})
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 422)
             try:
                 numbers = [CUTS if number.strip() == CUTS else int(number) for number in one("channels").split(",")
                            if number.strip()]
@@ -106,6 +111,22 @@ def _handler(session, shelf, anyone=False, updates=None):
                 bounds = _bounds(query)
             except ValueError:
                 return self._json({"error": tr("channels and tables are numbers, start and end are seconds")}, 400)
+            if path == "/api/log/place":            # where the engine was on a table, along the log (logtune.py)
+                try:
+                    shown = session.table_like(log.tune, parameter) if log.tune is not None else None
+                    return self._json(logtune.place(log, parameter, shown, start, end, points))
+                except KeyError as exc:
+                    return self._json({"error": tr("the log has no table or channel %s") % exc.args[0]}, 404)
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 422)
+            if path == "/api/log/suggest":          # what the log says the main fuel table should hold
+                try:                                # for what the tune on show holds now, where it is this log's still
+                    fuel = logtune.main_tables(log)["fuel"]
+                    shown = session.table_like(log.tune, fuel) if fuel is not None else None
+                    return self._json(logtune.suggest(log, session.prefs.get("autotune"), start, end, shown,
+                                                      "all" if one("volts") == "all" else "covered"))
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 422)
             if path == "/api/log/table":
                 try:
                     return self._json(log.on_table(parameter, channel, start, end, bounds, session.lambda_bounds()))
@@ -234,18 +255,17 @@ def _handler(session, shelf, anyone=False, updates=None):
                     return self._json(session.edit_check())
                 except ValueError as exc:
                     return self._json({"error": said(exc)}, 409)
-            if url.path == "/api/edit/save":
+            if url.path == "/api/edit/save":            # the tune on show, with its changes, as a tune file
                 try:
                     name, data = session.edit_save()
                 except ValueError as exc:
                     return self._json({"error": said(exc)}, 409)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''%s" % quote(name))
-                self.send_header("Content-Length", str(len(data)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                return self.wfile.write(data)
+                return self._download(name, data)
+            if url.path == "/api/differences":          # what sets the tune on show apart from the ECU's own
+                try:
+                    return self._json(session.differences())
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 409)
             if url.path == "/api/search":
                 try:
                     limit = max(1, min(200, int(query.get("limit", [str(finding.LIMIT)])[0])))
@@ -293,7 +313,8 @@ def _handler(session, shelf, anyone=False, updates=None):
                 safe = "".join(ch for ch in os.path.basename(shelf.title(name).replace("\\", "/"))
                                if ch.isprintable() and ch not in '"/\\:*?<>|')
                 return self._download("%s.ftml" % safe if safe else "log.ftml", data)
-            if url.path in ("/api/log", "/api/log/series", "/api/log/table"):
+            if url.path in ("/api/log", "/api/log/series", "/api/log/table", "/api/log/tables", "/api/log/place",
+                            "/api/log/suggest"):
                 return self._log(url.path, query)
             if url.path == "/api/live":
                 return self._live()
@@ -341,7 +362,7 @@ def _handler(session, shelf, anyone=False, updates=None):
                     return self._json({"error": said(exc)}, 422)
                 return self._json(entry, 201)
             if url.path.startswith("/api/autotune/") or url.path in ("/api/logs/rename", "/api/log/formula", "/api/log/computed",
-                                                                     "/api/log/power"):
+                                                                     "/api/log/power", "/api/log/tune"):
                 # only as JSON, as the changes below: a form on another web page cannot send that unasked
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                     return self._json({"error": tr("send JSON")}, 415)
@@ -360,6 +381,20 @@ def _handler(session, shelf, anyone=False, updates=None):
                     return self._json({"error": said(exc)}, 422)
                 session.logbook.renamed(old, entry["file"])
                 return self._json(entry)
+            if url.path == "/api/log/tune":               # a log's own tune becomes the tune on show, to work on
+                asked = body if isinstance(body, dict) else {}
+                try:
+                    name = str(asked.get("file", ""))
+                    log = shelf.open(name)
+                    if log.tune is None:
+                        raise ValueError(tr("this log does not carry a readable tune"))
+                    session.open_tune("%s.ftm" % shelf.title(name), edit.saved(log.tune))
+                except KeyError:
+                    return self._json({"error": tr("no such log")}, 404)
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 422)
+                state = session.state()
+                return self._json({"viewing": state["viewing"], "map": state["map"]}, 201)
             if url.path in ("/api/log/formula", "/api/log/computed", "/api/log/power"):
                 asked = body if isinstance(body, dict) else {}
                 try:
@@ -406,6 +441,25 @@ def _handler(session, shelf, anyone=False, updates=None):
                     return self._json(session.scope(float(body.get("seconds", 1.0)), int(body.get("rate", 50000))))
                 except (ValueError, TypeError) as exc:
                     return self._json({"error": said(exc)}, 422)
+            if url.path in ("/api/differences/write", "/api/copy/drop", "/api/demo/cable"):
+                # only as JSON, as every request that changes something
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    return self._json({"error": tr("send JSON")}, 415)
+                asked = body if isinstance(body, dict) else {}
+                try:
+                    if url.path == "/api/differences/write":
+                        items = asked.get("items")
+                        answer = session.write_differences(items if isinstance(items, list) else [])
+                    elif url.path == "/api/copy/drop":
+                        session.drop_copy()
+                        answer = {}
+                    else:
+                        session.demo_cable(bool(asked.get("plugged")), bool(asked.get("cycled")))
+                        answer = {}
+                except ValueError as exc:
+                    return self._json({"error": said(exc)}, 422)
+                state = session.state()
+                return self._json(dict(answer, copy=state["copy"], edit=state["edit"], demo=state["demo"]))
             if url.path in ("/api/unit/send", "/api/unit/rehearse", "/api/unit/activate"):
                 # only as JSON, for the same reason as the changes below
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":

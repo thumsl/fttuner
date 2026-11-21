@@ -890,6 +890,98 @@ body.dragging-channel .checks label.drop-into { background: var(--wash); }
 #log-sub.noted { display: flex; white-space: nowrap; }
 #log-sub.noted .sub-facts { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #log-sub.noted .sub-note { flex: none; }
+/* The Logs view's stage under its head: the strips, and beside them the tuning panel while it is open (tune-panel.js):
+   a table of the tune with the engine's place on it. In a narrow window the panel lies over the strips' room, above
+   them. Nothing in the panel changes its height with what it shows: the map keeps its room. */
+.log-body { display: flex; align-items: flex-start; gap: 14px; flex: 1 1 0; min-width: 0; min-height: 0; }
+.log-body .strips { flex: 1 1 0; min-width: 0; }
+.tune-panel {
+  /* (never narrower than its tabs and its tools need, however far the divider is dragged) */
+  flex: 0 0 var(--tp-share, 70%); align-self: stretch; min-width: min(470px, 80%); min-height: 0; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px 10px; background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--border); overflow: hidden;
+}
+.tune-panel[hidden] { display: none; }
+/* the divider between the strips and the panel, in the gap between them: dragged, one or the other has more room */
+.tp-resizer { position: relative; z-index: 2; flex: 0 0 14px; align-self: stretch; margin: 0 -14px; cursor: col-resize; }
+.tp-resizer[hidden] { display: none; }
+.tp-resizer::after {
+  content: ""; position: absolute; left: 6px; top: calc(50% - 22px); width: 2px; height: 44px; border-radius: 1px;
+  background: var(--axis);
+}
+.tp-resizer:hover::after { background: var(--series-1); }
+.tp-head { display: flex; align-items: center; gap: 8px; height: 26px; }
+.tp-head select {
+  height: 26px; min-width: 0; max-width: 240px; padding: 0 6px; border: 0; border-radius: 6px; background: none;
+  box-shadow: inset 0 0 0 1px var(--axis); color: var(--ink-2); font: inherit;
+}
+.tp-head select.on { background: var(--series-1); color: #fff; font-weight: 600; }
+.tp-sub { height: 18px; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.tp-layers { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 26px; }
+.tp-layers .at-layers button { padding: 4px 8px; }
+/* (where the two do not fit, the scale is cut, never a layer's button) */
+.tp-layers .at-layers { flex: none; }
+.tp-legend { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--ink-3); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tp-ramp { display: inline-block; width: 56px; height: 8px; margin: 0 3px; border-radius: 2px; vertical-align: middle; }
+.tp-said { margin: 0; color: var(--critical); font-size: 12px; line-height: 1.4; }
+.tp-map { position: relative; flex: 1 1 0; min-height: 120px; }
+.tp-map[hidden] { display: block; visibility: hidden; }
+.tp-map canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: cell; }
+.tp-facts { display: grid; gap: 4px; }
+.tp-facts > div {
+  display: flex; align-items: baseline; gap: 16px; height: 28px; padding: 0 10px; overflow: hidden; border-radius: 6px;
+  background: var(--wash); line-height: 28px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.tp-facts small { margin-right: 6px; color: var(--ink-3); font-size: 11px; }
+.tp-facts b { font-weight: 600; }
+.tp-facts .warm { color: #c9760a; }
+.tp-facts .cool { color: #2b86ab; }
+.tp-notes { height: 36px; overflow: hidden; }
+.tp-notes p { margin: 0; overflow: hidden; color: var(--ink-2); font-size: 12px; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; }
+.tp-notes p.bad { color: var(--critical); }
+.tp-notes p.with-choice { display: flex; align-items: center; gap: 8px; }
+.tp-notes p.with-choice span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tp-notes p.with-choice button { flex: none; height: 18px; padding: 0 8px; font-size: 11px; line-height: 16px; }
+.tp-notes .dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--good); }
+.tp-foot { display: flex; align-items: center; gap: 8px; height: 30px; white-space: nowrap; }
+.tp-foot[hidden] { display: none; }
+/* under the table as it is: the Tables view's tools for the cells chosen on the map, and over them a line for what
+   stands in the way of a change. Together they have the room of the other layers' notes and foot, so the map keeps
+   its own; in a panel too narrow for one row of tools they take the line's room for a second. */
+.tp-bench { position: relative; flex: none; height: 74px; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; }
+.tp-bench[hidden] { display: none; }
+.tp-bench-note { display: flex; align-items: center; gap: 8px; height: 18px; margin: 0; color: var(--ink-2); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.tp-bench-note span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tp-bench-note button { flex: none; height: 18px; padding: 0 8px; font-size: 11px; line-height: 16px; }
+.tp-bench-note.live span { color: var(--ink-1); font-weight: 600; }
+.tp-bench-note.live span::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--serious);
+}
+.tp-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-height: 62px; overflow: hidden; }
+.tp-bench.tight .tp-tools kbd { display: none; }
+.tp-bench.two .tp-bench-note { display: none; }
+.tp-bench.two .tp-tools .tool-set:nth-child(3) { order: 1; }      /* (the number and its four go to the second row whole) */
+.tp-bench .tool-said { top: auto; bottom: calc(100% + 6px); }
+/* the map has the keys (a press on it gave them): a quiet ring, as round the table worked on of a page */
+.tp-map.keys { outline: 1px solid var(--series-1); outline-offset: 3px; border-radius: 3px; }
+/* a number typed into a cell, over it */
+.tp-map input.tp-type {
+  position: absolute; z-index: 3; box-sizing: border-box; padding: 0 4px; border: 0; border-radius: 3px; outline: none;
+  background: var(--surface); color: var(--ink-1); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; text-align: center;
+  box-shadow: 0 0 0 2px var(--series-1), 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+.tp-foot .gap { flex: 1; }
+.tp-foot kbd, #log-tune kbd { margin-left: 6px; }
+.tp-foot .primary kbd { color: rgba(255, 255, 255, 0.8); }
+#log-tune[aria-pressed="true"] { background: var(--wash); color: var(--ink-1); box-shadow: inset 0 0 0 1px var(--axis); }
+@media (max-width: 1180px) {
+  .log-body.tuning { flex-direction: column; align-items: stretch; }
+  .log-body.tuning .tune-panel { order: -1; flex: 0 0 min(44vh, 400px); align-self: auto; }
+  .log-body.tuning .strips { flex: 0 1 auto; }
+  .log-body.tuning .tp-resizer { display: none; }
+  .log-body.tuning .tp-notes:empty { display: none; }       /* (there the map needs every line it can have) */
+  .log-body.tuning .tp-bench { height: auto; }
+  .log-body.tuning .tp-bench-note:empty { display: none; }
+}
 /* what lies over the log while one is opened: the log under it blurred, a card with how far it is and Cancel */
 #view-logs .stage { position: relative; }
 .log-loading {
@@ -1144,6 +1236,20 @@ body.grabbing, body.grabbing .scope-plot canvas { cursor: grabbing !important; u
 .pref .seg { flex: none; flex-wrap: nowrap; }
 /* the units, a sheet of their own: a kind on each line, one list of one width for every kind */
 #sheet[data-kind="units"] .sheet-box { width: min(500px, 94vw); }
+/* what sets the tune on show apart from the ECU's own (differences.js): groups to tick, and each difference */
+#sheet[data-kind="differences"] .sheet-box { width: min(700px, 94vw); }
+.diff-group { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; cursor: pointer; }
+.diff-group b { font-size: 13px; font-weight: 650; }
+.diff-group .count { margin-left: auto; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.diff-group + .why { margin: -2px 0 6px 24px; }
+.changes.diffs .diff-item { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; cursor: pointer; font-variant-numeric: tabular-nums; }
+.changes.diffs .diff-item + .diff-item { box-shadow: inset 0 1px 0 var(--line); }
+.changes.diffs .diff-item input { align-self: center; margin: 0; }
+.changes.diffs .what { flex: 0 1 auto; color: var(--ink-1); }
+.changes.diffs .where { flex: 1; min-width: 0; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.changes.diffs .what + .was { margin-left: auto; }
+.changes.diffs + .why { margin-top: 10px; }
+.sheet-box .why.bad { color: var(--critical); }
 .unit-rows { display: flex; flex-direction: column; margin: 2px 0 8px; padding: 2px 14px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); }
 .unit-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; cursor: pointer; }
 .unit-row + .unit-row { box-shadow: inset 0 1px 0 var(--line); }

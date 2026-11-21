@@ -10,6 +10,8 @@ import { route } from './app.js';
 import { refreshDash } from './dash.js';
 import { shownAs } from './units.js';
 import { downloads, howToOpen, RELEASES, sayUpdate, system } from './update.js';
+import { differencesAsked } from './differences.js';
+import { tunePanelState } from './tune-panel.js';
 
 export function liveIsFresh() {
   const frame = app.frame;
@@ -29,7 +31,14 @@ export function connection() {
   const file = map ? `<b>${esc(String(map.file || '').split('/').pop() || t('a tune file'))}</b> · ${
     t('{tune} for {product}', { tune: esc(map.name || t('unnamed tune')), product: esc(map.product) })} · ${t('firmware {version}', { version: esc(map.firmware) })}` : '';
   if (info.source === 'file') return { kind: 'idle', label: t('Tune file'), facts: `${file} · ${t('no ECU connected')}` };
+  // the ECU's tune kept while the ECU is away: what is on show then, and until what was changed in it is decided on
+  const copy = info.copy && info.copy.shown ? info.copy : null;
   if (!info.connected) {
+    if (info.viewing) return { kind: 'idle', label: t('Tune file'), facts: `${file} · ${t('no ECU connected')}` };
+    if (copy) {
+      return { kind: 'warning', label: t('ECU away'), facts: `<b>${esc(copy.unit.product || t('ECU'))}</b> · ${
+        t('its tune as it was at {when}', { when: esc(copy.seen) })} · ${t('what you change is kept until it is back')}` };
+    }
     return { kind: 'critical', label: t('Not connected'), facts: esc(info.problem || t('No ECU found.')) };
   }
   const fresh = liveIsFresh();
@@ -38,8 +47,9 @@ export function connection() {
   const rate = fresh ? ` · ${t('{count} updates a second', { count: Math.round(app.frame.rate) })}` : '';
   // with a file open beside the unit, the top row says what is looked at: the file, and that it is not what the unit holds
   const facts = info.viewing ? `${file} · ${t('a file, not the tune in the ECU')}`
-    : `<b>${esc(unit.product)}</b> · ${t('firmware {version}', { version: esc(unit.firmware) })} · ${slot}${rate}`;
-  if (info.viewing) {
+    : copy ? `<b>${esc(unit.product)}</b> · ${slot} · ${t('your tune from while it was away, not yet in the ECU')}`
+      : `<b>${esc(unit.product)}</b> · ${t('firmware {version}', { version: esc(unit.firmware) })} · ${slot}${rate}`;
+  if (info.viewing || copy) {
     const demo = info.source === 'demo';
     return fresh ? { kind: demo ? 'sim' : 'good', label: demo ? t('Simulated ECU') : t('Connected'), facts }
       : { kind: 'warning', label: demo ? t('Simulated ECU, no live values') : t('Connected, no live values'), facts };
@@ -191,7 +201,7 @@ export async function refresh() {
   app.down = false;
   const unit = info.unit || {}, map = info.map || {};
   const signature = [info.source, info.connected, unit.serial, unit.map_format, map.file, map.name, info.tables.length,
-    info.viewing && info.viewing.file].join('|');
+    info.viewing && info.viewing.file, Boolean(info.copy && info.copy.shown)].join('|');
   const watching = info.watching.map((channel) => channel.id).join(',');
   const changed = signature !== app.signature, rewatched = watching !== app.watching;
   // the units values are shown in: a person's choice, or the ECU's own screen's (units.js)
@@ -219,6 +229,8 @@ export async function refresh() {
   renderDebug();
   refreshDash();
   sayUpdate();
+  differencesAsked(info);                 // the ECU is back with something to decide: its sheet, once
+  tunePanelState();                       // Autotune's settings changed: what a log suggests is worked out again
 }
 
 // ---- always in view: the engine's main values --------------------------------------------------

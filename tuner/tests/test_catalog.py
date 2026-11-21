@@ -61,6 +61,13 @@ class ChannelCatalogTest(unittest.TestCase):
         target = catalog.channels(189)[151]
         self.assertEqual(target.names, ["O2 Target", "Sonda objetivo", "Alvo do malha fechada"])
         self.assertEqual(target.describe()["names"], target.names)
+        # a channel called otherwise here than FT Manager calls it (the engine's temperature, spelled out as it spells
+        # out the air's; the air's, shorter in Portuguese) is found by FT Manager's own words too
+        engine, air = catalog.channels(183)[3], catalog.channels(183)[2]
+        self.assertEqual((engine.key, engine.label, air.label), ("EngineTempIndex", "Engine temperature", "Air temperature"))
+        self.assertEqual(engine.names, ["Engine temperature", "Temperatura del motor", "Temperatura do motor",
+                                        "Engine temp.", "Temp. del motor", "Temp. Motor"])
+        self.assertEqual(air.names, ["Air temperature", "Temperatura del aire", "Temperatura do ar", "Temperatura do ar na admissão"])
         found = finding.Index([finding.Thing("channel", "Alvo do malha fechada", "live value", "#live/151",
                                              names=[name for name in target.names if name != "Alvo do malha fechada"])])
         self.assertEqual([result["title"] for result in found.rank("sonda")["results"]], ["Alvo do malha fechada"])

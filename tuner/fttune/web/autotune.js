@@ -899,9 +899,9 @@ function blocks(s) {
   return [
     { title: t('Where it acts'), rows: [
       ['rpm_min', t('Lowest engine speed'), 'rpm', t('No cell below this engine speed is changed.')],
-      ['rpm_max', t('Highest engine speed'), 'rpm', t('Nor above it. Empty: no limit.'), 'none'],
-      ['load_min', t('Lowest load'), loadUnit, t('No cell below this load is changed. Empty: no limit.'), 'none'],
-      ['load_max', t('Highest load'), loadUnit, t('Nor above it. Empty: no limit.'), 'none'],
+      ['rpm_max', t('Highest engine speed'), 'rpm', t('Nor above it. Left blank, no limit.'), 'none'],
+      ['load_min', t('Lowest load'), loadUnit, t('No cell below this load is changed. Left blank, no limit.'), 'none'],
+      ['load_max', t('Highest load'), loadUnit, t('Nor above it. Left blank, no limit.'), 'none'],
       ['temp_min', t('Engine at least'), '°C', t('Nothing is learnt while the engine is colder.')],
       ['total_max', t('Most a cell moves in all'), '%', t('From what it held when the run began.')],
     ] },
@@ -914,10 +914,10 @@ function blocks(s) {
       ['dead_time', t('Injector dead time'), 'ms', t('No fuel flows during it: only the time above it is scaled. The ECU’s is its own setting for the dead time of the primary injectors.'), 'ecu'],
     ] },
     { title: t('Under boost'), note: s.table && s.table.load === 'tps' ? t('This table is by TPS: these apply to a table by MAP only.') : '', rows: [
-      ['boost_above', t('Boost from'), 'bar', t('Above this MAP the two rules below hold. Empty: never.'), 'none'],
-      ['boost_rich_only', t('Only add fuel there'), '', t('A cell under boost is never leaned.'), 'flag'],
-      ['lean_guard', t('Add fuel at once when clearly lean'), '', t('With half the evidence and the whole error, up to twice the step.'), 'flag'],
-      ['lean_trip', t('Clearly lean is'), '%', t('How far over the target lambda counts as clearly lean.')],
+      ['boost_above', t('Boost begins at'), 'bar', t('Above this MAP a cell counts as under boost, and the two rules below hold. Left blank, never.'), 'none'],
+      ['boost_rich_only', t('Only enrich, never lean'), '', t('Under boost a cell is never given less fuel: where lambda reads rich, it stays as it is.'), 'flag'],
+      ['lean_guard', t('Enrich at once when clearly lean'), '', t('Under boost a clearly lean cell does not wait for all its seconds of readings: with half of them it is given the whole error at once, up to twice the largest step.'), 'flag'],
+      ['lean_trip', t('Clearly lean from'), '%', t('How far over its target lambda has to read to count as clearly lean.')],
     ] },
     { title: t('Advanced: the controller and the delay'), folded: true, key: 'advanced',
       note: t('The table itself is the integral: the gain is the I of a PID. There is no P or D to set, because every correction waits until the last one has reached the sensor; damping is what keeps it from hunting.'),
@@ -971,6 +971,15 @@ function openSettings() {
   const body = `<p class="sheet-lead">${t('A change takes effect at once, also while autotune runs, and is kept by fttune on this computer.')}</p>` +
     `<div class="at-blocks"><div>${card(where)}${card(reading)}</div><div>${card(boost)}${card(advanced)}</div></div>`;
   showSheet('autotune', t('Autotune settings'), body, `<p class="at-sheet-said" id="at-sheet-said" role="status"></p><button class="primary" data-do="close" type="button">${t('Done')}</button>`);
+}
+
+/** Autotune's settings from another view: what a log says the fuel table should hold goes by the same ones
+ *  (tune-panel.js). */
+export async function openAutotuneSettings() {
+  if (!at.state) {
+    try { take(await api('/api/autotune')); } catch (error) { notify(said(error)); return; }
+  }
+  openSettings();
 }
 
 /** The settings as the program now has them, into the sheet: but never into the box being typed in. */

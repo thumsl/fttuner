@@ -56,6 +56,21 @@ def words(lang):
         return _words[lang]
 
 
+_theirs = {}
+
+
+def fueltech(lang):
+    """{English text: the same in ``lang``} in FT Manager's own words alone, without this project's over them: what a
+    thing is still found by (a search, a formula) where this project says it otherwise."""
+    if lang not in _theirs:
+        try:
+            with open(FUELTECH, encoding="utf-8") as fh:
+                _theirs[lang] = json.load(fh).get(lang, {})
+        except (OSError, ValueError):
+            _theirs[lang] = {}                  # FT Manager's words were not made on this computer
+    return _theirs[lang]
+
+
 def tr(text):
     """A text in the language of this request; the text as it is where there is no translation."""
     if not text or not isinstance(text, str):

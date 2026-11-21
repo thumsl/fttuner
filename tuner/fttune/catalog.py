@@ -21,6 +21,7 @@ STANDARD_BROADCAST = [0, 1, 8, 24, 230, 54, 55, 231, 98, 99, 25, 26, 100, 128, 1
                       366, 403, 988, 989]
 
 RPM, MAP, TPS = 24, 1, 0
+AIR_TEMP, ENGINE_TEMP, BATTERY = 2, 3, 8
 
 # what stays in view whatever else is on screen, in this order (all are in the standard set above)
 VITALS = ["RPMIndex", "MAPIndex", "TPSIndex", "LambdaMF_Index", "InjBankAIndex", "InjBankADutyIndex",
@@ -30,7 +31,7 @@ VITALS = ["RPMIndex", "MAPIndex", "TPSIndex", "LambdaMF_Index", "InjBankAIndex",
 _CHANNEL_NAMES = {
     "RPMIndex": "Engine speed", "DisplayRPMIndex": "Engine speed (display)",
     "MAPIndex": "Manifold pressure", "TPSIndex": "Throttle", "DeltaTPS_Index": "Throttle change",
-    "AirTempIndex": "Air temp", "EngineTempIndex": "Engine temp",
+    "AirTempIndex": "Air temperature", "EngineTempIndex": "Engine temperature",
     "OilPressureIndex": "Oil pressure", "FuelPressureIndex": "Fuel pressure",
     "WaterPressureIndex": "Water pressure", "VBatIndex": "Battery",
     "Lambda1Index": "Lambda 1", "Lambda2Index": "Lambda 2",
@@ -41,9 +42,15 @@ _CHANNEL_NAMES = {
     "IgnAdvanceIndex": "Ignition advance", "IgnDwellIndex": "Dwell",
     "IdleActuatorPosIndex": "Idle actuator", "ActualGearIndex": "Gear",
     "WheelSpeed_FrontIndex": "Front wheel speed", "WheelSpeed_RearIndex": "Rear wheel speed",
-    "Fuel_Temperature_Index": "Fuel temp", "Fuel_EthanolPerc_Index": "Ethanol",
+    "Fuel_Temperature_Index": "Fuel temperature", "Fuel_EthanolPerc_Index": "Ethanol",
     "CamSyncAngleIndex": "Cam sync angle",
 }
+
+# A channel FT Manager names, called otherwise here: key -> name. It abbreviates the engine's temperature and spells
+# out the air's ("Engine temp." beside "Air temperature"; in Portuguese "Temp. Motor" beside "Temperatura do ar na
+# admissão"), and the two stand side by side in the top row. The name here is one FT Manager has words for itself
+# ("Engine temperature": "Temperatura do motor"). FT Manager's own name still finds the channel (Channel.names).
+_OUR_NAMES = {"EngineTempIndex": "Engine temperature"}
 
 # A channel's unit is the one FT Manager's own screens write beside it (data/measures.json, generated from its code);
 # a channel it writes none beside has none here, whatever its name may suggest. Only FT Manager's spelling is mended:
@@ -61,6 +68,27 @@ _MAIN_TABLES = {
     47: ("Main ignition table (by TPS)", RPM, TPS, "%", "°"),
 }
 MAIN_TABLES = sorted(_MAIN_TABLES)
+
+# The measured value along an axis of one of FT Manager's kinds (data/screens.json, "axes"), for the three kinds its
+# own main tables' axes are of: engine speed, MAP and TPS. A table with such an axis is followed along the live
+# values and along a log as the main tables are. FT Manager's other kinds (a temperature, a voltage, a time) do not
+# say which measured value they are of: "Temperature" is one kind for the tables by the engine's and by the air's.
+AXIS_CHANNELS = {37: RPM, 17: MAP, 49: TPS}
+
+# For those, what FT Manager's program says of single tables: the measured value along the columns of the one-row
+# table an entry of its menu shows. Its main window puts the live mark on the table of the entry on show from the
+# value it reads for that entry: the method its real-time handler calls has one case for each entry's name, which
+# gives the table's grid 1.0 for the row and RealTimeValues.GetValueFromMeasure(InSensor.MeasureTypeEnum.X) for the
+# column. Read there by hand, case by case (the entry's name, the measure's number). An entry it has no case for
+# (the coil's dwell by voltage, the post-start enrichment, the idle's tables by temperature) is not here, whatever
+# its name or FT Manager's help may say, and nothing is made of it.
+ENTRY_CHANNELS = {
+    "nodeInjEngineTemp": ENGINE_TEMP, "nodeIgnAuxEngineTemp": ENGINE_TEMP,      # the compensations by engine temperature
+    "nodeInjEngineStart": ENGINE_TEMP, "nodeIgnStatupTemp": ENGINE_TEMP,        # the engine's start: fuel, timing
+    "nodeInjFirstPulse": ENGINE_TEMP,                                           # the prime pulse
+    "nodeInjAirTemp": AIR_TEMP, "nodeIgnAuxAirTemp": AIR_TEMP,                  # the compensations by air temperature
+    "nodeInjDeadTimeA": BATTERY, "nodeInjDeadTimeB": BATTERY,                   # the injectors' by battery voltage
+}
 
 # Units of the tables FT Manager's main table view never shows: parameter number -> (row unit, column unit, value
 # unit). FT Manager keeps no list of these; each of its screens labels its own table, in the fields or the small grid
@@ -184,7 +212,8 @@ class Channel:
         self.minimum, self.maximum = entry.get("min"), entry.get("max")
         self.group, self.order = entry.get("group", 99), entry.get("order", 9999)
         self.shown_by_default = bool(entry.get("visible"))
-        self._label = fueltech_names()["channels"].get(self.key) or _CHANNEL_NAMES.get(self.key) or _words(self.key)
+        self._theirs = fueltech_names()["channels"].get(self.key)         # FT Manager's own name for it, if it has one
+        self._label = _OUR_NAMES.get(self.key) or self._theirs or _CHANNEL_NAMES.get(self.key) or _words(self.key)
         self.unit = _UNIT_SPELLINGS.get(entry.get("unit", ""), entry.get("unit", ""))
         # FT Manager's own list of what to display switches this channel off (or does not have it at all)
         self.hidden = not entry.get("enabled", False)
@@ -197,8 +226,15 @@ class Channel:
     @property
     def names(self):
         """What the channel is called in each language the page is said in, as FT Manager's program calls it (and
-        this project where it says nothing): not always alike, so that it is found by any of them."""
-        return list(dict.fromkeys([self._label] + [i18n.words(code).get(self._label, self._label) for code in i18n.LANGUAGES if code != "en"]))
+        this project where it says nothing): not always alike, so that it is found by any of them. Where this project
+        calls it otherwise than FT Manager, in English or in a translation, it is found by FT Manager's words too."""
+        said = []
+        for name in dict.fromkeys([self._label, self._theirs or self._label]):
+            said.append(name)
+            for code in i18n.LANGUAGES:
+                if code != "en":
+                    said += [i18n.words(code).get(name, name), i18n.fueltech(code).get(name, name)]
+        return list(dict.fromkeys(said))
 
     def value(self, raw):
         """The raw 16-bit number from the ECU, in this channel's unit."""
@@ -235,6 +271,11 @@ class TableKind:
         self._names = tuple(said.get(axis, {}).get("name", "") for axis in ("rows", "columns", "cells"))
         if not main and said:
             self.row_unit, self.column_unit, self.value_unit = (said.get(axis, {}).get("unit", "") for axis in ("rows", "columns", "cells"))
+            self.row_channel, self.column_channel = (AXIS_CHANNELS.get(said.get(axis, {}).get("kind"))
+                                                     for axis in ("rows", "columns"))
+            if self.column_channel is None:         # (a kind of axis that does not tell: by the entry that shows it)
+                self.column_channel = next((ENTRY_CHANNELS[entry] for entry in said.get("entries", [])
+                                            if entry in ENTRY_CHANNELS), None)
         if parameter in _TABLE_UNITS:
             self.row_unit, self.column_unit, self.value_unit = _TABLE_UNITS[parameter]
         if parameter in _TABLE_NAMES:

@@ -104,6 +104,13 @@ A change to the page keeps all of them.
   Advanced on the card (kept in the browser), not only in the address.
 - "N changes not saved" opens the list of those changes. "Agent on" opens the agent's panel: one click there
   switches the agent on; a click on the label itself switches nothing off.
+- An ECU that goes away takes nothing off the page: its tune stays on show and can be changed, the top row says *ECU
+  away* and since when the tune is known, and the count reads "N changes for the ECU". When it is back with something
+  to decide, its sheet lies over the page by itself, once: three groups, each with its tick and its count, a
+  difference a line (a table with how many cells and where, in the table's own units; a setting with what it holds
+  and what it would hold). What would be written is ticked; what the ECU changed itself is not. *Write N to the ECU*
+  says how many; *Take the ECU's tune* asks once more in place. Closed with *Not now*, the top row keeps *Write to
+  the ECU…*, which opens it again. A tune file gets the same sheet from the menu, never by itself.
 - What a person chose is kept over restarts (`prefs.json`).
 
 ## Live data and recordings
@@ -126,6 +133,10 @@ A change to the page keeps all of them.
   there, and the rows under it stay where they are. A row ticked or let go of keeps its place while the pointer is
   on it (a channel is shown and hidden again to see what it does); it moves once the pointer leaves it, and the
   row then under the pointer stays where it is.
+- What the tables of the log's own tune give at each moment are channels too, listed under *From the tune* after
+  *Computed*, folded until asked for (a tune has many tables; looked for, they are listed), each called *Tune:* and
+  the table's name, with the fuel's or the timing's said where two are called the same. Past the end of a table's
+  axis a place is said as that end with ≥ or ≤ ("≥ 16.00 V").
 - Channels worked out from the log's are listed under *Computed*, after the cuts: FT Manager's math channels, the
   power estimate and channels of one's own (✎ with the pointer on the row). Its heading holds *⚙ Estimate* (the
   estimate's settings, a sheet laid out as autotune's), and so does each of the estimate's rows with the pointer on
@@ -179,6 +190,41 @@ A change to the page keeps all of them.
   pointer is a hand and the line stands out). Its line is a little stronger than the pointer's and marked on the
   strip of the whole too; with the pointer off the strips, its moment and values are said. While it is in sight,
   zooming (the wheel, `+`, `−`) keeps it where it is; without it, zooming keeps the moment under the pointer.
+- With the cursor put, `←` `→` move the cursor (Shift: ten times as far) and the part on show follows it; with none
+  they move the part on show.
+- The tune beside a log (*Tune*, `T`) is off until asked for, and stays as it was left: by default the strips have
+  the whole width. Open, it sits beside the strips, which keep every ticked channel in sight in what is left; in a
+  narrow window it lies above them. Its map keeps its room whatever is shown: the lines over and under it have fixed
+  heights, a note too long for its two lines is cut. Three tables are one press each (*Fuel*, *Ignition*, *Lambda
+  target*), the others a list (*More…*); the layers have the keys `1` to `4` as Autotune's have.
+- On that map a ring is where the engine was at the moment looked at (the mark the Tables view puts where the engine
+  is), a thin line its path over the part on show; the row and the column nearest to it are said in bold. Every cell
+  says its number: the figures are all of one size, the largest at which the longest fits its cell, and only under
+  6.5 px does a cell show its colour alone. The line between strips and panel is dragged for more room (70 % for the
+  panel at first, never narrower than its tabs and tools need); a double press puts it back. Under the map, one line
+  says the moment (where, what the table gives, what the ECU recorded), the next the cell under the pointer or what
+  is chosen (several: how many, their average, from what to what).
+- Cells are chosen there as on the Tables view's grid: a press, a drag or Shift for a block, ⌘ or Ctrl to add a cell
+  or let go of one, a heading for its row or column, the corner for all, Escape to let go. Every strip marks the
+  stretches behind what is chosen, in the ring's colour, faintly.
+- *Table* is a table to work on, not a picture of one: under it the Tables view's own tools (copies of its buttons:
+  the same words, tips and keys), a double press types a number into a cell, an edited cell marks its number. They
+  have the room the other layers' notes and foot have, so the map keeps its own; in a narrow panel they lose the marks
+  of their keys first, then take a second row. What stands in the way of a change is said in the line over them (the
+  log's own tune is shown, with *Open this log's tune*; the tune is read-only), and so is that a change goes to the
+  ECU at once.
+- A press on the map gives it the keys, shown by a quiet ring as round the table worked on of a page: the arrows move
+  the chosen cell (Shift: take the block), `+` `-` `=` `*` `I` `V` `H` `S` are the tools', ⌘A is all of the table. A
+  press beside the panel, or Escape, gives them back to the log (its arrows, its zoom). ⌘Z takes the latest change
+  back whenever the panel is open, and says what it was where the map does not show it.
+- What a log suggests is a layer like the others, never a change: *Suggested* shows what every cell holds, quietly,
+  and in the cells with a suggestion by how much it would move them; *Apply* says how many cells it writes (those
+  chosen, or all) and where to (this log's tune, when that is not the one on show), and is that layer's only button
+  that changes the tune. A cell carried from its neighbours is lighter, with a dashed edge, as in Autotune; what is
+  said of a cell says whether its own readings count ("lean by", with their seconds) or it only follows the cells
+  around it. Why nothing is suggested, what was left out (a battery voltage the tune does not cover, with the button
+  that counts it all the same) and what to look at before applying (fuel taken off cells with boost) are said in the
+  panel, in place, one line each, cut where too long, whole in its tip.
 - What takes long lies over the part it replaces, blurred, in a card saying what is being done and how far, with
   Cancel (and Escape). What was on show stays under it, and stays if cancelled. As soon as there is something
   to look at, the layer goes and what is still going on is said quietly in place.

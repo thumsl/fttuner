@@ -206,7 +206,8 @@ def _spelled(unit):
 
 def table_facts(path):
     """What FT Manager says of a table, by the table's place in a tune file: {"name", "rows", "columns", "cells":
-    {"name", "unit"}, "turned": FT Manager shows it with rows and columns changed over}; {} if it says nothing."""
+    {"name", "unit", "kind": its number for that kind of axis}, "turned": FT Manager shows it with rows and columns
+    changed over}; {} if it says nothing."""
     found = data()
     if found is None:
         return {}
@@ -221,7 +222,8 @@ def table_facts(path):
             kind = found["axes"][theirs].get(str(table.get(theirs)))
             if kind and ours not in facts:
                 facts[ours] = {"name": kind.get("name") or "", "unit": _spelled(kind.get("unit")),
-                               "format": kind.get("format"), "min": kind.get("min"), "max": kind.get("max")}
+                               "format": kind.get("format"), "min": kind.get("min"), "max": kind.get("max"),
+                               "kind": table.get(theirs)}       # FT Manager's own number for this kind of axis
         if table.get("inv"):
             facts["turned"] = True
     return facts

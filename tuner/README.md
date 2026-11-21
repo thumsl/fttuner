@@ -94,8 +94,9 @@ taken. Run from the repository, the note says to `git pull`. A release is a tag 
   preferences choose one. FT Manager's own words use FT Manager's translations. Ours are in `fttune/web/lang/`
   and override FT Manager's where it is wrong. The agent tools stay in English.
 - **A table** is shown as a coloured grid, lines, or a turning 3D surface. The grid can sit beside a chart, and
-  a ring marks where the engine is right now. One-row tables are drawn as curves. "Swap axes" turns the table,
-  and "Read again" re-reads it from the ECU.
+  a ring marks where the engine is right now: on the main tables, and on every other table whose rows and columns
+  FT Manager's own data says are engine speed, MAP or TPS. One-row tables are drawn as curves. "Swap axes" turns the
+  table, and "Read again" re-reads it from the ECU.
 - **Editing cells**: double-click a cell, or drag to select several. Shift-click selects a block, ⌘/Ctrl-click
   adds or drops a cell, a heading selects its line, ⌘A selects all. Then:
 
@@ -109,9 +110,12 @@ taken. Run from the repository, the note says to `git pull`. A release is a tag 
 
   Interpolation follows the real axis values. Either every selected cell changes or, if one would not fit, none
   does. A value the ECU cannot hold is refused or rounded to the nearest one it can.
-- **Tune files**: *Open tune file…* (⌘O, or drop a `.ftm`). With an ECU connected, the file is shown in place of
-  the ECU's tune until you go back. *Save tune file…* (⌘S) downloads the result as a new `.ftm`; the opened
-  file is never changed.
+- **Tune files**: *Open tune file…* (⌘O, or drop a `.ftm`). With an ECU connected, or waited for, the file is shown
+  in place of the ECU's tune until you go back, and an ECU that turns up meanwhile is picked up as ever. *Save tune
+  file…* downloads the tune on show as a `.ftm`, whatever it is: a file that is open, changed or not (the opened
+  file itself is never changed), the ECU's own tune as it is now, or the tune kept while the ECU is away. ⌘S does
+  the same, but with the ECU's own tune on show it saves the changes to the ECU. *Compare with the ECU…* holds an
+  open file against the ECU's tune (see [The tune while the ECU is away](#the-tune-while-the-ecu-is-away)).
 - **Autotune**: the main fuel table as a heat map that fills in as [Autotune](#autotune) corrects it. One layer at a
   time, keys `1`–`4`: *Changed* (how far this run moved each cell), *Error* (each cell's mean error now),
   *Coverage* (seconds of readings) and *Table* (the values). Warm is fuel added or lean, cool is fuel removed or
@@ -142,7 +146,8 @@ taken. Run from the repository, the note says to `git pull`. A release is a tag 
   click the cursor or press Escape to take it away. While the cursor is in view, zooming keeps it in place
   instead of the pointer; with the pointer off the strips, each strip says its value at the cursor. **Cuts** combines every cause that cut the engine
   on one strip, with how long and how hard each cut, and for the safe mode, the event that set it off. *Save
-  log file…* saves the log byte for byte, under its name.
+  log file…* saves the log byte for byte, under its name. With the cursor put, `←` `→` move it (Shift: ten times as
+  far). *Tune* (`T`) opens the tune beside the log: see [The tune beside a log](#the-tune-beside-a-log).
 - **Scope**: the ECU's oscilloscope on its crank and cam inputs, moved about like a log. It reports teeth,
   gaps and rpm per turn. Live values pause during a capture. On a real ECU it needs `--allow-writes`, and the
   first capture must be taken with the engine stopped.
@@ -193,6 +198,40 @@ it was* restores everything to what it held before the changes or the last save.
 closing fttune or a lost connection: fttune finds them in the journal and counts again those the ECU still
 holds. Every change to a real ECU is logged in `journal/` (one file per ECU and day): what changed, who
 changed it, when, before and after, and engine speed, MAP, throttle, lambda and temperature at that moment.
+
+### The tune while the ECU is away
+
+When the ECU goes away (the cable, the ignition), its tune stays on show as fttune last knew it: as it was read, with
+every change made since. It can be changed further, tables and settings alike, as a tune file is. Those changes go to
+a copy on this computer, not to an ECU, and the top row says so (*ECU away*, and *N changes for the ECU*). A setting
+the ECU would not take is refused there and then.
+
+- **Kept on disk**: a real ECU's copy is kept in `offline/`, per ECU and map slot (`<serial>-map<N>.ftm`, its tune
+  as last known, and `.json`, what was changed since), so closing fttune loses nothing. fttune started with no ECU
+  shows the tune of the ECU it saw last, with what was changed in it. A simulated ECU's copy lives only while fttune
+  runs.
+- **When the ECU is back** its tune is read, and held against the copy. What the copy has and the ECU has not is laid
+  out, by itself, once: *changed here while it was away*; *lost by the ECU* (changed before that in its working
+  memory, not saved, and gone with the ignition); *changed on the ECU meanwhile* (on its own screen, or by another
+  program). The first two are ticked, the third is not: unticked, the ECU's own stands; ticked, what it held before
+  is written back. With nothing in the first two there is nothing to ask, and the ECU's tune is simply on show again.
+- **Write** makes each ticked difference the way any change to the ECU's tune is made: a table's cells in one write
+  to its working memory, read back; a setting as a setting is changed. They are then changes like the rest: undo,
+  *Put the ECU back as it was*, *Save to ECU*. What was not ticked is given up. A write the ECU does not take is
+  said, and stays to be tried again. A real ECU started without `--allow-writes` is shown the differences and
+  written nothing.
+- ***Not now*** leaves the copy on show, with its changes, and *Write to the ECU…* in the top row. ***Take the ECU's
+  tune*** gives the changes up. Until one or the other, Autotune and agents wait: what is on show is not what the
+  ECU runs.
+- A copy is of one ECU and one of its maps. Another ECU, or another map selected on it, shows its own tune; the copy
+  stays on disk for when its own is back.
+- **A tune file** is held against the ECU the same way, when asked (*Compare with the ECU…*): what differs is one
+  group, to tick and write. The file stays open and is not changed. Only a file of the ECU's own map format (one
+  fttune saved from it, say: a way back to an earlier state); a tune of another format is sent whole, with *Send*.
+- On `--demo` the menu has *Unplug the simulated ECU*, *Plug the simulated ECU back in* and *Plug it back in,
+  ignition cycled* (its working memory is then gone), to rehearse all of this.
+- Not covered: tables whose rows or columns differ are named and not written cell by cell; agents cannot change the
+  copy; nothing notices a change made on the ECU's screen while it stays connected (as before).
 
 ### An agent changing the tune
 
@@ -336,6 +375,93 @@ nor starts or stops a recording.
   written to disk. A log recorded on a password-locked tune cannot be read. fttune does not look at the ECU's
   own password.
 
+## The tune beside a log
+
+A log file carries the tune of the map it was recorded on. *Tune* (`T`) in the Logs view opens a panel beside the
+strips, off until asked for, with a table of the tune and the engine's place on it (`fttune/logtune.py`):
+
+- **Tables**: *Fuel*, *Ignition* and *Lambda target* (the main fuel and ignition tables and the O2 closed loop
+  target table, those in use), and under *More…* every other table in use whose axes FT Manager's own data says are
+  engine speed, MAP or TPS, where the log recorded them. FT Manager's kind of axis does not say which measured
+  value a table by a temperature or a voltage is of ("Temperature" is one kind for the engine's and the air's). For
+  nine one-row tables its program says it: its main window puts the live mark on the table of the menu entry on
+  show from a measured value it names, entry by entry (`catalog.ENTRY_CHANNELS`, read there by hand). Those are
+  offered too: the fuel and the timing compensation by engine temperature and by air temperature, the engine-start
+  fuel and timing and the prime pulse by engine temperature, and the battery voltage compensation of the primary
+  and the secondary injectors. A table it reads no value for (the coil's dwell by voltage, the post-start
+  enrichment, the idle's by temperature) is not, whatever its name says.
+- **Where the engine was**: a ring at the moment looked at (the pointer on a strip, else the cursor), a thin line for
+  its path over the part of the log on show, and under the table the place in the table's own units, what the table
+  gives there (between its four cells) and, for the three main tables, what the ECU recorded of the same thing:
+  the injection time, the ignition timing, the lambda target. *Coverage* (`2`) shows the seconds spent nearest to
+  each cell in the part on show.
+- **Which tune**: the table of the tune on show (the ECU's, the copy kept while it is away, a tune file), where it
+  has the rows and columns of the log's own; a cell that held something else when the log was recorded has a
+  corner mark, and says both. Otherwise the log's own tune is shown, and *Open this log's tune* makes it the tune
+  on show, as a tune file.
+- **A cell**: cells are chosen as on the Tables view's grid (a press, a drag or Shift for a block, ⌘ or Ctrl to add
+  or let go of one, a heading for its row or column, the corner for all; then the arrow keys), and every strip marks
+  the stretches in which the engine was in what is chosen. A cell says what it holds: the figures shrink to fit, and
+  only a cell too small for them shows its colour alone. The line between the strips and the panel is dragged to give
+  either more room (70 % for the panel at first).
+- **Changing it**: on *Table* (`1`) the map is a table to work on. Under it are the Tables view's own tools, with
+  their keys (interpolate `I` `V` `H`, smooth `S`, set `=`, add `+`, subtract `-`, multiply `*` with the number typed,
+  undo ⌘Z), a double press on a cell types a number into it, and a cell changed and not saved marks its number. What
+  they change is the tune on show, as in the Tables view: an ECU's working memory at once where its tune is on show.
+  A press on the map gives it the keys (a quiet ring), so that `+` `-` and the arrows are the table's; a press on the
+  strips, or Escape, gives them back to the log. Where the table shown is the log's own and not the tune on show's,
+  the tools are greyed and say so, beside *Open this log's tune*.
+
+**What the log says the fuel table should hold** (*Error*, `3`, and *Suggested*, `4`, on the Fuel table) is Autotune
+after the drive: the log's readings are fed to Autotune's own controller, with Autotune's own settings (*Settings*,
+`S`: the window of engine speed and load, the least temperature, the lambda believed, the gain and the most a cell
+moves), and what it would give each cell is what is suggested. So the rules are [Autotune's](#autotune): the sensor's
+delay, the ECU's own closed-loop correction counted in the error, only the pulse above the dead time scaled, fuel
+only added under boost, cells without readings following those around them (drawn dashed). Over a log three things
+differ:
+
+1. The ECU notes in a log what cut the engine and when it adds fuel the table does not hold (acceleration and
+   post-start enrichment). Readings taken then, and until the engine has settled again, are left out. Live, Autotune
+   can only tell from the throttle.
+2. Every reading is of one and the same table, so a cell's evidence does not fade and a cell is moved once, by the
+   gain's share of its mean error. Reading the next log after applying is the next step.
+3. From the whole log, or only from the part on show.
+
+Two checks come first. **The sensor**: a lambda outside what can be believed for most of the log, or one that does
+not move at all, measures nothing, and nothing is suggested. **The tune**: a log read out of an ECU carries the tune
+as it was when the log was read out, not when it was recorded. Where the lambda target the ECU recorded does not
+follow the tune's own target table, the tune was changed in between, and the panel says that what is suggested may
+not fit. (A change to the fuel table alone between the drive and the read-out does not show this way.)
+
+**The battery**: the tune's *Battery voltage compensation - Primary* table holds a time, in ms, for each battery
+voltage (that its columns are the battery's voltage is FT Manager's program's own word, above). On the one real log
+looked at for it, the injection time recorded less what the fuel table and the O2 correction give stays within
+about 0.05 ms of that table between 13 and 16 V (a few dozen readings: a look, not a measurement of the ECU).
+Readings taken with the battery
+at a voltage that table does not cover (under its first or over its last) are left out: what a pulse is made of there
+is not the fuel table's doing, and a wrong mixture need not be its fault. The panel says how much of the log that is,
+and *Count them* counts them all the same (kept in the browser), still saying so. Inside the table's voltages nothing
+of the battery is looked at: a compensation that is wrong there shows as an error of the cells read at that voltage,
+larger where the pulse is short, and is not told apart from the fuel table's own.
+
+**A cell changed since the log** (the tune on show holds something else there than the log ran on: after *Apply*, or
+by hand) is suggested for what it holds now. Its readings are taken as they would be with that much fuel
+(`autotune.Tuner.holds_now`), and what it is given is still the gain's share of the error the log read, counted from
+what it held then: so applying twice from one log changes nothing the second time, a smaller gain takes nothing back
+that a larger one put in, a larger gain asks for the difference, and a cell given more than its readings ask for has
+some of it taken off. A cell carried from its neighbours is only ever moved further the way it was changed. *Error*
+shows such a cell's error as it would read now, and the line under the map says what it was in the log.
+
+*Apply* (Enter) writes the suggestions, or only those of the cells chosen, into the tune on show as any change to
+it: to the ECU's working memory when the ECU's own tune is on show, to the copy while it is away, to a tune file's
+changes. Where the tune on show is not this log's (another, or none), *Apply* says "to this log's tune": it opens the
+log's own tune as a tune file and puts them there. Nothing is changed before that. A suggestion that takes fuel off a
+cell with boost is counted in a line of its own before applying.
+
+Not covered: bank B, the simple-mode tables, ignition; advice on acceleration enrichment or idle (the log says when
+each acts, and how much fuel the enrichment adds); several logs together; working out the battery compensation
+itself (it takes the same cells read at different voltages).
+
 ## Computed channels and the power estimate
 
 Beside what the ECU recorded, a log offers channels worked out from it (`fttune/computed.py`), listed under
@@ -348,6 +474,16 @@ settings change. Where one has no number (lambda not read, a division by 0), its
   left out; *Speed difference*, traction less reference wheel; *Distance*, from the wheel speed, 0 at the log's
   zero. Each where the log has what it is made of and did not record it itself.
 - **Lambda error**: (λ / target − 1) × 100 %; above 0 is lean.
+- **What the tune's tables give** (*From the tune*, folded until asked for; each is called *Tune: …*): a channel
+  for every table of the log's own tune the log can be followed on (the tables [the tune beside a log](#the-tune-beside-a-log)
+  offers): the table read between its cells where the engine was, and past either end of an axis what it holds at
+  that end. So the compensations can be looked at beside what was recorded: the battery voltage compensation in ms,
+  the fuel compensation by engine temperature in %, the timing compensation by air temperature in degrees. FT
+  Manager's logs have no channel for those; of what the ECU adds they record the O2 correction and the acceleration
+  enrichment and decay, and note when the acceleration, decay and post-start enrichments act. A channel of this kind
+  is the table's own value, not what the ECU did with it: how the ECU puts its corrections together is not read from
+  anywhere. It is worked out when first looked at (a tune has many tables), and a formula may use it:
+  `[Primary injection time] - [Tune: Main fuel table A (by MAP)]`.
 - **Channels of your own**: *＋ New channel from a formula*, the last row under Computed. A channel is written between brackets by its name in any language or its
   key: `[Fuel pressure] - [MAP]`, `max([EGT Cyl #01], [EGT Cyl #02]) - min([EGT Cyl #01], [EGT Cyl #02])`. Then
   `+ - * / ^`, round brackets, comparisons and `and` `or` `not` (1 or 0), `abs min max avg sqrt log exp round`
@@ -520,7 +656,12 @@ FT550 (`tests/test_recorded_ecu.py`).
 
 Not yet on a real ECU: sending a tune file; what an ignition cycle does to unsaved changes; stopping a log read
 midway; saving a log file; the agent's log tools; the settings pages and what is "off"; the installed app on any
-system (on Windows, libusb reaching the ECU through libusbK on FT Manager's driver; on a Mac, the libusb it carries).
+system (on Windows, libusb reaching the ECU through libusbK on FT Manager's driver; on a Mac, the libusb it carries);
+the tune kept while the ECU is away and the writing of its differences when it is back (each write is the
+working-memory write of any change, which has run; the rest only on the simulated ECU); *Save tune file…* of an ECU's
+own tune, and whether FT Manager itself opens such a file (fttune opens it again; nothing else was tried). What a log
+says the fuel table should hold was worked out over two logs read out of the FT550 (88 s and 161 s: 91 and 72 cells
+with its owner's settings) and applied to nothing on the car: the numbers are not checked against the engine.
 Nothing fttune showed has been compared with the ECU's own screen. Compare a few live values and one table with
 it before trusting anything.
 
@@ -541,7 +682,8 @@ Where nothing more is known, fttune assumes, and these are the assumptions:
 
 Not built yet: what FT Manager's screens do beyond showing and enabling (a tick that sets another tick);
 noticing a change made on the ECU's screen without re-reading; password-locked parts of a tune; erasing the
-ECU's log memory or starting and stopping its recording; sending a slot's backup back; alarms on the dash.
+ECU's log memory or starting and stopping its recording; sending a slot's backup back; alarms on the dash; advice
+from a log on acceleration enrichment or idle; following a table whose axis is a temperature or a voltage.
 
 ## Inside
 
@@ -556,6 +698,7 @@ fttune/tables.py, mapfile.py    tables on the wire and in .ftm files
 fttune/edit.py                  changes to a tune file, the multi-cell tools, undo
 fttune/link.py, unit.py         the USB conversation (framing and USB from ../flasher)
 fttune/onunit.py                changing the tune an ECU runs; the agent's limits
+fttune/offline.py               an ECU's tune kept while the ECU is away, and what sets two tunes apart
 fttune/autotune.py              Autotune: readings to corrections, no I/O of its own; the session runs it
 fttune/sending.py               a tune and an ECU: reading it out, a setting's bytes, sending and rehearsing
 fttune/layout.py                a map format's settings as an ECU's bytes and back (data/layout_N.json)
@@ -566,6 +709,7 @@ fttune/demo.py, demolog.py      the simulated ECU and its log memory
 fttune/session.py, server.py    what is open; the local web server and its JSON API
 fttune/nrbf.py, logfile.py      .NET binary format; FT Manager log files and their cuts
 fttune/computed.py              channels worked out from a log's: FT Manager's math, the power estimate, formulas
+fttune/logtune.py               a log laid over its tune: the engine's place on a table, what it says of the fuel table
 fttune/scope.py                 the ECU's oscilloscope
 fttune/agent.py, mcp_server.py  the agent tools
 fttune/prefs.py                 preferences (prefs.json)
@@ -577,12 +721,13 @@ fttune/web/                     the page (UI.md: the rules it holds to)
 tools/                          generators for data/*.json, ui_look.py, shoot.mjs (drives the page in headless Chrome),
                                 yardstick.py (FuelTech's code, for tests to compare with), release.py
 packaging/                      the app's builds: PyInstaller (Windows, Mac), Inno Setup, .deb and .rpm, icons
-journal/, backups/, logs/, notes/   written while running, per ECU (not in git)
+journal/, backups/, logs/, notes/, offline/   written while running, per ECU (not in git)
 ```
 
 The page's modules: `app.js` (start, routing, the live loop), `core.js`, `i18n.js`, `connection.js`,
-`tables.js`, `pages.js`, `editing.js`, `charts.js`, `dialogs.js`, `menu.js`, `sending.js`, `live.js`,
-`autotune.js`, `logs.js`, `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
+`tables.js`, `pages.js`, `editing.js`, `charts.js`, `dialogs.js`, `differences.js` (what sets the tune on show apart
+from the ECU's, and writing it), `menu.js`, `sending.js`, `live.js`,
+`autotune.js`, `logs.js`, `tune-panel.js` (the tune beside a log), `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
 `tips.js`, and for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on
 two layers, the static one behind the moving one, so a frame redraws only needles and digits.
 

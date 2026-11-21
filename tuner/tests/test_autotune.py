@@ -724,7 +724,7 @@ class OverHttpTest(unittest.TestCase):
         self.assertEqual(set(idle["levels"]), {"gentle", "normal", "fast"})
         self.assertEqual(idle["now"]["gate"], "idle")
         state = self.get("/api/state")
-        self.assertEqual((state["page"], state["autotune"]["state"]), (14, "idle"))
+        self.assertEqual((state["page"], state["autotune"]["state"]), (17, "idle"))
         self.assertIn("autotune", state["prefs"])
         self.assertEqual(self.post("/api/autotune/settings", {"gain": 0.3}, kind="text/plain")[0], 415)
         status, refused = self.post("/api/autotune/settings", {"gain": 3})

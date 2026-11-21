@@ -69,8 +69,8 @@ DEFAULTS = {name: default for name, default, _, _ in _SPEC}
 _KINDS = {name: (kind, extent) for name, _, kind, extent in _SPEC}
 _PAIRS = (("rpm_min", "rpm_max"), ("load_min", "load_max"))         # the second has to be above the first
 
-GATES = ("ok", "idle", "stopped", "starting", "lambda", "rpm", "load", "cold", "cut", "throttle", "settling",
-         "target", "moving")
+GATES = ("ok", "idle", "stopped", "starting", "lambda", "rpm", "load", "cold", "voltage", "cut", "throttle", "enrichment",
+         "settling", "target", "moving")
 # the flags of a cell, as the page is given them. STUCK: its own corrections are not moving its lambda (a misfire,
 # a sensor that sticks, a fuel supply at its end read lean and do not answer to more fuel): it is left alone.
 LIMIT, HELD, SCATTERED, SETTLING, STUCK = 1, 2, 4, 8, 16
@@ -186,7 +186,7 @@ class _Cell:
     """What autotune knows of one cell of the table."""
 
     __slots__ = ("base", "now", "dead", "w", "s", "q", "p", "seen", "err", "first", "hold", "scale", "turn", "kind",
-                 "flags", "changed", "proposed", "again", "tries", "mark", "moved", "place", "pr", "pc")
+                 "flags", "changed", "proposed", "again", "tries", "mark", "moved", "place", "pr", "pc", "outside")
 
     def __init__(self, value, dead):
         self.start(value, dead)
@@ -210,6 +210,8 @@ class _Cell:
         # the value the run had given it that the ECU lost (switched off, or restarted, before a save): proposed
         # again until it is written, or the cell is given another
         self.again = None
+        # it holds something else than its readings were taken on, changed by someone else (Tuner.holds_now)
+        self.outside = False
 
     def streak(self, tries=0, mark=0.0, moved=0.0, place=None):
         """Its present run of own corrections one way: how many, the mean error (ln) it had when the first was
@@ -232,11 +234,14 @@ class _Cell:
 class Tuner:
     """The controller of one run, for one table. ``cells`` is the table as the ECU holds it at the start; ``dead`` the
     injectors' dead time (ms); ``step`` the smallest change a cell can take; ``target_table`` anything with
-    .at(rpm, load) (the ECU's lambda target table) or None; ``load`` "map" or "tps", what the columns are."""
+    .at(rpm, load) (the ECU's lambda target table) or None; ``load`` "map" or "tps", what the columns are. ``fade``:
+    whether a cell's old evidence fades as new comes in, as it has to while the table changes under it; over a log
+    (logtune.py), where every reading is of one and the same table, none does."""
 
-    def __init__(self, rows, columns, cells, settings, dead=0.0, step=0.001, target_table=None, load="map"):
+    def __init__(self, rows, columns, cells, settings, dead=0.0, step=0.001, target_table=None, load="map", fade=True):
         self.rows, self.columns = list(rows), list(columns)
         self.settings, self.target_table, self.load = settings, target_table, load
+        self.fade = fade
         self.dead, self.step = float(dead or 0.0), float(step)
         self._digits = max(0, int(round(-math.log10(self.step)))) if self.step < 1 else 0
         self._shape = Table(None, self.rows, self.columns, None)        # for where an operating point falls
@@ -295,7 +300,10 @@ class Tuner:
 
     def feed(self, t, reading):
         """One live packet, taken at ``t``: {"rpm", "map", "tps", "tps_rate", "lam", "target", "correction", "temp",
-        "pulse"}, each None where the ECU does not send it."""
+        "pulse"}, each None where the ECU does not send it. A reading out of a log may say two things more, which
+        the ECU notes there itself: "cut" (something cut the engine: its fuel or its spark) and "enriching" (fuel is
+        added that the table does not hold: on acceleration, after the start); and "voltage": the battery is at a
+        voltage the tune's own compensation for it does not cover, so what the pulse is made of is not known."""
         s = self.settings
         get = reading.get
         rpm, map_bar, tps, rate = get("rpm"), get("map"), get("tps"), get("tps_rate")
@@ -314,12 +322,13 @@ class Tuner:
                 dt = gap
                 self._seconds += gap
         turning = rpm is not None and rpm >= 300
-        cut = turning and pulse is not None and pulse < 0.1
+        cut = (turning and pulse is not None and pulse < 0.1) or bool(get("cut"))
+        enriching = bool(get("enriching"))
         moving = abs(rate) if rate is not None else 0.0
         if dt > 0 and tps is not None and self._last[1] is not None:
             moving = max(moving, abs(tps - self._last[1]) / dt)
         throttle = moving > s["tps_rate_max"]
-        if not turning or cut or throttle:
+        if not turning or cut or throttle or enriching:
             self._disturbed = t
         self._last = (t, tps)
         r = c = None
@@ -350,12 +359,13 @@ class Tuner:
             error = None                        # of a lambda that is not believed there is no error to tell
         warm = None if temp is None else temp >= s["temp_min"]
         gates = {"engine": turning, "rpm": rpm_ok, "load": load_ok, "temp": warm, "lambda": lam_ok,
-                 "target": target is not None, "steady": not cut and not throttle and settled and reaches,
-                 "follows": follows}
+                 "target": target is not None,
+                 "steady": not cut and not throttle and not enriching and settled and reaches, "follows": follows}
         for gate, failed in (("stopped", not turning), ("starting", not reaches), ("lambda", not lam_ok),
-                             ("rpm", not rpm_ok), ("load", not load_ok), ("cold", warm is False), ("cut", cut),
-                             ("throttle", throttle), ("settling", not settled), ("target", target is None),
-                             ("moving", not follows)):
+                             ("rpm", not rpm_ok), ("load", not load_ok), ("cold", warm is False),
+                             ("voltage", bool(get("voltage"))), ("cut", cut),
+                             ("throttle", throttle), ("enrichment", enriching), ("settling", not settled),
+                             ("target", target is None), ("moving", not follows)):
             if failed:
                 break
         else:
@@ -395,7 +405,7 @@ class Tuner:
             cell.pc += a * c
             cell.seen += a
             cell.err = error if cell.err is None else cell.err + (error - cell.err) * min(1.0, a / 2.0)
-            if cell.w > 3 * evidence:           # old evidence fades
+            if self.fade and cell.w > 3 * evidence:     # old evidence fades
                 fade = 3 * evidence / cell.w
                 cell.w, cell.s, cell.q, cell.p = cell.w * fade, cell.s * fade, cell.q * fade, cell.p * fade
                 cell.pr, cell.pc = cell.pr * fade, cell.pc * fade
@@ -432,16 +442,25 @@ class Tuner:
             cell.flags |= STUCK
             return None
         cell.flags &= ~STUCK
-        step = m if guard else s["gain"] * (cell.scale if s["damping"] else 1.0) * m
+        share = 1.0 if guard else s["gain"] * (cell.scale if s["damping"] else 1.0)
         cap = math.log(1 + (2 if guard else 1) * s["step_max"] / 100.0)
-        step = _clamp(step, -cap, cap)
+        step = _clamp(share * m, -cap, cap)
+        base = cell.base - cell.dead
+        moved = math.log(max(cell.now - cell.dead, base * 0.01) / base)
+        if cell.outside and moved * m > 0:
+            # Some of this correction is in the table already (holds_now), and the readings are no newer for it: a
+            # cell is given the gain's share of the error its readings told once, not again of what is left. So it
+            # gets what is still missing of that share, and nothing where the share, or more, is in.
+            step = _clamp(share * (m + moved), -cap, cap) - moved
+            if step * m <= 0:
+                cell.flags &= ~(LIMIT | HELD)
+                return None
         if boost and s["boost_rich_only"] and step < 0:
             cell.flags |= HELD
             return None
         cell.flags &= ~HELD
         limit = math.log(1 + s["total_max"] / 100.0)
-        base = cell.base - cell.dead
-        wanted = math.log(max(cell.now - cell.dead, base * 0.01) / base) + step
+        wanted = moved + step
         total = _clamp(wanted, -limit, limit)
         exact = cell.dead + base * math.exp(total)
         value = self._round(exact)
@@ -488,6 +507,8 @@ class Tuner:
             if boost_table and self.columns[c] > s["boost_above"]:
                 share = max(share, 0.0)
             value = self._round(cell.dead + (cell.base - cell.dead) * math.exp(share))
+            if cell.outside and (value - cell.now) * share <= 0:
+                continue                        # changed by someone since: only ever moved further the way they went
             if abs(value - cell.now) >= self.step / 2 and abs(value - cell.now) >= 0.003 * abs(cell.now):
                 carried[(r, c)] = (value, "carried", None)
         return carried
@@ -514,6 +535,36 @@ class Tuner:
             self._cells[r][c].proposed = value
         self._last_scan = t
         return due
+
+    def holds_now(self, cells):
+        """The table holds these values now, while every reading fed in was taken on the table as it was given (a
+        log's, where the tune was changed since: logtune.py). A cell that holds something else reads its error as it
+        would be with what it holds now: the fuel above the dead time scales the mixture, so that much more of it makes
+        the same reading that much richer. What it is given is still counted from what it held then; and what is
+        carried to it from the cells around it only ever moves it further the way they went, never back. So a
+        correction that is in the table already is not made a second time (_step), one made with a larger gain is not
+        taken back by a smaller, and a cell given more than its readings ask for has some of it taken off. Returns the
+        cells that differ."""
+        differing = []
+        for r, line in enumerate(cells[:len(self._cells)]):
+            for c, value in enumerate(line[:len(self._cells[r])]):
+                cell, value = self._cells[r][c], float(value)
+                if abs(value - cell.now) < self.step / 2 or cell.base <= 0 or value <= 0:
+                    continue
+                shift = math.log(max(value - cell.dead, 1e-9) / max(cell.now - cell.dead, 1e-9))
+                cell.q += cell.w * shift * shift - 2.0 * shift * cell.s
+                cell.s -= cell.w * shift
+                cell.err = None if cell.err is None else cell.err - shift
+                cell.first = None if cell.first is None else cell.first - shift
+                cell.now, cell.outside = value, True
+                differing.append((r, c))
+        return differing
+
+    def proposals(self, t):
+        """What every cell with enough evidence would be given now, and the cells that follow them: {(row, column):
+        (value, "measured", "guard" or "carried", the mean error (ln) of a cell's own readings or None)}. Nothing is
+        written and nothing waits: what a log's readings say of the table they were all taken on (logtune.py)."""
+        return self._scan(t)
 
     def plan(self, t, force=False):
         """{(row, column): value} to write now; {} if nothing is due. Unless ``force``: nothing within write_every_s

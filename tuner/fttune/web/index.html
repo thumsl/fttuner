@@ -51,6 +51,7 @@
         <button type="button" role="menuitem" data-act="save-log" disabled>Save log file…</button>
         <button type="button" role="menuitem" data-act="save">Save tune file…<kbd data-keys="S"></kbd></button>
         <button type="button" role="menuitem" data-act="check" title="Encode the changed tune as an ECU would be sent it, and say what differs and what FT Manager’s tidying-up would change">Check the changes</button>
+        <button type="button" role="menuitem" data-act="differences" hidden>Compare with the ECU…</button>
         <button type="button" role="menuitem" data-act="close-tune">Back to the ECU’s tune</button>
         <p class="menu-part">Changes</p>
         <button type="button" role="menuitem" data-act="changes">Show what was changed…</button>
@@ -61,6 +62,9 @@
         <button type="button" role="menuitem" data-act="send" disabled>Send a tune to the ECU…</button>
         <button type="button" role="menuitem" data-act="agent" disabled>Agent…</button>
         <button type="button" role="menuitem" data-act="ecu-logs" disabled>Logs on the ECU…</button>
+        <button type="button" role="menuitem" data-act="demo-unplug" title="As when a real ECU’s cable is pulled: its tune stays on show and can be changed" hidden>Unplug the simulated ECU</button>
+        <button type="button" role="menuitem" data-act="demo-plug" hidden>Plug the simulated ECU back in</button>
+        <button type="button" role="menuitem" data-act="demo-cycle" title="As when its ignition was off meanwhile: what was only in its working memory is gone" hidden>Plug it back in, ignition cycled</button>
         <p class="menu-part" translate="no">fttune</p>
         <button type="button" role="menuitem" data-act="units">Units…</button>
         <button type="button" role="menuitem" data-act="prefs">Preferences…</button>
@@ -272,9 +276,28 @@
           <span class="quiet" id="log-range"></span>
           <button class="ghost" id="log-run" type="button" title="The stretch FT Manager shows first">The run</button>
           <button class="ghost" id="log-whole" type="button">Whole log</button>
+          <button class="ghost at-key-button" id="log-tune" type="button" aria-pressed="false" title="The tune beside the log: where the engine was on its tables, and what the log says the fuel table should hold">Tune<kbd>T</kbd></button>
         </div>
       </div>
-      <div class="strips" id="strips" hidden></div>
+      <div class="log-body" id="log-body">
+        <div class="strips" id="strips" hidden></div>
+        <div class="tp-resizer" id="tp-resizer" title="Drag to give the table or the strips more room" hidden></div>
+        <aside class="tune-panel" id="tune-panel" aria-label="The tune beside the log" hidden>
+          <div class="tp-head"><span class="seg" id="tp-tabs" role="group"></span><select id="tp-more" aria-label="More tables" hidden></select></div>
+          <p class="tp-sub" id="tp-sub"></p>
+          <div class="tp-layers"><span class="seg at-layers" id="tp-layers" role="group"></span><span class="tp-legend" id="tp-legend"></span></div>
+          <p class="tp-said" id="tp-said" hidden></p>
+          <div class="tp-map" id="tp-map" hidden><canvas id="tp-canvas"></canvas></div>
+          <div class="tp-facts" id="tp-facts"><div></div><div></div></div>
+          <div class="tp-notes" id="tp-notes"></div>
+          <div class="tp-bench" id="tp-bench" hidden>
+            <p class="tp-bench-note" id="tp-bench-note"></p>
+            <div class="tp-tools" id="tp-tools" role="toolbar" aria-label="Change the chosen cells"></div>
+            <p class="tool-said" id="tp-tool-said" role="status" hidden></p>
+          </div>
+          <div class="tp-foot" id="tp-foot"></div>
+        </aside>
+      </div>
       <p class="empty" id="log-empty" hidden></p>
     </div>
   </section>

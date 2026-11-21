@@ -39,7 +39,7 @@ export function openFormula(id = null) {
   </div>`;
   const actions = `${kept ? `<button type="button" class="ghost f-drop" data-formula-drop="1">${t('Delete')}</button>` : ''}` +
     `<span class="f-grow"></span><button type="button" class="ghost" data-close="1">${t('Cancel')}</button>` +
-    `<button type="button" class="primary" data-formula-save="1">${kept ? t('Save') : t('Add the channel')}</button>`;
+    `<button type="button" class="primary" data-formula-save="1">${kept ? t('Save the channel') : t('Add the channel')}</button>`;
   showSheet('formula', kept ? kept.name : t('New channel'), body, actions);
   offer();
   checkSoon(0);

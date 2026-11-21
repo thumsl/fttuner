@@ -1,5 +1,6 @@
 """Channels worked out from a log's own: FT Manager's math channels, fttune's estimate of the engine's power and
-torque, and channels a person defines by a formula ("[Fuel pressure] - [MAP]").
+torque, what the tables of the log's own tune give where the engine was (TableChannel), and channels a person defines
+by a formula ("[Fuel pressure] - [MAP]").
 
 FT Manager's math channels are worked out as its code works them out (DataloggerFile.Create_*_MathChannel), and keep
 its numbers and names: base fuel pressure (differential), the fuel flow of both banks, the mean exhaust temperature,
@@ -38,6 +39,7 @@ DIFF_PRESSURE, FLOW_TOTAL, EGT_AVERAGE, SPEED_DIFFERENCE, DISTANCE = 65515, 6551
 # fttune's own: the estimate of power, and how far lambda is from its target
 CRANK_POWER, WHEEL_POWER, CRANK_TORQUE, BEST_POWER, AIR_FLOW, LAMBDA_ERROR, MIXTURE_LOSS, TIMING_LOSS, BEST_TIMING = range(70001, 70010)
 FIRST_CUSTOM = 71001                    # a person's channels are numbered from here, each keeping its number
+TABLE_FIRST = 72000                     # what a table of the log's own tune gives: this and the table's parameter number
 _MOST, _NAME, _UNIT, _FORMULA = 40, 40, 12, 400       # a person's channels at most; letters of a name, a unit, a formula
 
 # A fuel: stoichiometric air/fuel ratio, lower heating value (MJ/kg), the lambda of best power, the best timing at full
@@ -302,6 +304,80 @@ class ComputedChannel(Channel):
             answer["samples"] = 0
         answer.update(names=self.names, computed=self.source, about=tr(self.about) if self.about else None, formula=self.formula)
         return answer
+
+
+class TableChannel(ComputedChannel):
+    """What a table of the log's own tune gives where the engine was, at each reading of the measured value along its
+    axes that was read most often: the table between its cells (tables.Table.at), and past either end of an axis what
+    it holds at that end. It is the table's own value; what else the ECU does with it is not in it. So the tune's
+    compensations can be looked at beside what was recorded: FT Manager's logs have no channel for what the engine's
+    temperature, the air's or the battery's voltage did to a pulse or to the timing.
+
+    Worked out when first asked for: a log is opened far more often than one of these is looked at, and a tune has
+    many tables. ``told``: another table of the log is called the same, so this one says which it is."""
+
+    def __init__(self, table, rows, columns, told=False):
+        kind = table.kind
+        self._table, self._rows, self._columns, self._told, self._worked = table, rows, columns, told, None
+        self._clock = columns if rows is None or columns.every_ms <= rows.every_ms else rows
+        super().__init__(TABLE_FIRST + kind.parameter, None, self._clock.every_ms, "tune", kind.key, None, kind.value_unit,
+                         kind.decimals,
+                         about="What this table of the log’s own tune gives where the engine was: the table read between "
+                               "its cells, and past either end of an axis what it holds at that end. What else the ECU "
+                               "does with it is not in it.")
+
+    samples = property(lambda self: len(self._clock.values))
+
+    @property
+    def values(self):
+        if self._worked is None:
+            table, across = self._table, on_clock(self._clock, self._columns)
+            down = on_clock(self._clock, self._rows) if self._rows is not None else None
+            row, at = (table.rows[0] if table.rows else 0.0), table.at
+            self._worked = [at(row if down is None else down[index], across[index]) for index in range(len(across))]
+        return self._worked
+
+    @values.setter
+    def values(self, given):            # (a channel begins by being given its readings: this one has none yet)
+        self._worked = given
+
+    @property
+    def label(self):
+        kind = self._table.kind
+        return tr("Tune: %s") % ("%s (%s)" % (kind.title, kind.section) if self._told else kind.title)
+
+    names = property(lambda self: [self.label, self.key])
+
+    def describe(self):
+        answer = {"id": self.id, "label": self.label, "names": self.names, "key": self.key, "unit": self.unit, "kind": self.kind,
+                  "every_ms": self.every_ms, "samples": self.samples, "decimals": self.decimals, "shown": False, "hidden": False,
+                  "computed": self.source, "about": tr(self.about), "formula": None, "table": self._table.kind.parameter}
+        if self._worked:                # (its lowest and highest are known once it was looked at)
+            answer.update(min=min(self._worked), max=max(self._worked))
+        return answer
+
+
+def _count(channel):
+    """How many readings a channel has, without working out one that is worked out when asked for."""
+    return channel.samples if isinstance(channel, TableChannel) else len(channel.values)
+
+
+def _tune_tables(log):
+    """A channel for each table of the log's own tune the log can be followed on (logtune.tables: those in use, with
+    the measured values along their axes recorded): what the table gives where the engine was. Two tables called the
+    same (the compensation by engine temperature of the fuel and of the timing) say which they are."""
+    from . import logtune                               # (it reads this module's channels in turn)
+    tune = log.tune
+    if tune is None or getattr(tune, "compat", None) is None:
+        return []
+    try:
+        listed = logtune.tables(log)
+    except ValueError:                                   # no tune the log can be followed on
+        return []
+    tables = [tune.table(entry["parameter"]) for entry in listed]
+    titles = [table.kind.title for table in tables]
+    return [TableChannel(table, *logtune._axes(log, table.kind, table), told=titles.count(table.kind.title) > 1)
+            for table in tables]
 
 
 def _sampled(log, *keys):
@@ -611,7 +687,7 @@ def _finder(channels):
     """name -> channel: a channel is found by its key and by its name in any language, whatever their case and spaces;
     where two answer to one name, the one sampled most often."""
     found = {}
-    for channel in sorted((c for c in channels if len(c.values)), key=lambda c: (c.every_ms, -len(c.values), c.id)):
+    for channel in sorted((c for c in channels if _count(c)), key=lambda c: (c.every_ms, -_count(c), c.id)):
         names = channel.names if isinstance(channel, ComputedChannel) else \
             channel._described.names if channel._described is not None else []
         for name in [channel.key] + list(names) + [channel.label]:
@@ -746,7 +822,7 @@ def attach(log, kept=None, settings=None):
             return log
         recorded = [channel for channel in log.channels if not isinstance(channel, ComputedChannel)]
         log.channels = recorded
-        made = _ftmanager(log) + _estimate(log, settings)
+        made = _ftmanager(log) + _estimate(log, settings) + _tune_tables(log)
         log.channels = recorded + made
         log.channels = recorded + made + _custom(log, kept)
         log._by_number = {}

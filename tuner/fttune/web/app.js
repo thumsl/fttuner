@@ -8,6 +8,7 @@ import { buildTableList, canChange, fitColumns, fitRows, helpHtml, hideTooltip, 
 import { renderPage, showPage, wirePages } from './pages.js';
 import { wireTips } from './tips.js';
 import { wireDialogs } from './dialogs.js';
+import { wireDifferences } from './differences.js';
 import { openScope, wireScope } from './scope.js';
 import { drawSurface, surface } from './charts.js';
 import { afterEdit, sendEdit, wirePick } from './editing.js';
@@ -15,6 +16,7 @@ import { menuAct, wireMenu } from './menu.js';
 import { buildTiles, openPicker, paintTiles, pickerChanged, record, renderDebug, renderPicker, spotlight, wireLive } from './live.js';
 import { drawStrips, fetchLogSeries, logs, openLogs, wireLogs } from './logs.js';
 import { wireComputed } from './computed.js';
+import { wireTunePanel } from './tune-panel.js';
 import { openEcuLogs, wireEcuLogs } from './ecu-logs.js';
 import { wireSpot } from './search.js';
 import { wireSend } from './sending.js';
@@ -163,6 +165,7 @@ export async function start() {
     if (app.view === 'logs' && logs.summary) fetchLogSeries();
   });
   wireLogs();
+  wireTunePanel();
   wireComputed();
   wireEcuLogs();
 
@@ -313,6 +316,7 @@ export async function start() {
   wirePages();
   wireTips();
   wireDialogs();
+  wireDifferences();
   wireScope();
   wireLive();
   wireMenu();
