@@ -287,6 +287,8 @@ def _handler(session, shelf, anyone=False, updates=None):
                                                          int(query.get("points", ["1200"])[0])))
                 except ValueError as exc:
                     return self._json({"error": said(exc)}, 422)
+            if url.path == "/api/io":                   # the ECU's inputs and outputs, and what is being tested
+                return self._json(said(session.bench.state()))
             if url.path == "/api/settings":
                 try:
                     return self._json(session.find_settings(query.get("search", [""])[0],
@@ -441,6 +443,23 @@ def _handler(session, shelf, anyone=False, updates=None):
                     return self._json(session.scope(float(body.get("seconds", 1.0)), int(body.get("rate", 50000))))
                 except (ValueError, TypeError) as exc:
                     return self._json({"error": said(exc)}, 422)
+            if url.path in ("/api/io/arm", "/api/io/test", "/api/io/stop", "/api/demo/engine"):
+                # an output of the ECU switched on to try its wiring, for as long as these keep coming. Only as JSON,
+                # as every request that has the ECU do something.
+                if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                    return self._json({"error": tr("send JSON")}, 415)
+                asked = body if isinstance(body, dict) else {}
+                try:
+                    if url.path == "/api/io/arm":
+                        return self._json(session.bench.arm(bool(asked.get("on"))))
+                    if url.path == "/api/io/test":
+                        return self._json(session.bench.beat(int(asked.get("output"))))
+                    if url.path == "/api/io/stop":
+                        return self._json(session.bench.stop())
+                    session.demo_engine(bool(asked.get("running")))
+                    return self._json({})
+                except (ValueError, TypeError) as exc:
+                    return self._json({"error": said(exc) if isinstance(exc, ValueError) else tr("say which output")}, 422)
             if url.path in ("/api/differences/write", "/api/copy/drop", "/api/demo/cable"):
                 # only as JSON, as every request that changes something
                 if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":

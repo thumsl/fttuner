@@ -25,7 +25,10 @@ INSTRUCTIONS = (
     "After a drive, fetch_ecu_log reads the newest log out of the ECU's own log memory (engine stopped on a real "
     "ECU) and gives its file for read_log, log_readings and log_on_table; list_ecu_logs lists the ECU's logs. "
     "Most tools only read; watch_channels only changes which live values the ECU reports, and scope has the "
-    "unit sample its trigger inputs for a moment (its own oscilloscope: read that tool's notes first). Four tools change "
+    "unit sample its trigger inputs for a moment (its own oscilloscope: read that tool's notes first). inputs_outputs "
+    "shows what the ECU says of every input (the voltage on it, whether its reading is sound) and output (on or off, "
+    "a fault): look there for a sensor or a wire that is not right; switching an output on to test it is a person's "
+    "to do on the page, there is no tool for it. Four tools change "
     "the tune the engine is running on: change_table, change_setting, undo_change and put_back_changes. They "
     "work only after a person has switched that on in the app, and only within limits (any table and setting, "
     "unless that person kept them to some tables); call edit_status before using them. Their changes are in the "
@@ -159,6 +162,10 @@ def build(url=agent.DEFAULT_URL):
     @server.tool(description=_about(agent.App.scope_window), annotations=READS)
     async def scope_window(start_ms: float = 0.0, length_ms: float = 50.0, points: int = 400) -> dict[str, Any]:
         return await answer(app.scope_window, start_ms, length_ms, points)
+
+    @server.tool(description=_about(agent.App.inputs_outputs), annotations=READS)
+    async def inputs_outputs() -> dict[str, Any]:
+        return await answer(app.inputs_outputs)
 
     @server.tool(description=_about(agent.App.edit_status), annotations=READS)
     async def edit_status() -> dict[str, Any]:

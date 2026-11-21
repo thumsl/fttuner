@@ -68,7 +68,8 @@ class McpTest(unittest.TestCase):
 
     def test_every_tool_is_offered_and_says_what_it_does(self):
         tools = self.ask(lambda client: client.list_tools()).tools
-        self.assertEqual([tool.name for tool in tools], READING + ECU_LOGS + ["watch_channels", "scope", "scope_window", "edit_status",
+        self.assertEqual([tool.name for tool in tools], READING + ECU_LOGS + ["watch_channels", "scope", "scope_window", "inputs_outputs",
+                                                                   "edit_status",
                                                                    "change_table", "read_notes", "add_note", "change_setting",
                                                                    "undo_change", "put_back_changes"] + AUTOTUNE)
         for tool in tools:
@@ -82,6 +83,7 @@ class McpTest(unittest.TestCase):
         for name in READING:
             self.assertTrue(tools[name].annotations.read_only_hint, name)
         self.assertTrue(tools["edit_status"].annotations.read_only_hint)
+        self.assertTrue(tools["inputs_outputs"].annotations.read_only_hint)
         self.assertTrue(tools["autotune_status"].annotations.read_only_hint)
         for name in ("watch_channels", "autotune_stop", "autotune_configure"):
             asking = tools[name].annotations

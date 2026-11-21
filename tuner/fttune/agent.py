@@ -523,6 +523,39 @@ class App:
         answer = self._ask("/api/scope?start=%s&length=%s&points=%d" % (float(start_ms), float(length_ms), points))
         return dict(self._scope_answer(answer), window=answer.get("window"))
 
+    def inputs_outputs(self):
+        """What the ECU says of its inputs and outputs right now: its own diagnostic panel, read only.
+
+        ``inputs``: each input in use: its wire ("White 3"), the live channel it feeds (``channel`` is that
+        channel's number, as live_values has it), the voltage on the pin as the ECU measures it, and whether the
+        ECU takes the reading for sound (``state`` "ok", "error" or "off"; ``flags`` of "overflow", "underflow",
+        "wrong_sample" say what is wrong with it). A sensor that is unplugged or shorted shows here before its
+        value looks odd: a voltage stuck at 0 or 5 V, or state "error".
+        ``outputs``: each output that has a function: its wire ("Gray 1"), what it does in FT Manager's words,
+        what kind of thing that is, whether its pin is on right now, and whether its driver reports a fault.
+        ``engine``: whether it has been started, its speed, and whether the ECU is powered from USB alone (then
+        no output has anything to switch).
+        With no ECU connected, ``live`` is false and the lists are what the tune on show assigns, without readings.
+
+        An output can be switched on to try its wiring (an injector, a coil, a fan relay), but only by a person:
+        on the page's Diagnostics view, with the engine stopped, for as long as they hold its button. There is no
+        tool for it. ``testing`` says which output a person is holding right now, if any.
+        """
+        answer = self._ask("/api/io")
+        wire = {"blue": "Blue", "gray": "Gray", "yellow": "Yellow"}
+        return {
+            "live": answer["live"], "seconds_old": answer["age"], "engine": answer["engine"],
+            "inputs": [{"input": "White %d" % one["number"], "measures": one["label"], "channel": one["measure"],
+                        "unit": one["unit"], "volts": one["volts"], "state": one["state"], "flags": one["flags"]}
+                       for one in answer["inputs"]],
+            "outputs": [{"output": "%s %d" % (wire[one["colour"]], one["place"]), "does": one["label"], "kind": one["kind"],
+                         "on": one["on"], "fault": one["fault"]} for one in answer["outputs"]],
+            "outputs_without_a_function": answer["idle"],
+            "testing": next(("%s %d" % (wire[one["colour"]], one["place"]) for one in answer["outputs"]
+                             if answer["testing"] and one["number"] == answer["testing"]["output"]), None),
+            "note": "An output's pin being on is the ECU's own word for it; whether the thing wired to it works is "
+                    "seen at the engine." if answer["live"] else "No ECU says what its pins do right now."}
+
     def _scope_answer(self, answer):
         found = {"taken": answer["taken"], "samples_a_second": answer["rate"], "seconds": answer["seconds"],
                  "samples": answer["samples"], "scans": answer["scans"], "unit_left_the_mode": answer["left"],

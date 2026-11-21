@@ -365,6 +365,10 @@ h2 { margin: 0; font-size: 14px; font-weight: 650; }
   .state { padding: 5px; }
   .views a { padding-left: 8px; padding-right: 8px; }
 }
+/* (seven views in the row: their links draw closer and the button loses its second word a little earlier, and the
+   name goes before the ECU's state would be cut) */
+@media (max-width: 1159px) { .roomy { display: none; } .views a { padding-left: 8px; padding-right: 8px; } }
+@media (max-width: 939px) { .brand > span { display: none; } .views a { padding-left: 6px; padding-right: 6px; } }
 /* A narrow or a low window: the live values take less of it, and in a low one only the first row of them is shown. */
 @media (max-width: 899px), (max-height: 759px) {
   .vital { padding: 4px 10px 5px; }
@@ -1480,3 +1484,54 @@ body.grabbing, body.grabbing .scope-plot canvas { cursor: grabbing !important; u
 .f-grow { flex: 1; }
 .ghost.f-drop { color: var(--critical); }
 @media (max-width: 639px) { .at-side { grid-template-columns: minmax(0, 1fr); } .at-legend-key { display: none; } }
+
+/* ---- the ECU's inputs and outputs ------------------------------------------------------------------------------ */
+/* a card for the outputs of each wire colour and one for the inputs, side by side as far as the window has room;
+   every row keeps its height and its columns, so that nothing moves when an output goes on or a reading changes */
+#view-io { overflow-y: auto; padding: 16px 20px 24px; }
+.io-engine { color: var(--ink-2); white-space: nowrap; }
+.io-arm { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
+.io-arm .toggle:disabled { opacity: 0.5; cursor: default; pointer-events: none; }
+.io-said { height: 20px; margin: 0 2px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.io-said[data-kind="held"] { color: var(--ink-1); font-variant-numeric: tabular-nums; }
+.io-said[data-kind="barred"], .io-said[data-kind="told"] { color: var(--ink-1); }
+.io-cards { display: flex; flex-wrap: wrap; gap: 12px; }
+.io-card { flex: 1 1 300px; min-width: 0; padding: 10px 14px 6px; background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--border); }
+.io-card.io-inputs { flex: 1.4 1 400px; }       /* an input says more on its line: its voltage and its reading */
+.io-card h2 { margin: 0 0 4px; color: var(--ink-2); font-size: 12px; font-weight: 600; }
+.io-card h2 span { margin-left: 4px; color: var(--ink-3); font-weight: 400; }
+.io-row { display: grid; grid-template-columns: 86px minmax(0, 1fr) 14px 58px; align-items: center; gap: 8px; height: 30px; border-top: 1px solid var(--line); }
+.io-row:first-of-type { border-top: 0; }
+.io-in { grid-template-columns: 86px minmax(0, 1fr) 58px 72px 12px; }
+.io-pin { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-weight: 600; }
+.io-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--border); }
+.io-dot.blue { background: #2f6fd6; }
+.io-dot.gray { background: #8b9099; }
+.io-dot.yellow { background: #e8c21a; }
+.io-dot.white { background: #fff; box-shadow: inset 0 0 0 1px var(--axis); }
+.io-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.io-row.on .io-what { color: var(--ink-1); }
+.io-volts, .io-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.io-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.io-lamp { justify-self: center; width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--axis); }
+.io-lamp[data-kind="none"] { box-shadow: none; }
+.io-lamp[data-kind="on"] { background: var(--series-2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--series-2) 25%, transparent); }
+.io-lamp[data-kind="ok"] { width: 6px; height: 6px; background: var(--good); box-shadow: none; opacity: 0.75; }
+.io-lamp[data-kind="fault"] { width: 12px; height: 12px; border-radius: 0; box-shadow: none; color: var(--warning); }
+.io-lamp svg { display: block; width: 12px; height: 12px; }
+.io-act { display: block; min-width: 0; }
+.io-test {
+  display: block; width: 100%; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--ink-1); background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.io-test:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--series-1); }
+.io-test.held, .io-test.held:hover { color: #fff; background: var(--series-2); box-shadow: none; }
+.io-test:disabled { color: var(--ink-3); cursor: default; opacity: 0.6; pointer-events: none; }
+#sheet[data-kind="io"] .sheet-box { width: min(640px, 94vw); }
+.io-cautions { margin: 0 0 6px; }
+.io-cautions dt { margin-top: 10px; font-weight: 600; }
+.io-cautions dt span { margin-left: 6px; color: var(--ink-3); font-size: 12px; font-weight: 400; }
+.io-cautions dd { margin: 2px 0 0; color: var(--ink-2); line-height: 1.45; }
+@media (max-width: 719px) { #view-io { padding: 12px 10px 20px; } }

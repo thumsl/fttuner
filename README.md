@@ -22,6 +22,8 @@ and a small backend you run on your own computer to talk to the ECU over USB.
   you set.
 - **Search everything** (Ctrl+K or ⌘K): any page, table, setting, live value or log.
 - **Dash** and **Scope**: full-screen gauges, and the ECU's oscilloscope for crank and cam signals.
+- **Diagnostics**: every input's voltage and every output's state as the ECU says them, and an output switched on
+  to try a harness (a fan, a solenoid, an injector, a coil), held by hand, engine stopped.
 - **Simulated ECU** (`--demo`): try all of it without a car.
 - **An app** for Windows, macOS and Linux that sits in the tray and updates itself.
 - English, Portuguese and Spanish.

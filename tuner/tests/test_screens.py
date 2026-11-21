@@ -213,7 +213,7 @@ class SessionPagesTest(unittest.TestCase):
 
     def test_state_lists_what_ft_manager_lists_and_says_what_is_off(self):
         state = self.session.state()
-        self.assertEqual(state["page"], 17)
+        self.assertEqual(state["page"], 18)
         tables = {table["parameter"]: table for table in state["tables"]}
         self.assertEqual((tables[IGN_MAP]["in_use"], tables[IGN_TPS]["in_use"]), (True, False))
         main = state["menu"][0]

@@ -87,6 +87,7 @@
       <a href="#live" data-view="live">Live data</a>
       <a href="#logs" data-view="logs">Logs</a>
       <a href="#scope" data-view="scope" title="The ECU’s own oscilloscope: the crank and cam trigger signals as it sees them">Scope</a>
+      <a href="#io" data-view="io" title="The ECU’s inputs and outputs as it sees them, and an output switched on to try its wiring">Diagnostics</a>
       <a href="#dash" data-view="dash" title="Gauges, to leave running full screen">Dash</a>
     </nav>
     <button class="ghost" id="spot-open" type="button" title="Search everything">Search <span class="quiet" data-keys="K"></span></button>
@@ -328,6 +329,23 @@
       <p class="readout" id="scope-range"></p>
     </div>
     <p class="empty" id="scope-empty" hidden></p>
+  </section>
+  <section class="view" id="view-io" hidden>
+    <div class="scope-head">
+      <div>
+        <h1>Inputs and outputs</h1>
+        <p class="sub" id="io-sub">What the ECU says of each input and output right now.</p>
+      </div>
+      <div class="stage-tools">
+        <span class="io-engine" id="io-engine"></span>
+        <button class="ghost" id="io-sim" type="button" hidden></button>
+        <span class="io-arm" id="io-arm-box"><span id="io-arm-label">Test outputs</span>
+          <button class="toggle" id="io-arm" type="button" role="switch" aria-checked="false" aria-labelledby="io-arm-label"><i></i></button></span>
+      </div>
+    </div>
+    <p class="note io-said" id="io-said"></p>
+    <div class="io-cards" id="io-cards"></div>
+    <p class="empty" id="io-empty" hidden></p>
   </section>
   <section class="view dash" id="view-dash" hidden>
     <svg id="dash-back" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>

@@ -19,8 +19,8 @@ something works on a real ECU, read `tuner/README.md` "What has run on a real EC
 - **fttune and ftflash work with our own code.** Nothing under `tuner/fttune/` runs FuelTech's code, starts
   dotnet or reads FT Manager's program (a test in `tests/test_sending.py` searches for it). FuelTech's DLLs are
   only what the generators (`tuner/tools/gen_*.py`) read and what tests compare with (`tuner/tools/yardstick.py`).
-- **The write switches are the user's**: `--allow-writes`, the page's "An agent may change the tune", and
-  `ftflash update`. Build and rehearse on the simulator, and say in one line what has not yet run on a real ECU.
+- **The write switches are the user's**: `--allow-writes`, the page's "An agent may change the tune" and "Test
+  outputs", and `ftflash update`. Build and rehearse on the simulator, and say in one line what has not yet run on a real ECU.
   What the simulator shows is not a measurement.
 - **What a setting means comes from FT Manager's program**, as do what is in use, a page's layout and a table's
   axes (`tuner/tools/gen_screens.py`, or by hand with `tuner/tools/ui_look.py`), never from a name. Where FT

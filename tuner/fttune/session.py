@@ -4,7 +4,8 @@ The web UI and the agent tools both go through this one object, so they see the 
 Towards the ECU everything here only reads, with two exceptions that write: send_tune and
 activate_slot (a tune file into a spare map slot), and the edit_ methods when what is on show is
 the ECU's own tune (cells of its tables, in its working memory; edit_keep writes them to flash).
-All of these are locked for a real ECU unless the session was made with allow_writes.
+All of these are locked for a real ECU unless the session was made with allow_writes, and so is having it switch
+an output on to try the wiring (bench, pins.py), which changes nothing of the tune.
 rehearse_send does what send_tune does up to the first write and stops there; it is not locked.
 """
 import json
@@ -19,6 +20,7 @@ from . import autotune, catalog, computed, demo, edit, features, finding, i18n, 
 from . import sending
 from . import prefs as prefs_module
 from . import scope as scope_module
+from . import pins as pins_module
 from . import tables as tables_module
 from . import unit as units
 from . import logfile, logmemory
@@ -105,7 +107,7 @@ def _in_the_app():
     return " " + tr("In the fttuner app, that is Allow writing to the ECU, in its icon's menu.") if places.installed() else ""
 
 
-PAGE = 17                               # what the page needs of this program: it says so when it is given less
+PAGE = 18                               # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):
@@ -211,6 +213,7 @@ class Session:
         self._scoping = False                   # the unit's oscilloscope is running: nothing else is asked of the unit
         self._scope_coming = None               # (the reader, its samples, the rate, the seconds) of a capture being taken
         self._scope = None                      # the latest capture taken with it
+        self.bench = pins_module.Bench(self)    # the ECU's inputs and outputs, and the testing of an output
         self._who = "page"                      # who is making the change that is being written (for the journal)
         # an agent changes nothing of a unit's tune until a person switches that on, and it is off again at every start
         self._agent_on, self._agent_tables, self._agent_limits = False, None, onunit.Limits()
@@ -254,6 +257,7 @@ class Session:
                 self._keeper.join(timeout=5.0)
         with self._lock:
             self._copy_at_close()
+            self.bench.forget()                 # an output being tested stops by itself: the ECU is asked nothing more
             if self.link is not None:
                 self.link.close()
             self.link = self.unit = self.demo = self.tune = self.opened = self.status = self.compat = None
@@ -1190,6 +1194,15 @@ class Session:
             if cycled:
                 self.demo.restart()
             self.demo.silent = not plugged
+            self._revision += 1
+
+    def demo_engine(self, running):
+        """Stop the simulated ECU's engine (its ignition stays on), or start it again: an output is tested with the
+        engine stopped. ValueError for anything but a simulated ECU."""
+        with self._lock:
+            if self.source != "demo" or self.demo is None:
+                raise ValueError(tr("Only a simulated ECU's engine can be stopped from here."))
+            self.demo.engine.stopped = not running
             self._revision += 1
 
     # ---- what an agent may change of the tune the unit runs ------------------------------------------------
@@ -2496,6 +2509,7 @@ class Session:
 
     def _check(self):
         """Look after the connection: find the ECU if there is none, ask again for live values if they stopped."""
+        self.bench.tidy()                               # an output's test that was let go of without a word is closed
         with self._lock:
             unit, opener = self.unit, self._opener
         if unit is None:
@@ -2588,6 +2602,7 @@ class Session:
                 "standard": sorted(i for i in catalog.STANDARD_BROADCAST if i in channels),
                 "vitals": [by_key[key] for key in catalog.VITALS if key in by_key],
                 "autotune": self._autotune_brief(),
+                "io": self.bench.brief(),               # whether testing outputs is switched on, and the one being tested
                 # the units the ECU's own screen shows its values in, and its fuel: what the page converts values with
                 "display": computed.display(self.unit_tune or self.tune or tune),
             }
@@ -2618,7 +2633,15 @@ class Session:
                 return tr("A capture is being taken: wait until that is over.")
             if self._writing_differences:
                 return tr("Changes are being written to the ECU: wait until that is over.")
+            if self.bench.brief()["testing"] is not None:
+                return tr("An output is being tested: let go of it first.")
         return None
+
+    def ecu_taken(self):
+        """Whether the ECU is busy with something that nothing else is asked of it during: a capture, a tune being
+        sent, a log being read out, differences being written."""
+        return bool(self._scoping or (self.sending is not None and self.sending["stage"] not in OVER)
+                    or self.logbook.busy() or self._writing_differences)
 
     def _autotune_brief(self):
         run = self._autotune

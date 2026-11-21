@@ -7,7 +7,8 @@ Requests are built the way FT Manager's Device class builds them:
   live values     ConfigBroadcast  "send me these channels", then the ECU broadcasts them
   a memory        ReadMemory       bytes of one of its memories, such as its log memory (logmemory.py)
   writing         StartWriteAdjust, WriteRamAndFlash, EndWriteAdjust, SetActiveAdjust
-The real-time packets the firmware sends unasked say which map slot is in use.
+  an output       ManualOutTest    have it switch one of its outputs on for half a second (pins.py)
+The real-time packets the firmware sends unasked say which map slot is in use, and what its inputs and outputs do.
 
 Nothing in this module decides to write: it only knows how a write is asked for and answered.
 What is written, where to and whether at all is decided in sending.py and session.py.
@@ -18,7 +19,7 @@ import random
 import threading
 import time
 
-from . import catalog, scope, tables
+from . import catalog, pins, scope, tables
 from .i18n import later, tr
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, END_WRITE, ERROR_PARAMETER_NOT_FOUND, NACK, READ_HASH, READ_MEMORY,
                    READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS, T_HASH, T_REPLY, T_WRITTEN, Link)
@@ -137,6 +138,7 @@ class Live:
         self.received_at = None
         self.packets = 0
         self.active_slot = None         # map slot in use, counted from 0
+        self._realtime = None           # (when it came, the latest real-time packet as it came): see pins.read
         self._rate_window = []
         # the live values of the last minutes, each packet as it came: (when, raw values by channel number)
         self.recent = collections.deque(maxlen=RECENT_PACKETS)
@@ -164,6 +166,14 @@ class Live:
         slot = model.active_map_slot(p.payload)
         with self._lock:
             self.active_slot = slot if slot is not None and slot < 5 else None
+            self._realtime = (time.monotonic(), bytes(p.payload))
+
+    def realtime_seen(self):
+        """(the ECU's latest real-time packet as it came, seconds since it came); (None, None) before the first."""
+        with self._lock:
+            if self._realtime is None:
+                return None, None
+            return self._realtime[1], time.monotonic() - self._realtime[0]
 
     def since(self, packets):
         """(how many packets have come in all, [(when, raw values by channel number)] of those that came after the
@@ -322,6 +332,21 @@ class Unit:
             raise Refused(later(lambda code=payload[1:2].hex(): tr("the ECU refused a write (error %s)") % code),
                           payload[1] if len(payload) > 1 else None)
         raise IOError(later(lambda start=payload[:4].hex(): tr("unexpected answer to a write request: %s") % start))
+
+    def test_output(self, number, slot=0, product_id=None):
+        """Ask the ECU to switch one of its outputs on for half a second (pins.test_request; ``slot``: the map in use,
+        as FT Manager addresses it). Asked twice at most, each waited for as FT Manager waits. Refused if the ECU
+        turns it down; IOError if it does not answer, or with something else."""
+        answer = self.link.request(pins.test_request(number, slot, product_id), SEND_RAM, attempts=2)
+        if answer is None:
+            raise IOError(later(lambda: tr("the ECU did not answer")))
+        payload = answer.payload
+        if payload[:1] == bytes([ACK]):
+            return
+        if payload[:1] == bytes([NACK]):
+            raise Refused(later(lambda code=payload[1:2].hex(): tr("the ECU refused it (error %s)") % code),
+                          payload[1] if len(payload) > 1 else None)
+        raise IOError(later(lambda start=payload[:4].hex(): tr("unexpected answer: %s") % start))
 
     def slot_name(self, index, active_slot):
         """The name of map slot ``index`` (counted from 0), read the way FT Manager reads it: through the slot in use."""

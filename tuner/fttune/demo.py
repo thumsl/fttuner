@@ -15,6 +15,9 @@ an error number for "refused" (3: no such parameter). It keeps what it is sent, 
 gives the same bytes back when asked; a real ECU may tidy up, limit or refuse what this one keeps.
 
 It has a log memory too, holding a few drives of an engine of its own (demolog.py says what is assumed there).
+
+Its real-time packet says what its inputs and outputs do (pins.py), laid out as FT Manager reads it, and it takes
+the test of an output. ASSUMPTION, all of what it does with one: no real ECU's answer to a test has been seen.
 """
 import collections
 import hashlib
@@ -24,7 +27,7 @@ import re
 import threading
 import time
 
-from . import autotune, catalog, layout, mapfile, scope, tables, tidy
+from . import autotune, catalog, layout, mapfile, pins, scope, tables, tidy
 from .link import (ACK, BROADCAST, BROADCAST_CONFIG, ENABLE_BROADCAST, END_WRITE, EP_IN, ERROR_PARAMETER_NOT_FOUND,
                    NACK, READ_HASH, READ_MEMORY, READ_RAM, REALTIME, SEND_RAM, SEND_RAM_EEPROM, START_WRITE, STATUS)
 from .unit import ACTIVE_SLOT, HASH_SIZE, SLOT_NAMES, encode_name
@@ -267,6 +270,17 @@ class DemoUnit(Transport):
         self.hash_stale_once = False
         self._last_hashes = None
         self._due = []                              # answers that go out a little later: (when, the bytes)
+        # its inputs and outputs (pins.py). ASSUMPTION, all of it: that it takes the test of an output only with its
+        # engine stopped and the ignition on (FT Manager never asks otherwise), answers "busy" if not, switches the
+        # output's pin on for the time asked, and says so in its real-time packet: the pin's bit, and the flag FT
+        # Manager calls TestMode_Running.
+        self.usb_power = False                      # True: as if powered from USB alone, the ignition off
+        self.tested = {}                            # output number -> until when it is on
+        self.test_refused = None                    # an error number: it turns every test down with it
+        self.test_deaf = False                      # True: it answers no test at all
+        self.faults = set()                         # the outputs whose driver reports a fault
+        self._assigned = None                       # what the tune gives its inputs and outputs to: made when first asked
+        self._values = {}                           # its engine's latest values, by channel number
 
     def note(self, text):
         """What FuelTech's code, when it is the one talking to this ECU in a test, wants remembered: nothing."""
@@ -296,6 +310,7 @@ class DemoUnit(Transport):
             self._outgoing = bytearray()
             self._due = []
             self.working = {}       # ASSUMPTION: what was only in working memory is lost; the unit starts from its flash
+            self.tested = {}
             self._engine_runs_on()
 
     # ---- requests --------------------------------------------------------------------------------
@@ -415,6 +430,18 @@ class DemoUnit(Transport):
             return bytes([ACK])
         if command == END_WRITE:
             return None                                 # FT Manager does not wait for an answer to this
+        if command == SEND_RAM and len(payload) == 8 and payload[:4] == pins.TEST_PARAMETER.to_bytes(2, "big") + bytes(2):
+            if self.test_deaf:                          # the test of an output (Device.ManualOutTest)
+                return None
+            if self.test_refused is not None:
+                return bytes([NACK, self.test_refused])
+            if not self.engine.stopped or self.usb_power:
+                return bytes([NACK, 7])
+            number = int.from_bytes(payload[4:6], "big")
+            if 400 <= (self.tune.product_id or 550) < 500 and number > 6:
+                number += 2                             # an FT450 counts its outputs without two it does not have
+            self.tested[number] = self._clock() + int.from_bytes(payload[6:8], "big") / 1000.0
+            return bytes([ACK])
         # ASSUMPTION: a write to working memory alone (FT Manager's Device.WriteRam) is answered like a write to
         # flash, is what a read gives from then on, and is not kept through a restart. None of this is known of a real unit.
         if command in (SEND_RAM, SEND_RAM_EEPROM) and len(payload) >= 4 and payload[2:4] == b"\xff\xff":
@@ -531,16 +558,74 @@ class DemoUnit(Transport):
 
     # ---- what it sends on its own ------------------------------------------------------------------
 
+    def _pins(self):
+        """What the tune gives its inputs and outputs to: ({input number: channel number}, {output number: function
+        number}), read from its settings as FuelTech's tune names them."""
+        if self._assigned is None:
+            by_key = {channel.key: number for number, channel in self.channels.items()}
+            inputs, outputs = {}, {}
+            for number in range(1, pins.INPUTS + 1):
+                place = "IOSensors/Config_In_%d" % number
+                measure = by_key.get(self.tune.setting(place + "/MeasureType"))
+                if measure is not None and self.tune.setting(place + "/ChConfig/ChMode") not in (None, "Disabled"):
+                    inputs[number] = measure
+            for number in range(1, len(pins.OUTPUTS) + 1):
+                function = pins.function_number(self.tune.setting("IOSensors/Config_%s/OutputFunction" % pins.pin(number)[0]))
+                if function:
+                    outputs[number] = function
+            self._assigned = (inputs, outputs)
+        return self._assigned
+
+    def _input_volts(self, measure):
+        """What an input reads, made up: half a volt to four and a half over the channel's range, as its engine's
+        value for the channel lies in it; the middle where the engine gives none."""
+        channel, value = self.channels.get(measure), self._values.get(measure)
+        low, high = (channel.minimum, channel.maximum) if channel is not None else (None, None)
+        if value is None or low is None or high is None or high <= low:
+            return 2.5
+        return 0.5 + 4.0 * max(0.0, min(1.0, (value - low) / (high - low)))
+
     def _realtime_packet(self):
         body = bytearray(600)
         body[0:2] = REALTIME_LAYOUT.to_bytes(2, "big")
         offset = model.ACTIVE_MAP_OFFSET[REALTIME_LAYOUT]
         body[offset:offset + 4] = self.active_slot.to_bytes(2, "big") + self.tune.compat.to_bytes(2, "big")
+        # its flags, inputs and outputs, where FT Manager reads them in this layout (pins.LAYOUTS)
+        _, inputs_at, input_count, output_count = pins.LAYOUTS[REALTIME_LAYOUT]
+        outputs_at = inputs_at + pins.INPUT_BYTES * input_count
+        now = self._clock()
+        on = {number for number, until in self.tested.items() if until > now}
+        self.tested = {number: until for number, until in self.tested.items() if until > now}
+        inputs, outputs = self._pins()
+        if not self.engine.stopped:                     # a running engine has its fuel pump on (what else it switches is not shown)
+            on |= {number for number, function in outputs.items() if pins.function_key(function) == "Bomba"}
+
+        def set_bit(at, n):
+            body[at + n // 8] |= 0x80 >> n % 8
+
+        for flag, held in ((pins.IGNITION_ON, not self.usb_power), (pins.USB_POWER, self.usb_power),
+                           (pins.ENGINE_STARTED, not self.engine.stopped), (pins.TEST_RUNNING, bool(self.tested))):
+            if held:
+                set_bit(pins.FLAGS_AT, flag)
+        for index in range(input_count):
+            at, measure = inputs_at + pins.INPUT_BYTES * index, inputs.get(index + 1)
+            if measure is None:
+                body[at:at + 2] = pins.NO_MEASURE.to_bytes(2, "big")
+                continue
+            body[at:at + 2] = measure.to_bytes(2, "big")
+            body[at + 2:at + 4] = int(round(self._input_volts(measure) * 1000.0)).to_bytes(2, "big", signed=True)
+            body[at + 6] = pins.INPUT_OK
+        for index in range(output_count):
+            body[outputs_at + 2 * index:outputs_at + 2 * index + 2] = outputs.get(index + 1, pins.NO_FUNCTION).to_bytes(2, "big")
+            if index + 1 in on:
+                set_bit(outputs_at + 2 * output_count, index)
+            if index + 1 in self.faults:
+                set_bit(outputs_at + 2 * output_count + 4, index)
         return _frame(REALTIME, bytes(body))
 
     def _broadcast_packet(self, now):
         ident, wanted = self._broadcast
-        values = self.engine.at(now - self._started, max(0.0, min(0.25, now - self._last_step)))
+        values = self._values = self.engine.at(now - self._started, max(0.0, min(0.25, now - self._last_step)))
         self._last_step = now
         body = bytearray(ident.to_bytes(2, "big"))
         for number in wanted:

@@ -233,6 +233,26 @@ A change to the page keeps all of them.
   off (the safe mode), that is said in FT Manager's words: in the head, beside the band, under the pointer. The
   other strips carry the same bands faintly. A log where nothing cut says so and draws no empty strip.
 
+## Inputs and outputs
+
+- A card for the outputs of each wire colour (blue, gray, yellow) and one for the white inputs, side by side as far
+  as the window has room; the cards of a row are one height. Only what is in use is listed: an output with no
+  function and an input that measures nothing are left out.
+- A pin is called as FuelTech's harness calls it, colour and number ("Gray 1", "Branco 3"), with a dot of the wire's
+  colour; what it does is said in FT Manager's own words, cut where too long, whole in its tip.
+- Every row keeps its height and its columns: a lamp for an output's pin (hollow off, filled on, a warning mark for
+  a fault), a voltage and a reading for an input (the reading only where the ECU sends that channel; nothing where
+  it does not). Numbers that change use tabular figures.
+- *Test* acts only while it is held, with the mouse or with Space or Enter: it turns orange and its output's lamp
+  goes on; letting go anywhere, Escape, another window or another view ends it. It never latches.
+- Nothing is switched on until *Test outputs* is on, and that asks first, in a sheet: what a test does, then what
+  to know of each kind of output this ECU has, with how long a hold of that kind lasts. The cautions are said
+  there once and in each output's tip, never as banners on the view.
+- One line under the head, of one height, says what counts right now: the output held, for how long and how long
+  it has left; what ended the last test; why nothing can be tested (the engine runs, the ECU is on USB power);
+  else what to do. The engine's state is said in the head, beside the switch.
+- A simulated ECU's engine is stopped and started from a button in the head, shown for a simulated ECU only.
+
 ## Autotune
 
 - The fuel table is the centre, drawn as the Tables view draws a table (headings, the engine's row and column,

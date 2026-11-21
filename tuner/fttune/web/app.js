@@ -10,6 +10,7 @@ import { wireTips } from './tips.js';
 import { wireDialogs } from './dialogs.js';
 import { wireDifferences } from './differences.js';
 import { openScope, wireScope } from './scope.js';
+import { closeIo, openIo, wireIo } from './io.js';
 import { drawSurface, surface } from './charts.js';
 import { afterEdit, sendEdit, wirePick } from './editing.js';
 import { menuAct, wireMenu } from './menu.js';
@@ -85,7 +86,7 @@ export function redraw() {
 
 export function route() {
   const [name, argument, focus] = window.location.hash.slice(1).split('/');
-  const views = ['tables', 'autotune', 'live', 'logs', 'scope', 'dash'];
+  const views = ['tables', 'autotune', 'live', 'logs', 'scope', 'io', 'dash'];
   app.view = name === 'page' || name === 'feature' ? 'tables' : views.includes(name) ? name : 'tables';
   for (const view of views) $(`view-${view}`).hidden = view !== app.view;
   document.body.dataset.view = app.view;                 // (the row of main values is left out where the page shows them itself)
@@ -121,6 +122,7 @@ export function route() {
   }
   if (app.view === 'logs') { openLogs(argument ? decodeURIComponent(argument) : null); openEcuLogs(); }
   if (app.view === 'scope') openScope();
+  if (app.view === 'io') openIo(); else closeIo();
 }
 
 export function themeChanged() {
@@ -318,6 +320,7 @@ export async function start() {
   wireDialogs();
   wireDifferences();
   wireScope();
+  wireIo();
   wireLive();
   wireMenu();
   wireSend();

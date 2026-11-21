@@ -151,6 +151,12 @@ taken. Run from the repository, the note says to `git pull`. A release is a tag 
 - **Scope**: the ECU's oscilloscope on its crank and cam inputs, moved about like a log. It reports teeth,
   gaps and rpm per turn. Live values pause during a capture. On a real ECU it needs `--allow-writes`, and the
   first capture must be taken with the engine stopped.
+- **Diagnostics**: every input and output the ECU has in use, as the ECU itself says them several times a second:
+  FT Manager's Diagnostic Panel. An input shows its wire (White 3), what it measures, the voltage on it, its
+  reading where the ECU sends that channel, and whether the ECU takes it for sound (a warning mark, with what is
+  wrong, where not). An output shows its wire (Blue, Gray, Yellow), what it does in FT Manager's words, whether
+  its pin is on, and a fault its driver reports. *Test* switches an output on to try its wiring: see
+  [Testing an output](#testing-an-output). With no ECU, it lists what the tune on show assigns.
 - **Dash**: full-screen gauges in six designs. Three are plain; three are drawn after the 1992–95 Civic, the
   S2000 and the air-cooled 911 (no badges). Keys: `1`–`6` choose the design, `F` goes full screen, ↑ ↓ move the
   shift point, Escape leaves. The rev scale comes from the main fuel table. It warns of nothing but the shift
@@ -353,6 +359,52 @@ outside a write, and never as part of a sending. For the first real one:
 - run **Rehearse** for the slot first, and check that the ECU's screen shows the same map in use as the page;
 - pick a slot whose contents you don't need, then restart with `--allow-writes` and send. Look at that map on
   the ECU's screen before selecting it.
+
+### Testing an output
+
+On the Diagnostics view, *Test* beside an output has the ECU switch it on, to try a new harness or to find a
+fault: a fan or a pump relay, a solenoid, an injector, a coil. It is FT Manager's own test (the lightning bolt
+of its outputs screen), asked the way FT Manager asks:
+
+- one request (command 513 on parameter 207: the output's number and 500, read here as milliseconds), sent again
+  every 240 ms for as long as the button is held, with the mouse or with Space. Nothing tells the ECU to stop: it
+  stops when the requests stop coming. So letting go, leaving the view, fttune stopping and the cable falling out
+  all end a test, within about half a second;
+- nothing is asked when the output has no function, when it drives the motor of an electronic wastegate (FT
+  Manager tests that with the wastegate's calibration), when the ECU is powered from USB alone, or when the
+  engine has been started. fttune also wants the engine speed to read 0, and leaves alone the coils of an ECU
+  that fires them through an FTSPARK (FT Manager tests those from another screen, which asks something else).
+
+How the ECU drives an output during a test is its firmware's doing. The request has no pulse width and no dwell
+in it and is the same for every kind of output, so nothing typed into fttune can hold a coil charged or an
+injector open: that danger of a test screen is not in fttune's hands. What the firmware does is known here only
+from FuelTech's own words: "The injectors will pulse when the test button is pressed" (its injectors' manual)
+and "Added ignition output test (5 pulses)" (the notes of FT Manager 3.10). Neither was measured.
+
+FT Manager's test asks nothing and has no limit. What fttune adds:
+
+- testing is off until a person switches it on (*Test outputs*), after a sheet that says what a test does and
+  what to know of each kind of output this ECU has: fuel pressure and injectors, a coil's heat and its spark, a
+  starter that turns the engine, nitrous with the bottle open, what holds the car. It goes off again after ten
+  minutes without a test, and when the ECU goes away;
+- one output at a time, and a hold ends by itself: after 5 s for an injector, a coil or the starter, 3 s for
+  nitrous, 10 s for what holds or moves the car, 30 s for pumps and 60 s for anything else. It then has to be
+  let go of and pressed again. These numbers are fttune's, not FuelTech's (`HOLD_S` in `fttune/pins.py`);
+- every test is written to the ECU's journal, with what the ECU said of the output meanwhile (its pin, its
+  fault, its test flag);
+- an agent reads the inputs and outputs (`inputs_outputs`) and has no tool to switch one on.
+
+Other tuning programs were read for this: TunerStudio with MegaSquirt, Speeduino, rusEFI, Link's PCLink,
+MaxxECU's MTune, ECUMaster's and Syvecs's. All refuse with the engine turning; injectors and coils are pulsed
+and not held on, and where an output can be held the manual warns hardest; about half have a test mode to switch
+on first; and their manuals warn of what the sheet warns of (fuel pressure while testing injectors, a coil left
+charging, things that start to move). None says what becomes of a test when the computer goes away: here that
+is the ECU's half second.
+
+A real ECU needs `--allow-writes` for a test, as for everything that has it do something. **No test has run on a
+real ECU.** For the first one, take an output that can do no harm (a fan, the shift light), press once, shortly,
+and watch the output: its line in the journal then says whether the ECU showed the pin on and raised its test
+flag.
 
 ## Reading the logs an ECU keeps
 
@@ -559,7 +611,8 @@ Motion, "How to select a turbo, part 2": W_a = HP × A/F × BSFC / 60, 10 to 11 
   screens group it, with what is in use and what is off), `list_features`, `read_feature`, `find_settings`
   (`fresh` re-reads the ECU), `live_values`, `sample_live`, `list_channels`, `watch_channels`, `list_logs`,
   `read_log` (with `cuts`, and the channels worked out from the log: `computed` and `about` say what each is),
-  `log_readings`, `list_ecu_logs`, `fetch_ecu_log`, `edit_status`.
+  `log_readings`, `list_ecu_logs`, `fetch_ecu_log`, `edit_status`, `inputs_outputs` (the ECU's inputs and outputs
+  as it says them: voltages, what is on, faults. No tool switches an output on).
 - **Auto-tune**: an [Autotune](#autotune) run through `autotune_status` (where it stands, its proposals, why it
   stopped), `autotune_start`, `autotune_configure`, `autotune_apply`, `autotune_put_back` (these need the agent
   switched on, like the change tools) and `autotune_stop` (stops any run, and never waits for a host's question).
@@ -662,12 +715,17 @@ working-memory write of any change, which has run; the rest only on the simulate
 own tune, and whether FT Manager itself opens such a file (fttune opens it again; nothing else was tried). What a log
 says the fuel table should hold was worked out over two logs read out of the FT550 (88 s and 161 s: 91 and 72 cells
 with its owner's settings) and applied to nothing on the car: the numbers are not checked against the engine.
+The Diagnostics view and the testing of an output have run on the simulated ECU alone: which layout of the
+real-time packet a real ECU sends, whether the inputs' voltages and the outputs' states read right, and everything
+a real ECU does with a test (see [Testing an output](#testing-an-output)).
 Nothing fttune showed has been compared with the ECU's own screen. Compare a few live values and one table with
 it before trusting anything.
 
 Where nothing more is known, fttune assumes, and these are the assumptions:
 
 - the simulated ECU's behaviour, where nothing says what a real one does;
+- that the 500 FT Manager sends with the test of an output is milliseconds, and that an ECU stops a test by itself
+  when no more is asked: FT Manager's code never asks it to stop, and holds a test by asking again every 240 ms;
 - how a FuelTech applies its closed-loop correction to a pulse (to all of it, or to the part above the dead time):
   Autotune's error rests on it. It is taken from FT Manager's help text on the dead time, not measured;
 - which scope channel is the crank input and which the cam;
@@ -711,6 +769,7 @@ fttune/nrbf.py, logfile.py      .NET binary format; FT Manager log files and the
 fttune/computed.py              channels worked out from a log's: FT Manager's math, the power estimate, formulas
 fttune/logtune.py               a log laid over its tune: the engine's place on a table, what it says of the fuel table
 fttune/scope.py                 the ECU's oscilloscope
+fttune/pins.py                  the ECU's inputs and outputs as it says them, and the testing of an output
 fttune/agent.py, mcp_server.py  the agent tools
 fttune/prefs.py                 preferences (prefs.json)
 fttune/app.py, tray.py          the app: fttune with an icon in the tray, and its menu
@@ -727,7 +786,7 @@ journal/, backups/, logs/, notes/, offline/   written while running, per ECU (no
 The page's modules: `app.js` (start, routing, the live loop), `core.js`, `i18n.js`, `connection.js`,
 `tables.js`, `pages.js`, `editing.js`, `charts.js`, `dialogs.js`, `differences.js` (what sets the tune on show apart
 from the ECU's, and writing it), `menu.js`, `sending.js`, `live.js`,
-`autotune.js`, `logs.js`, `tune-panel.js` (the tune beside a log), `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
+`autotune.js`, `logs.js`, `tune-panel.js` (the tune beside a log), `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `io.js` (the inputs and outputs, and an output held on), `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
 `tips.js`, and for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on
 two layers, the static one behind the moving one, so a frame redraws only needles and digits.
 
