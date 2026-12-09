@@ -301,12 +301,9 @@
 "Front wheel speed": "Velocidade da roda dianteira",
 "FT Manager does not let this be changed with the tune as it is.": "O FT Manager não deixa alterar isto com o mapa como está.",
 "FT Manager does not show this for this tune.": "O FT Manager não mostra isto para este mapa.",
-"FT Manager has no help text for this.": "O FT Manager não tem texto de ajuda para isto.",
 "FT Manager sets several settings from this field; it is shown, not changed from here.": "O FT Manager define várias configurações a partir deste campo; ele é exibido, não alterado daqui.",
 "FT Manager would also change: {what}.": "O FT Manager também alteraria: {what}.",
-"FT Manager's own help text": "Ajuda do próprio FT Manager",
 "FT Manager’s own display list leaves this value out": "A lista de exibição do próprio FT Manager não traz este valor",
-"FT Manager’s own help text": "Texto de ajuda do próprio FT Manager",
 "FTSpark": "FTSpark",
 "fttune cannot see the engine speed right now, so it cannot tell that the engine is stopped.": "O fttune não consegue ver a rotação do motor agora, então não pode saber se o motor está desligado.",
 "fttune is not running": "fttune não está rodando",
@@ -318,7 +315,6 @@
 "Fuel pressure": "Pressão de combustível",
 "Fuel table mode": "Modo da tabela de injeção",
 "FuelTech’s code is making a log file of {name}…": "O código da FuelTech está gerando um arquivo de log de {name}…",
-"FuelTech’s own words, copied as they are and not checked. They are known to be wrong in places.": "Texto da própria FuelTech, copiado como está e sem conferir. Sabe-se que tem erros em alguns pontos.",
 "Full screen": "Tela cheia",
 "Functions": "Funções",
 "Gauges, to leave running full screen": "Mostradores, para deixar rodando em tela cheia",
@@ -699,7 +695,6 @@
 "Switch it on whenever an ECU is connected": "Ligá-lo sempre que houver uma ECU conectada",
 "Switches and states": "Chaves e estados",
 "System": "Sistema",
-"System is the language this computer is set to: {language}. FT Manager’s own names and help text come in the same language.": "Sistema é o idioma configurado neste computador: {language}. Os nomes e a ajuda do próprio FT Manager vêm no mesmo idioma.",
 "table": "tabela",
 "table %s": "tabela %s",
 "table %s: %d bytes received, %d needed for %d rows of %d": "tabela %s: %d bytes recebidos, são necessários %d para %d linhas de %d",
@@ -1629,5 +1624,8 @@
 "Test outputs": "Testar saídas",
 "The ECU’s inputs and outputs as it sees them, and an output switched on to try its wiring": "As entradas e saídas como a ECU as vê, e o teste de uma saída para conferir o chicote",
 "Diagnostics": "Diagnóstico",
-"test tests testing outputs inputs injectors coils fans pumps relays solenoids harness wiring pins wires voltages diagnostic panel": "teste testes testar saídas entradas bicos injetores bobinas eletroventilador ventoinhas bombas relés solenoides chicote fiação pinos fios tensões voltagem painel de diagnóstico"
+"test tests testing outputs inputs injectors coils fans pumps relays solenoids harness wiring pins wires voltages diagnostic panel": "teste testes testar saídas entradas bicos injetores bobinas eletroventilador ventoinhas bombas relés solenoides chicote fiação pinos fios tensões voltagem painel de diagnóstico",
+"Help": "Ajuda",
+"There is no help for this yet.": "Ainda não há ajuda para isto.",
+"System is the language this computer is set to: {language}. FT Manager’s names and the help come in the same language.": "Sistema é o idioma configurado neste computador: {language}. Os nomes do FT Manager e a ajuda vêm no mesmo idioma."
 }

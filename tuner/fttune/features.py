@@ -191,7 +191,7 @@ def bundles(compat, tune=None):
         state = feature(tune, entry["key"]) if tune is not None and entry["key"] else None
         entry["on"] = None if state is None else state["on"]
         entry["settings"] = tune is not None and (entry["key"] in SWITCHES or entry["key"] in SETTINGS_OF)
-        entry["help"] = bool(entry["key"]) and catalog.fueltech_help(entry["key"]) is not None
+        entry["help"] = bool(entry["key"]) and catalog.help_text(entry["key"]) is not None
     # menu by menu as FT Manager orders them; within a menu by name, what is switched off last
     return sorted(found.values(), key=lambda entry: (order.get(entry["group"], len(order)), entry["on"] is False,
                                                      entry["name"]))

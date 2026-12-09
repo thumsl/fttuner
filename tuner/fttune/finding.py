@@ -4,7 +4,7 @@ A thing is found when every word asked for is in it, and how well it fits is whe
 name counts most (a word whole, then the start of a word, then inside one), then in FT Manager's own names for it
 ("nodeInjFastDecayPulse", "Config/FastInjDeltaMaxTps_0", "TPSIndex": whole, by the words they are made of, or by
 a piece of them), then in where it is (its page, its block, the heading over it), then in what it holds (a page's
-settings and tables, a table's axes), and least in FT Manager's help text. One of FT Manager's names asked for
+settings and tables, a table's axes), and least in the help text. One of FT Manager's names asked for
 whole puts what has it first. A word found nowhere is taken for a slip of the keyboard: what has a word one letter
 from it (two, for a long word) is found in its place, and counts less.
 
@@ -90,7 +90,7 @@ class Thing:
 
     It is found by its title and ``names`` (both shown in its title), ``parts`` (the names of what a page puts
     together), ``keys`` (FT Manager's names for it), ``place`` (where it is), ``has`` (what is on it) and ``text``
-    (FT Manager's help). ``aside`` holds texts of these kinds, {NAME...: [texts]}, that it is found by only when
+    (the help). ``aside`` holds texts of these kinds, {NAME...: [texts]}, that it is found by only when
     what is off is found too. ``hidden``: it is found only then, but not marked off. ``page`` is the page a setting
     or a table is on. ``worth`` is added to what it scores (less for a live value FT Manager does not show)."""
 
@@ -276,7 +276,7 @@ def _score(thing, asked, whole, slips, off_too):
 
 def _told(thing, how, asked):
     """A thing's line of context, and what it was found by where that is not its name or where it is: a piece of
-    FT Manager's help (where the words asked for are together, if they are), what is on a page, or FT Manager's
+    the help (where the words asked for are together, if they are), what is on a page, or FT Manager's
     name for it."""
     detail = thing.result["detail"]
     for field, texts, _, word in how:

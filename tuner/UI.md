@@ -14,8 +14,8 @@ A change to the page keeps all of them.
 
 ## Quiet
 
-- Marks are quiet: an edited cell marks its number, not its box; tags ("off", "extra") are small. FT Manager's
-  help sits folded at the bottom, because it is often wrong.
+- Marks are quiet: an edited cell marks its number, not its box; tags ("off", "extra") are small. The help
+  sits folded at the bottom.
 - Text sits in the middle of its box: a label in a button, a placeholder in a field, the state in its pill. The
   page has its own face (Inter, `web/fonts/`), the same on every system, since a system's own can set capitals
   high (Linux's Nimbus Sans); what is drawn on a canvas uses it too (`FONT` in `core.js`).
@@ -39,8 +39,8 @@ A change to the page keeps all of them.
 - Pages stay short: a table over 100 cells keeps its own entry unless it is the page's only table; a feature
   with more than six small tables in use keeps them as entries; a page of ours holds at most 40 fields and six
   tables in use, or its parts are listed apart again. The main tables are always alone.
-- Search finds a page by the words of everything on it: its parts' and tables' names, its settings, FT
-  Manager's help for each part. A table on a page is found as itself and opens the page at it.
+- Search finds a page by the words of everything on it: its parts' and tables' names, its settings, the help
+  for each part. A table on a page is found as itself and opens the page at it.
 - Anything can be searched for: names, FT Manager's own names (InjFastDecayPulse, a setting's path, a
   channel's key), where things are, the views and the menu. The best dozen come first, a few of each kind;
   "Show all" adds the rest below without moving them. A word in a name counts more than one in the help.

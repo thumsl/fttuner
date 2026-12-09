@@ -269,21 +269,21 @@ class BundlesTest(unittest.TestCase):
         self.assertEqual(catalog.group_order()[:4], ["Injection", "Ignition", "Other Functions", "Drag Race Features"])
 
 
-class FuelTechHelpTest(unittest.TestCase):
-    """FT Manager's own help page for a feature, kept as plain text."""
+class HelpTest(unittest.TestCase):
+    """fttune's help for a feature of FT Manager's menu, kept as plain text."""
 
-    def test_feature_has_ft_managers_help_text(self):
-        text = catalog.fueltech_help("SEC_ITEM_ADJCMP_TRACTIONCTRL")
-        self.assertTrue(text.startswith("Active Traction Control"))
-        self.assertIn("wheel speed difference", text)
+    def test_feature_has_help_text(self):
+        text = catalog.help_text("SEC_ITEM_ADJCMP_TRACTIONCTRL")
+        self.assertTrue(text.startswith("Active traction control"))
+        self.assertIn("slip", text)
         self.assertNotIn("<", text)
 
     def test_feature_without_a_help_page_has_none(self):
-        self.assertIsNone(catalog.fueltech_help("SEC_ITEM_NO_SUCH_THING"))
+        self.assertIsNone(catalog.help_text("SEC_ITEM_NO_SUCH_THING"))
 
     def test_most_features_with_tables_have_one(self):
         bundles = {kind.bundle for kind in catalog.tables(catalog.NEWEST).values() if kind.bundle}
-        with_help = [bundle for bundle in bundles if catalog.fueltech_help(bundle)]
+        with_help = [bundle for bundle in bundles if catalog.help_text(bundle)]
         self.assertGreater(len(with_help), len(bundles) * 0.6)
 
 

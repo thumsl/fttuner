@@ -84,12 +84,12 @@ taken. Run from the repository, the note says to `git pull`. A release is a tag 
   options**. In the preferences, what is off can be listed (greyed, tagged "off") and allowed to change.
 - **A settings page** follows FT Manager's own screen: its blocks, labels and units. Switches, number boxes
   (Enter or leaving the box sends the value), and button rows for choices. A field FT Manager would not allow
-  with the tune as it is gets greyed out, and says what it waits for. FT Manager's help text is folded at the
-  bottom. It is FuelTech's wording, not checked. The page's tables are drawn under the blocks. One of them is
+  with the tune as it is gets greyed out, and says what it waits for. Its help is folded at the bottom: fttune's
+  own, written from what FT Manager's program and screens show. The page's tables are drawn under the blocks. One of them is
   the table being worked on (a thin ring), and a press on another selects it without changing anything.
 - **Search** (⌘K or Ctrl+K, or /): pages, tables, settings, live values, logs, views and the menu. It searches
   names, FT Manager's internal names (`nodeInjFastDecayPulse`, `Config/FastInjDeltaMaxTps_0`, a channel's key),
-  where things are, and FT Manager's help texts. Name matches rank highest and help-text matches lowest, and
+  where things are, and the help texts. Name matches rank highest and help-text matches lowest, and
   typos are tolerated. The best dozen come first, with "Show all" for the rest.
 - **Languages**: English, Spanish and Brazilian Portuguese, following the computer's language unless the
   preferences choose one. FT Manager's own words use FT Manager's translations. Ours are in `fttune/web/lang/`

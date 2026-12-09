@@ -200,7 +200,7 @@ export async function start() {
     if (!note.open || box.innerHTML) return;
     try {
       const page = await api(`/api/page?entry=${encodeURIComponent(note.dataset.item)}`);
-      box.innerHTML = page.help ? helpHtml(page.help) : `<p>${t('FT Manager has no help text for this.')}</p>`;
+      box.innerHTML = page.help ? helpHtml(page.help) : `<p>${t('There is no help for this yet.')}</p>`;
     } catch { box.innerHTML = `<p>${t('The help text could not be fetched.')}</p>`; }
   });
   for (const handle of document.querySelectorAll('.resizer')) {

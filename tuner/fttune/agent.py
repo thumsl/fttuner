@@ -123,12 +123,12 @@ class App:
         return {"count": len(tables), "tables": tables}
 
     def search(self, query):
-        """Find anything to do with some words, the best first: pages (FT Manager's help text for them is searched
+        """Find anything to do with some words, the best first: pages (the help text for them is searched
         too), tables, settings of the tune, live values and log files.
 
         Every word has to be found. A word counts most in a thing's name, then in FT Manager's own names for it
         (a page's key such as "nodeInjFastDecayPulse", a setting's path, a table's or a channel's key: whole, by
-        the words they are made of, or by a piece of one), then in where it is, then in FT Manager's help text. A
+        the words they are made of, or by a piece of one), then in where it is, then in the help text. A
         word found nowhere is taken for a slip of the keyboard. "extra" finds live values FT Manager's own display
         list leaves out. What is not in use in the tune as it is (FT Manager would not show it) is left out,
         unless the person chose to have it listed in fttune's preferences: ``off`` counts what was left out so.

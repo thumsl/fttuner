@@ -81,7 +81,7 @@ AXIS_CHANNELS = {37: RPM, 17: MAP, 49: TPS}
 # gives the table's grid 1.0 for the row and RealTimeValues.GetValueFromMeasure(InSensor.MeasureTypeEnum.X) for the
 # column. Read there by hand, case by case (the entry's name, the measure's number). An entry it has no case for
 # (the coil's dwell by voltage, the post-start enrichment, the idle's tables by temperature) is not here, whatever
-# its name or FT Manager's help may say, and nothing is made of it.
+# its name may say, and nothing is made of it.
 ENTRY_CHANNELS = {
     "nodeInjEngineTemp": ENGINE_TEMP, "nodeIgnAuxEngineTemp": ENGINE_TEMP,      # the compensations by engine temperature
     "nodeInjEngineStart": ENGINE_TEMP, "nodeIgnStatupTemp": ENGINE_TEMP,        # the engine's start: fuel, timing
@@ -352,13 +352,10 @@ def event_name(number):
     return tr(name) if name else tr("Event %d") % int(number)
 
 
-def fueltech_help(item):
-    """FT Manager's own help page for a feature of its menu, as plain text, in the language of the request (FT Manager
-    has every page in English, Spanish and Portuguese; the English one where the other was not made here); None if
-    it has none.
-
-    FuelTech's words, unchecked: show them as such.
-    """
+def help_text(item):
+    """fttune's help for a feature of FT Manager's menu, as plain text, in the language of the request (the English
+    one where the other is missing); None if it has none. Written for fttune, in its own words, from what FT
+    Manager's program and its screens show."""
     found = None
     if lang() != "en" and os.path.exists(os.path.join(DATA, "help_%s.json" % lang())):
         found = _load("help_%s.json" % lang())["features"].get(item)

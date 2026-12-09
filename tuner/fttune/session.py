@@ -2657,7 +2657,7 @@ class Session:
                 "why": None if use is None else use["why"]}
 
     def search(self, query, limit=finding.LIMIT, logs=(), here=()):
-        """Everything that has to do with some words, the best first (see finding): pages (FT Manager's help text
+        """Everything that has to do with some words, the best first (see finding): pages (the help text
         for them included), tables, settings of the tune, live values, and the log files named in ``logs``.
         {"results": [{"kind", "title", "detail", "go", "off", "score"}], "more": how many more were found than
         told, "off": how many were found among what is not in use, and left out}. What is not in use is found
@@ -2704,7 +2704,7 @@ class Session:
 
             def page_of(entry, heading, above, where, off):
                 # a page is found by everything on it: the names of what it puts together, its tables, its
-                # settings and FT Manager's help for it. Of a page of ours that is in use, what of it is off is
+                # settings and the help for it. Of a page of ours that is in use, what of it is off is
                 # found only when what is off is found too.
                 go = "#page/" + entry["id"]
                 page = view.page(entry["id"], self._table_state)
@@ -2718,7 +2718,7 @@ class Session:
                             finding.KEY: [part["id"] for part in of if not part["id"].startswith(screens.OURS)],
                             finding.HAS: [table["name"] for table in tables] +
                                          [label for part in of for label in _labels_of(part["blocks"])],
-                            finding.TEXT: [catalog.fueltech_help(items.get(part["id"])) for part in of] +
+                            finding.TEXT: [catalog.help_text(items.get(part["id"])) for part in of] +
                                           [note for part in of for note in _notes_of(part["blocks"])]}
                 tables = entry.get("tables", [])
                 mine = found_by(used, [table for table in tables if off or not table["off"]])
@@ -2767,7 +2767,7 @@ class Session:
 
     def page(self, entry):
         """One entry of the list as a page: its blocks of settings with their values, and its tables (see
-        screens.View.page), with FT Manager's own help text for it. None if it has no page."""
+        screens.View.page), with the help for it. None if it has no page."""
         with self._lock:
             if self._shown_compat() is None:
                 return None
@@ -2776,7 +2776,7 @@ class Session:
             if page is None:
                 return None
             for part in page.get("parts") or [page]:
-                part["help"] = catalog.fueltech_help(view.found["items"].get(part["id"])) if view.found["items"].get(part["id"]) else None
+                part["help"] = catalog.help_text(view.found["items"].get(part["id"])) if view.found["items"].get(part["id"]) else None
             return page
 
     def feature(self, item):
@@ -2792,7 +2792,7 @@ class Session:
                     "switches": [] if state is None else state["settings"],
                     "settings": features.settings(tune, item) if tune is not None else [],
                     "settings_known": tune is not None,
-                    "help": catalog.fueltech_help(item),
+                    "help": catalog.help_text(item),
                     "tables": [self._listed(k, tune) for k in kinds]}
 
     def _tables_read(self, unit, slot, answers, cache):

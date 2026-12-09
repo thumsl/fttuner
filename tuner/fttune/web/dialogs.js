@@ -136,7 +136,7 @@ function paintPrefs() {
   showSheet('prefs', t('Preferences'),
     `<p class="sheet-lead">${t('Kept by fttune on this computer, also over a restart.')}</p>
      <h3>${t('Language')}</h3>
-     <div class="pref"><span><b>${t('Language of the page')}</b><small>${esc(t('System is the language this computer is set to: {language}. FT Manager’s own names and help text come in the same language.', { language: (LANGUAGES.find(([code]) => code === systemLanguage()) || LANGUAGES[0])[1] }))}</small></span>${languages(chosen.language || 'auto')}</div>
+     <div class="pref"><span><b>${t('Language of the page')}</b><small>${esc(t('System is the language this computer is set to: {language}. FT Manager’s names and the help come in the same language.', { language: (LANGUAGES.find(([code]) => code === systemLanguage()) || LANGUAGES[0])[1] }))}</small></span>${languages(chosen.language || 'auto')}</div>
      <h3>${t('What is off')}</h3>
      ${tick('show_off', t('List and find what is not in use'), t('Tables and pages FT Manager would not show for the tune as it is are left out of the list and of the search. With this they are there, marked “off”.'))}
      ${tick('edit_off', t('Change what is off'), t('Let tables and settings that are not in use be changed all the same, by you or by an agent. It changes nothing the engine does until they are switched on.'))}

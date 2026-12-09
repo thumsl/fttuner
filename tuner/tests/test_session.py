@@ -147,7 +147,7 @@ class FeaturesOfTheTuneTest(unittest.TestCase):
                        "path": "Config/TractionCtrlFlags/Enabled",
                        "label": "Active traction control enabled"}, page["settings"])
         self.assertEqual(page["tables"][0]["in_use"], False)
-        self.assertTrue(page["help"].startswith("Active Traction Control"))
+        self.assertTrue(page["help"].startswith("Active traction control"))
 
     def test_search_finds_features_tables_settings_and_live_values_by_a_word(self):
         found = self.session.search("idle")["results"]
@@ -155,13 +155,13 @@ class FeaturesOfTheTuneTest(unittest.TestCase):
         self.assertEqual((found[0]["kind"], found[0]["title"], found[0]["go"]),
                          ("page", "Idle actuator", "#page/nodeConfigIdleActuator"))
 
-    def test_search_looks_inside_ft_managers_help_texts(self):
+    def test_search_looks_inside_the_help_texts(self):
         # the page it is about is switched off in this tune: found once a person chose to find what is off
-        self.assertNotIn("Active traction control", [r["title"] for r in self.session.search("wheel speed difference")["results"]])
+        self.assertNotIn("Active traction control", [r["title"] for r in self.session.search("takes power away")["results"]])
         self.session.set_prefs({"show_off": True})
-        found = self.session.search("wheel speed difference")["results"]
+        found = self.session.search("takes power away")["results"]
         self.assertEqual((found[0]["kind"], found[0]["title"], found[0]["off"]), ("page", "Active traction control", True))
-        self.assertIn("wheel speed difference", found[0]["detail"])
+        self.assertIn("takes power away", found[0]["detail"])
 
     def test_search_for_extra_finds_values_ft_manager_does_not_show(self):
         found = self.session.search("extra cpu")["results"]

@@ -117,10 +117,9 @@ export function buildTableList() {
   $('table-list').innerHTML = html;
 }
 
-/** FT Manager's help page for a feature: FuelTech's words, shown as such. */
+/** The help for a feature, one paragraph a line. */
 export function helpHtml(text) {
-  return `<p class="caution">${t('FuelTech’s own words, copied as they are and not checked. They are known to be wrong in places.')}</p>` +
-    text.split('\n').map((line) => `<p>${esc(line)}</p>`).join('');
+  return text.split('\n').map((line) => `<p>${esc(line)}</p>`).join('');
 }
 
 export function markCurrentTable() {

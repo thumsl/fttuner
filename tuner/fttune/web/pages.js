@@ -358,9 +358,9 @@ export function renderPage(keepPlace = false, focus = null) {
   // said once, at the foot, so that it comes between no tables
   if (left) html += `<p class="hint">${left === 1 ? t('{count} table of this page is not in use with the tune as it is, and left out.', { count: left })
     : t('{count} tables of this page are not in use with the tune as it is, and left out.', { count: left })}</p>`;
-  // FT Manager's help, for each of its entries on the page
+  // the help, for each of its entries on the page
   for (const part of parts.filter((one) => one.help)) {
-    html += `<details class="ft-help"><summary>${t('FT Manager’s own help text')}${page.parts ? `: ${esc(part.name)}` : ''}</summary><div>${helpHtml(part.help)}</div></details>`;
+    html += `<details class="ft-help"><summary>${t('Help')}${page.parts ? `: ${esc(part.name)}` : ''}</summary><div>${helpHtml(part.help)}</div></details>`;
   }
   box.innerHTML = html;
   box.hidden = false;
