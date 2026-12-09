@@ -3,8 +3,9 @@
 A tune's settings (everything outside its tables) are kept in some thirty blocks of bytes, one parameter each,
 as flat records: numbers of fixed width and scale, bits, named choices as numbers, texts of fixed length, and
 two lists with a count. Where each setting goes and what a value becomes is not written here: it is data,
-data/layout_<format>.json, which tools/gen_layout.py makes by asking FuelTech's own converters (Converter_126
-to Converter_189 of FT Manager) what they do with each setting, and checks against them. This module only
+data/layout_<format>.json, which a generator kept in a private lab, out of this repository, makes by asking
+FuelTech's own converters (Converter_126 to Converter_189 of FT Manager) what they do with each setting, and checks
+against them. This module only
 follows that data. Tables are fttune/tables.py's.
 
 What is done here is the converter and nothing else: what FT Manager does to a tune before it sends it and

@@ -197,7 +197,7 @@ class Logbook:
             if self.busy():
                 raise LogError(tr("Logs are being read out of the ECU already."))
             try:
-                logdecode._channel_defaults()   # made here from FT Manager (tools/gen_logdecode.py): better said now than
+                logdecode._channel_defaults()   # (data/log_channels.json, from FT Manager): better said now than
             except ValueError as exc:           # after the log has been read out
                 raise LogError(later(lambda detail=reason(exc): tr("A log cannot be made into a file here: %s.")
                                      % said(detail).rstrip(".")))

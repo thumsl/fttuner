@@ -2,9 +2,10 @@
 
     python3 -I tuner/packaging/check_data.py         (exits 1 and says what is missing)
 
-The files are made from FT Manager by tools/gen_*.py (docs/INSTALL.md, "FT Manager's data, made once"). Each map
-format's layout must have passed its checks against FuelTech's converter (its "checked"), as fttune reads and
-writes an ECU's settings only with such a layout.
+The files are made from FT Manager by generators kept in a private lab, out of this repository, and committed here;
+demo.ftm is the tune the simulated ECU holds when --demo is given no map. Each map format's layout must have passed
+its checks against FuelTech's converter (its "checked"), as fttune reads and writes an ECU's settings only with such
+a layout.
 """
 import json
 import os

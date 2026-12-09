@@ -14,10 +14,11 @@ channels of their own (Layout.flags). FT Manager then works out some channels fr
 channels in its order (its group, then its place in the group), sets the zero of time at the last launch (the
 moment the two-step was last let go of: _zero), and shows each channel as the tune's list of datalogger channels
 says, or as FT Manager's own table of channels says where the tune's list leaves it out (data/log_channels.json, made
-by tools/gen_logdecode.py; _display).
+from FT Manager by a generator kept in a private lab, out of this repository; _display).
 
 Map formats before 134 lay the samples out another way (FT Manager's converters for 126 to 133): those logs are
-refused here, with the reason, rather than read wrongly. Checked against FuelTech's own code: tests/test_logdecode.py.
+refused here, with the reason, rather than read wrongly. Checked against FuelTech's own code in a private lab, out of
+this repository.
 """
 import array
 import datetime
@@ -257,8 +258,8 @@ def _scaling(number, compat, tune):
 
 def _scaled(raw, scaling):
     by, times, floor = scaling
-    # FT Manager reads these as unsigned: a negative word becomes 0 there, which is what the .NET the harness runs on
-    # gives; what FT Manager on Windows gives there is not known (an older .NET may wrap it to 65536 less than it)
+    # FT Manager reads these as unsigned: a negative word becomes 0 there, which is what FuelTech's code gave where it was
+    # run to check this; what FT Manager on Windows gives there is not known (an older .NET may wrap it to 65536 less than it)
     if floor:
         if by != 1.0:
             return [0.0 if word < 0 else word / by for word in raw]
@@ -468,9 +469,8 @@ def _channel_defaults():
             with open(path) as fh:
                 data = json.load(fh)
         except OSError:
-            raise ValueError(later(lambda: tr("fttune/data/log_channels.json is missing: make it with "
-                                              "tools/gen_logdecode.py (it needs FT Manager unpacked here, dotnet and the "
-                                              "harness)")))
+            raise ValueError(later(lambda: tr("fttune/data/log_channels.json is missing: this copy of fttune is not "
+                                              "whole")))
         _defaults = {"map_word": data["map_word"], "runs": data["runs"],
                      "products": {int(number): name for number, name in data["products"].items()},
                      "variations": {int(number): name for number, name in data["variations"].items()},

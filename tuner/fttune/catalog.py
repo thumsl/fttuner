@@ -1,10 +1,10 @@
 """What a FuelTech unit can tell us: its live channels and the tables of a map.
 
-The lists are generated from what FT Manager 5.72 ships (tools/gen_*.py write the files in
-data/): channels and their scaling, tables and their scaling, the names FT Manager shows, and
-how its menu groups the parameters of a tune. This module adds what FuelTech's files do not
-carry in a usable form: units, which live channels run along the axes of the main tables,
-and a home for the few tables FT Manager's own list leaves out.
+The lists are generated from what FT Manager 5.72 ships, by generators kept in a private lab, out of this
+repository, which write the files in data/: channels and their scaling, tables and their scaling, the names FT
+Manager shows, and how its menu groups the parameters of a tune. This module adds what FuelTech's files do not
+carry in a usable form: units, which live channels run along the axes of the main tables, and a home for the few
+tables FT Manager's own list leaves out.
 """
 import json
 import os
@@ -92,8 +92,8 @@ ENTRY_CHANNELS = {
 
 # Units of the tables FT Manager's main table view never shows: parameter number -> (row unit, column unit, value
 # unit). FT Manager keeps no list of these; each of its screens labels its own table, in the fields or the small grid
-# it shows it in. Each entry says where on that screen it was read (the controls' own properties, as
-# tools/gen_screens.py unpacks them, and the screen's code). Where a thing is a number without a unit (a stage, a
+# it shows it in. Each entry says where on that screen it was read (the controls' own properties, as the generator of
+# data/screens.json unpacks them, and the screen's code). Where a thing is a number without a unit (a stage, a
 # colour code, a gain) the unit stays empty and _TABLE_NAMES says what it is.
 _TABLE_UNITS = {
     # "Acceleration fuel enrichment and decay" shows each as four fields, "Inj. time [ms] for [RPM]". It shows no
@@ -152,7 +152,7 @@ _TABLE_NAMES = {
     618: ("Limit (1 least, 2 most)", "Time", "Correction"),
     481: ("Stage", "RPM", "Fuel injection time"), 489: ("Stage", "RPM", "Timing"), 1165: ("Timer", "RPM", "Timing"),
     # their two rows, by the fields "Pro-Nitrous Timers and Delays" loads them into (txtStageON/OFF, txtInjSustain/Ramp,
-    # txtIgnSustain/Ramp; tools/ui_look.py shows it); the RPM window's by what they hold (8000 and 2500)
+    # txtIgnSustain/Ramp, as the screen's own code shows); the RPM window's by what they hold (8000 and 2500)
     490: ("1 on, 2 off", "Stage", "Time"), 560: ("1 sustain, 2 ramp", "Stage", "Time"), 561: ("1 sustain, 2 ramp", "Stage", "Time"),
     509: ("1 upper, 2 lower", "Stage", "RPM"),
     783: ("", "LED", "Colour code"), 784: ("Gear", "LED", "RPM"),

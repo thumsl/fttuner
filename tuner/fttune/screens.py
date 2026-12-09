@@ -1,9 +1,9 @@
 """FT Manager's own screens, menu and rules, applied to the tune on show.
 
-data/screens.json (made by tools/gen_screens.py out of FT Manager itself) holds FT Manager's menu, the
-screen each entry opens with its blocks and fields, which setting each field shows, FT Manager's rules
-for when a field can be used and when an entry is shown at all, and what the rows, columns and cells
-of each table are. Here those rules are worked out for one tune:
+data/screens.json (made out of FT Manager itself by a generator kept in a private lab, out of this repository)
+holds FT Manager's menu, the screen each entry opens with its blocks and fields, which setting each field shows,
+FT Manager's rules for when a field can be used and when an entry is shown at all, and what the rows, columns and
+cells of each table are. Here those rules are worked out for one tune:
 
   - what is listed, under headings of our own (FT Manager's "Other Functions" holds fifty things);
   - which entries, pages and tables are in use: an entry FT Manager would not show for this tune is
@@ -131,7 +131,7 @@ def _in_number_order(things):
 
 
 def data():
-    """What tools/gen_screens.py read out of FT Manager; None if that file was never made on this computer."""
+    """What was read out of FT Manager into data/screens.json; None if that file is not on this computer."""
     if "screens" not in _files:
         path = os.path.join(catalog.DATA, "screens.json")
         found = None
@@ -156,7 +156,7 @@ def data():
                     if "&&" in (control.get("text") or ""):
                         control["text"] = control["text"].replace("&&", "&")
             found["heading"] = {name: heading for heading, names in PLACED.items() for name in names}
-            # Which table an entry shows. FT Manager's own function for it (read by tools/gen_table_names.py) says it
+            # Which table an entry shows. FT Manager's own function for it (data/table_names.json) says it
             # exactly; for the entries that function does not know, the first table the main window reads for them.
             places_of = {number: entry["path"] for number, entry in catalog._load("tables.json")["tables"].items()}
             shows = {}

@@ -1216,17 +1216,18 @@ _STARTED = {}               # the tables FT Manager starts from, read once (data
 
 
 def _started(name):
-    """One of the tables FT Manager starts from where a conversion makes a table anew, as tools/gen_tidy.py had
-    FuelTech's own loader make it: its entries, each the fields of one in order as (name, text). NotCovered where
-    that data is not on this computer."""
+    """One of the tables FT Manager starts from where a conversion makes a table anew, as FuelTech's own loader made it
+    for a generator kept in a private lab, out of this repository (data/tidy.json): its entries, each the fields of one
+    in order as (name, text). NotCovered where that data is not on this computer."""
     if not _STARTED:
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "tidy.json")
         try:
             with open(path) as fh:
                 _STARTED.update(json.load(fh)["tables"])
         except (OSError, ValueError, KeyError):
-            raise NotCovered(later(lambda: tr("FT Manager's starting tables are not on this computer (tools/gen_tidy.py "
-                                              "makes them), so the tune of an ECU of this map format is not read")))
+            raise NotCovered(later(lambda: tr("FT Manager's starting tables are not on this computer (fttune/data/"
+                                              "tidy.json is missing), so the tune of an ECU of this map format is not "
+                                              "read")))
     return [[tuple(field) for field in entry] for entry in _STARTED[name]]
 
 

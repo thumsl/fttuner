@@ -2579,7 +2579,7 @@ class Session:
                 "source": self.source, "connected": self.connected, "problem": said(self.problem),
                 "unit": None, "map": None,
                 "tables": [self._listed(k, tune) for k in ordered],
-                # (None where what tools/gen_screens.py reads out of FT Manager was never made on this computer:
+                # (None where data/screens.json, read out of FT Manager, is not on this computer:
                 # the page then lists the tables alone)
                 "menu": self._view().menu(self._table_state) if compat is not None and screens.data() is not None else None,
                 "prefs": dict(self.prefs.values), "page": PAGE,

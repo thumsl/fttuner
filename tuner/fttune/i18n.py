@@ -1,9 +1,9 @@
 """The language the page is shown in: English, Spanish or Brazilian Portuguese.
 
 Everything here is written in English, and an English text is its own key. Its Spanish and Portuguese are
-in two places: FT Manager's own words (data/texts.json, made from its program by tools/gen_texts.py) and
-this project's words (web/lang/es.json and pt.json, written here; the page reads the same files). This
-project's word counts over FT Manager's where both have one.
+in two places: FT Manager's own words (data/texts.json, made from its program by a generator kept in a private
+lab, out of this repository) and this project's words (web/lang/es.json and pt.json, written here; the page reads
+the same files). This project's word counts over FT Manager's where both have one.
 
 A request from the page says which language it is shown in (the X-Language header); the server takes that
 over for the request with ``use``. Everything else (the agent tools, curl, a background thread) is answered
