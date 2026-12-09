@@ -20,10 +20,10 @@ except ImportError:                                                 # the plain 
 from fttune.logfile import Shelf
 from fttune.server import serve
 from fttune.session import Session
+from tests import current
 
 TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAMPLE = os.path.join(os.path.dirname(TUNER), "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS",
-                      "Import Drag Race", "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE = current.SAMPLE
 ECU_LOGS = ["list_ecu_logs", "fetch_ecu_log"]       # the ECU's own logs: listing them reads, reading one out asks the ECU
 READING = ["status", "list_tables", "search", "list_features", "read_feature", "list_pages", "read_page", "find_settings", "read_table", "live_values", "sample_live",
            "live_on_table", "list_channels",
@@ -32,7 +32,6 @@ CHANGING = ["change_table", "change_setting", "undo_change", "put_back_changes",
             "autotune_put_back"]
 AUTOTUNE = ["autotune_status", "autotune_start", "autotune_stop", "autotune_configure", "autotune_apply",
             "autotune_put_back"]
-LOGS = os.path.join(os.path.dirname(TUNER), "installer-payload", "C:", "Fueltech", "Samples")
 
 
 def text_of(result):
@@ -40,7 +39,6 @@ def text_of(result):
 
 
 @unittest.skipIf(Client is None, "the mcp package is not installed")
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class McpTest(unittest.TestCase):
     def setUp(self):
         from fttune import mcp_server
@@ -48,7 +46,7 @@ class McpTest(unittest.TestCase):
         self.addCleanup(logging.disable, logging.NOTSET)
         self.session = Session()
         self.session.open_demo(SAMPLE)
-        served = serve(self.session, port=0, shelf=Shelf(LOGS))
+        served = serve(self.session, port=0, shelf=Shelf(current.log_folder()))
         self.addCleanup(self.session.close)
         self.addCleanup(served.shutdown)
         self.url = "http://127.0.0.1:%d" % served.server_address[1]
@@ -133,13 +131,13 @@ class McpTest(unittest.TestCase):
 
     def test_log_can_be_laid_over_a_table_of_its_tune(self):
         logs = self.call("list_logs").structured_content["logs"]
-        turbo = next(entry["file"] for entry in logs if "single turbo" in entry["file"])
-        found = self.call("log_on_table", file=turbo, parameter=46, channel=231, start=0, end=5).structured_content
-        self.assertEqual((found["table"]["title"], found["readings"]), ("Main ignition table (by MAP)", 501))
+        drive = next(entry["file"] for entry in logs if entry["file"] == "demo drive 3.ftml")
+        found = self.call("log_on_table", file=drive, parameter=46, channel=231, start=0, end=5).structured_content
+        self.assertEqual((found["table"]["title"], found["readings"]), ("Main ignition table (by MAP)", 100))
         self.assertEqual(found["bounds"]["from"], "autotune")
-        every = self.call("log_on_table", file=turbo, parameter=46, channel=231, start=0, end=5, every=True).structured_content
+        every = self.call("log_on_table", file=drive, parameter=46, channel=231, start=0, end=5, every=True).structured_content
         self.assertEqual((every["bounds"]["from"], every["left_out"]), ("every", 0))
-        given = self.call("log_on_table", file=turbo, parameter=46, channel=231, start=0, end=5, low=0.8).structured_content
+        given = self.call("log_on_table", file=drive, parameter=46, channel=231, start=0, end=5, low=0.8).structured_content
         self.assertEqual(given["bounds"], {"low": 0.8, "high": None, "from": "given"})
 
     def test_refusal_reaches_the_agent_in_plain_words(self):
