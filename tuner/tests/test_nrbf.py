@@ -1,14 +1,11 @@
-"""Reading .NET "binary formatter" streams, the format FT Manager saves its logs in."""
-import os
+"""Reading .NET "binary formatter" streams, the format FT Manager saves its logs in. The log files here are those
+fttune writes itself (tests/current.py); FT Manager's own are read in a private lab, out of this repository."""
 import struct
 import unittest
 import zlib
 
 from fttune import nrbf
-
-SAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                       "installer-payload", "C:", "Fueltech", "Samples")
-SAMPLE = os.path.join(SAMPLES, "660ft - Street LS E85 single turbo 5.037s.ftml")
+from tests import current
 
 HEADER = b"\x00" + struct.pack("<iiii", 1, -1, 1, 0)
 END = b"\x0b"
@@ -89,12 +86,10 @@ class HandMadeStreamTest(unittest.TestCase):
             nrbf.load(HEADER + b"\x03" + i32(1) + text("Demo.Thing") + i32(1) + text("x") + i32(2) + i32(5) + END)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample logs are not here")
-class SampleLogTest(unittest.TestCase):
+class LogFileTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open(SAMPLE, "rb") as fh:
-            cls.root = nrbf.load(zlib.decompress(fh.read(), -15))
+        cls.root = nrbf.load(zlib.decompress(current.log_data(), -15))
 
     def test_root_is_ft_managers_log_object(self):
         self.assertEqual(self.root.class_name, "FTManager_Bll.FTDatalogger.DataloggerFile")
@@ -110,7 +105,7 @@ class SampleLogTest(unittest.TestCase):
         self.assertTrue(any(len(channel["Values"]) > 100 for channel in channels))
 
     def test_text_fields_are_text(self):
-        self.assertIn("Street LS E85", self.root["FileInfo"]["Nome"])
+        self.assertEqual(self.root["FileInfo"]["Nome"], "Simulated ECU, log %d" % current.DRIVES)
 
 
 LIBRARY = "Demo, Version=1.0.0.0"
@@ -185,13 +180,11 @@ class WritingTest(unittest.TestCase):
             nrbf.Instance(POINT, [1, 2])
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample logs are not here")
 class WritingAgainItsOwnLogTest(unittest.TestCase):
-    def test_a_log_object_written_again_reads_as_fueltechs_file_does(self):
-        """FuelTech's own file, read, written by dump() with the same classes, and read again: the same channels."""
+    def test_a_log_object_written_again_reads_as_the_file_does(self):
+        """A log file, read, written by dump() with the same classes, and read again: the same channels."""
         from fttune import logdecode
-        with open(SAMPLE, "rb") as fh:
-            theirs = nrbf.load(zlib.decompress(fh.read(), -15))
+        theirs = nrbf.load(zlib.decompress(current.log_data(), -15))
         channels = [nrbf.Instance(logdecode._CHANNEL, [
             nrbf.Instance(logdecode._VALUE_KIND, [c["ChannelValueType"]]), nrbf.Instance(logdecode._MEASURE, [c["ChannelType"]]),
             c["SampleRate"], nrbf.Instance(logdecode._VALUES, [nrbf.Primitives(nrbf.DOUBLE, c["Values"]), len(c["Values"]), 0])]
