@@ -1,16 +1,13 @@
 """fttune/layout.py: the settings of a tune in an ECU's parameters, and back.
 
-Three kinds of test. The codecs on small layouts made by hand, which need nothing of FuelTech's. The layouts
-tools/gen_layout.py generated (skipped where data/layout_<format>.json is not there). And comparisons with
-FuelTech's own converter through the harness (skipped where it cannot be run), on FT Manager's sample tunes
-and, where they are there, the tunes of the owner's logs (never copied here).
+Two kinds of test here. The codecs on small layouts made by hand, which need nothing of FuelTech's. And the layouts
+generated from FT Manager (data/layout_<format>.json, by a generator kept in a private lab, out of this repository),
+on FT Manager's starting tune and, where they are there, the tunes of the owner's logs (never copied here). Their
+comparison with FuelTech's own converter is kept in that lab too.
 """
 import base64
 import gzip
-import importlib.util
 import os
-import random
-import tempfile
 import time
 import unittest
 import xml.etree.ElementTree as ET
@@ -19,20 +16,7 @@ from fttune import edit, layout, mapfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TUNER = os.path.dirname(HERE)
-ROOT = os.path.dirname(TUNER)
-SAMPLES = os.path.join(ROOT, "installer-payload", "C:", "Fueltech", "Samples")
 LOGS = os.environ.get("FTTUNE_LOGS") or os.path.join(TUNER, "logs")
-
-
-def _harness():
-    path = os.path.join(TUNER, "tools", "fueltech.py")
-    spec = importlib.util.spec_from_file_location("fttune_fueltech_for_layout", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module if module.available() else None
-
-
-HARNESS = _harness()
 
 
 # ---- a layout made by hand ------------------------------------------------------------------------------------
@@ -264,11 +248,6 @@ def _generated(compat):
     return os.path.exists(os.path.join(layout.DATA, "layout_%d.json" % compat))
 
 
-def _sample(name="Sample FuelTech.ftm"):
-    path = os.path.join(SAMPLES, name)
-    return path if os.path.exists(path) else None
-
-
 def _owners_tune():
     if not os.path.isdir(LOGS):
         return None
@@ -336,95 +315,6 @@ class Generated182(unittest.TestCase):
         tune = _owners_tune()
         held = layout.encode(tune)
         self.assertEqual(layout.encode(layout.decode(182, held)), held)
-
-
-# ---- against FuelTech's code ----------------------------------------------------------------------------------
-
-def _resaved(path, folder):
-    target = os.path.join(folder, "current.ftm")
-    answer = HARNESS.run([{"op": "resave_tune", "path": path, "save_to": target}])[0]
-    if "exception" in answer or not answer["result"].get("saved"):
-        raise unittest.SkipTest("FuelTech's loader cannot read %s here" % path)
-    return target
-
-
-def _aimed(path, compat, folder):
-    tune = mapfile.MapFile(path)
-    tune._root.find("Versao_COMPAT").text = str(compat)
-    target = os.path.join(folder, "aimed-%d.ftm" % compat)
-    with open(target, "wb") as fh:
-        fh.write(gzip.compress(b'<?xml version="1.0"?>\n' + ET.tostring(tune._root)))
-    return target
-
-
-@unittest.skipUnless(HARNESS and _generated(182) and _sample(), "needs the harness, the 182 layout and FT Manager's samples")
-class AgainstFuelTech(unittest.TestCase):
-    def setUp(self):
-        layout.forget()
-        self.folder = tempfile.mkdtemp(prefix="fttune-layout-")
-
-    def tunes(self):
-        found = [_resaved(_sample(name), self.folder) for name in ("Sample FuelTech.ftm",)]
-        owner = _owners_tune()
-        if owner is not None:
-            path = os.path.join(self.folder, "owner.ftm")
-            with open(path, "wb") as fh:
-                fh.write(edit.saved(owner))
-            found.append(path)
-        return found
-
-    def test_encode_and_decode(self):
-        for path in self.tunes():
-            aimed = _aimed(path, 182, self.folder)
-            theirs = HARNESS.run([{"op": "adjust_buffers_from_file", "path": aimed, "parameters": "all"}])[0]["result"]
-            ours = layout.blocks_of(mapfile.MapFile(aimed), 182)
-            for block, data in ours.items():
-                self.assertEqual(data.hex(), theirs[str(block)], "block %d of %s" % (block, path))
-            held = layout.encode(mapfile.MapFile(aimed))
-            target = os.path.join(self.folder, "decoded.ftm")
-            lay = layout._load(182)
-            order = []
-            for parameter in lay.read_order:
-                if lay.pieces[parameter][0] not in order:
-                    order.append(lay.pieces[parameter][0])
-            HARNESS.run([{"op": "decode_buffers", "compat": 182, "order": order, "save_to": target,
-                          "buffers": {str(b): ours[b].hex() for b in order}}])
-            import sys
-            sys.path.insert(0, os.path.join(TUNER, "tools"))
-            import gen_layout
-            differ = gen_layout.compare_tunes(layout.decode(182, held), mapfile.MapFile(target), lay.tables,
-                                              layout.decode(182, held).unread | set(gen_layout.HEADER_TEXTS))
-            self.assertEqual(differ, [], path)
-
-    def test_setting_bytes_as_fuel_techs_converter_finds_them(self):
-        import sys
-        sys.path.insert(0, os.path.join(TUNER, "tools"))
-        import yardstick
-        path = _aimed(self.tunes()[-1], 182, self.folder)
-        tune = mapfile.MapFile(path)
-        rnd = random.Random(7)
-        values = layout.leaves(tune._root)
-        lay = layout._load(182)
-        import sys
-        sys.path.insert(0, os.path.join(TUNER, "tools"))
-        import gen_layout
-        tried = 0
-        while tried < 12:
-            setting = rnd.choice([p for p in values if p in lay.settings and lay.settings[p].get("exact", True)])
-            value = gen_layout.random_value(lay, setting, values[setting], lay.settings[setting]["type"], rnd, values)
-            if value is None or value == values[setting]:
-                continue
-            draft = edit.Draft(tune)
-            draft.set_setting(setting, value, named=True)
-            old, new = yardstick.buffers_of([edit.saved(tune), draft.save()])       # FuelTech's converter's blocks
-            theirs = {}
-            for block in sorted(set(old) | set(new)):
-                x, y = old.get(block, b""), new.get(block, b"")
-                at = [i for i in range(len(x)) if x[i] != y[i]] if len(x) == len(y) else None
-                if at:
-                    theirs[block] = ({i: x[i] for i in at}, {i: y[i] for i in at})
-            self.assertEqual(layout.setting_bytes(182, edit.saved(tune), draft.save()), theirs, (setting, value))
-            tried += 1
 
 
 if __name__ == "__main__":
