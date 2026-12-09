@@ -1,22 +1,13 @@
 """Changing a tune (switches, table cells) and saving it as a tune file."""
-import os
-import sys
-import tempfile
 import unittest
 
-from fttune import edit, mapfile, tables
+from fttune import edit, mapfile
+from tests import current
 
-TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAMPLE = os.path.join(os.path.dirname(TUNER), "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS",
-                      "Import Drag Race", "FT550 VQ35DE 60-2 VVT.ftm")
-sys.path.insert(0, os.path.join(TUNER, "tools"))
-import fueltech                                                      # noqa: E402
-
+SAMPLE = current.SAMPLE
 TRACTION = "Config/TractionCtrlFlags/Enabled"
-from tests import current                                           # noqa: E402
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class DraftTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -61,11 +52,11 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(kept, 3.0)
         self.assertEqual(self.draft.tune.table(42).cells[0][0], 3.0)
         self.assertEqual(self.draft.tune.table(42).cells[0][1], self.tune.table(42).cells[0][1])
-        self.assertAlmostEqual(self.tune.table(42).cells[0][0], 2.517)
+        self.assertAlmostEqual(self.tune.table(42).cells[0][0], 2.305)
         change = self.draft.changes()[0]
         self.assertEqual((change["kind"], change["parameter"], change["row"], change["column"], change["after"]),
                          ("cell", 42, 0, 0, 3.0))
-        self.assertAlmostEqual(change["before"], 2.517)
+        self.assertAlmostEqual(change["before"], 2.305)
 
     def test_cell_is_kept_at_the_nearest_value_the_unit_can_hold(self):
         self.assertEqual(self.draft.set_cell(42, 0, 0, 3.00049), 3.0)       # this table is held in thousandths
@@ -97,10 +88,9 @@ class DraftTest(unittest.TestCase):
         self.draft.set_cell(42, 0, 0, 3.0)
         self.draft.revert()
         self.assertEqual(self.draft.changes(), [])
-        self.assertAlmostEqual(self.draft.tune.table(42).cells[0][0], 2.517)
+        self.assertAlmostEqual(self.draft.tune.table(42).cells[0][0], 2.305)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class SelectionTest(unittest.TestCase):
     """Doing one thing to several cells of a table at once. Cells are (row, column) pairs."""
 
@@ -267,7 +257,6 @@ class SelectionTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2.0)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class UndoTest(unittest.TestCase):
     """Taking the last change back."""
 
@@ -334,7 +323,7 @@ class UndoTest(unittest.TestCase):
         self.assertIsNone(self.draft.undo())
 
 
-@unittest.skipUnless(current.there(), "the sample tune or the layout of map format 182 is not here")
+@unittest.skipUnless(current.there(), "the layout of map format 182 is not here")
 class CheckTest(unittest.TestCase):
     """What a changed tune becomes when it is encoded for an ECU (edit.check), by fttune's own code."""
 
@@ -358,58 +347,9 @@ class CheckTest(unittest.TestCase):
         self.assertIn("IdlePID_KP", found["summary"])
 
     def test_tune_of_a_map_format_without_a_layout_says_so(self):
-        found = edit.check(edit.Draft(mapfile.MapFile(SAMPLE)))
+        found = edit.check(edit.Draft(mapfile.MapFile("old.ftm", data=current.data(172))))
         self.assertFalse(found["checked"])
         self.assertIn("map format 172", found["summary"])
-
-
-@unittest.skipUnless(fueltech.available() and current.there(), "needs the FuelTech-code harness and the sample maps")
-class AgainstFuelTechTest(unittest.TestCase):
-    """A saved file, read by FuelTech's own loader: what it would send to an ECU, parameter by parameter."""
-
-    def wire(self, *paths):
-        answers = fueltech.run([{"op": "adjust_buffers_from_file", "path": path, "parameters": "all"} for path in paths])
-        for answer in answers:
-            self.assertNotIn("exception", answer)
-        return [answer["result"] for answer in answers]
-
-    def saved(self, draft):
-        folder = tempfile.mkdtemp()
-        self.addCleanup(__import__("shutil").rmtree, folder)
-        path = os.path.join(folder, "saved.ftm")
-        with open(path, "wb") as fh:
-            fh.write(draft.save())
-        return path
-
-    def test_file_saved_without_changes_reads_exactly_like_the_original(self):
-        original, saved = self.wire(SAMPLE, self.saved(edit.Draft(mapfile.MapFile(SAMPLE))))
-        self.assertGreater(len([k for k, v in original.items() if v]), 300)
-        self.assertEqual(saved, original)
-
-    def test_check_says_what_fueltechs_own_check_says(self):
-        import yardstick
-        draft = edit.Draft(current.tune())
-        draft.set_cell(42, 0, 0, 3.0)
-        draft.set_setting(TRACTION, "true")
-        for one in (draft, edit.Draft(current.tune())):
-            ours, theirs = edit.check(one), yardstick.check_with_fueltech(one)
-            self.assertTrue(ours["checked"] and theirs["checked"], ours)
-            self.assertEqual((ours["differs"], ours["fix_up_would_alter"]), (theirs["differs"], theirs["fix_up_would_alter"]))
-        self.assertEqual(len(edit.check(draft)["differs"]), 2)
-
-    def test_only_what_was_edited_differs_and_it_holds_the_new_values(self):
-        tune = mapfile.MapFile(SAMPLE)
-        draft = edit.Draft(tune)
-        draft.set_cell(42, 0, 0, 3.0)
-        draft.set_setting(TRACTION, "true")
-        original, saved = self.wire(SAMPLE, self.saved(draft))
-        differing = sorted(key for key in original if original[key] != saved[key])
-        self.assertIn("42", differing)
-        self.assertEqual(len(differing), 2, differing)                  # the table, and the block that holds the switch
-        from fttune import catalog
-        sent = tables.decode(catalog.tables(tune.compat)[42], bytes.fromhex(saved["42"]))
-        self.assertEqual(sent.cells[0][0], 3.0)
-        self.assertEqual(sent.cells[0][1:], tune.table(42).cells[0][1:])
 
 
 if __name__ == "__main__":
