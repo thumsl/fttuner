@@ -36,6 +36,9 @@ from ftflash import model, packet                                   # noqa: E402
 from ftflash.bootmap import ECU                                     # noqa: E402
 from ftflash.transport import Transport, TransportError             # noqa: E402
 
+# what it holds when it is given no map: fttune's own tune, its tables worked out for a made-up engine (a naturally
+# aspirated six-cylinder, map format 182)
+TUNE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "demo.ftm")
 BROADCAST_HZ, REALTIME_HZ = 25.0, 4.0
 REALTIME_LAYOUT = 14
 

@@ -6,17 +6,13 @@ import tempfile
 import threading
 import webbrowser
 
-from . import __version__
+from . import __version__, demo
 from .logfile import Shelf
 from .prefs import Prefs
 from .server import serve
 from .session import Session
 from .updates import Updates
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_SAMPLE = os.path.join(ROOT, "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                              "FT550 VQ35DE 60-2 VVT.ftm")
-SAMPLE_LOGS = os.path.join(ROOT, "installer-payload", "C:", "Fueltech", "Samples")
 TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # where prefs.json is kept: the tuner folder
 DEFAULT_PORT = 8765
 
@@ -28,12 +24,12 @@ def parser():
                     "Without --demo or --map it uses the ECU on the USB cable. It only reads from a real ECU unless "
                     "started with --allow-writes.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--demo", nargs="?", const=DEFAULT_SAMPLE, metavar="MAP",
+    source.add_argument("--demo", nargs="?", const=demo.TUNE, metavar="MAP",
                         help="no ECU needed: a simulated ECU holding this map file, running a made-up engine "
-                             "(without MAP, one of FT Manager's sample maps)")
+                             "(without MAP, fttune's own demo tune)")
     source.add_argument("--map", metavar="FILE", help="a map file (.ftm) on its own: its tables, no live values")
     parser.add_argument("--logs", metavar="FOLDER",
-                        help="the folder of FT Manager log files (.ftml) to show (default: FT Manager's sample logs)")
+                        help="a folder of FT Manager log files (.ftml) to show beside the logs read out of an ECU")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT,
                         help="where the page is served on this computer (default %d)" % DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true", help="do not open the page in the browser")
@@ -82,7 +78,7 @@ def start(argv=None, session=None, updates=None):
     session = session or (Session(settings_from_unit=True, prefs=Prefs(None), ecu_logs=tempfile.mkdtemp(prefix="fttune-"))
                           if args.share else Session(settings_from_unit=True, prefs=Prefs(args.prefs)))
     # the folder's log files, and beside them those read out of an ECU's own log memory (tuner/logs)
-    shelf = Shelf(args.logs or (SAMPLE_LOGS if os.path.isdir(SAMPLE_LOGS) else None), ecu_folder=session.shelf.ecu_folder)
+    shelf = Shelf(args.logs, ecu_folder=session.shelf.ecu_folder)
     session.allow_writes = args.allow_writes        # a real unit is written to only when fttune was started so
     try:
         if args.demo:

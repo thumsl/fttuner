@@ -12,7 +12,7 @@ import sys
 
 DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fttune", "data")
 FILES = ("tables.json", "measures.json", "names.json", "table_names.json", "screens.json", "texts.json",
-         "help_en.json", "help_es.json", "help_pt.json", "log_fixups.json", "log_channels.json", "tidy.json")
+         "help_en.json", "help_es.json", "help_pt.json", "log_fixups.json", "log_channels.json", "tidy.json", "demo.ftm")
 LAYOUTS = (127, 156, 157, 168, 182, 189)        # the map formats whose layouts passed (tuner/README.md)
 
 
