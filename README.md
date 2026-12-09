@@ -82,6 +82,10 @@ you write anything:
 tuner/      fttune: the backend, the page, the AI tools and the app's packaging (see tuner/README.md)
 flasher/    ftflash: firmware updates and maps over USB, with a simulated ECU (see flasher/README.md)
 docs/       installation, screenshots
-analysis/, usb-bridge/, tune-poc/, firmware/, run-ftmanager.sh
-            early research, from before fttuner: kept for reference
 ```
+
+## License
+
+MIT with the Commons Clause ([LICENSE](LICENSE)): use it, change it and share it as you like, including in a shop
+that tunes cars for money, but do not sell fttuner itself or a paid service whose value is mainly fttuner. The
+typefaces and the texture it bundles keep their own licenses.

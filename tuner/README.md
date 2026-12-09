@@ -790,7 +790,7 @@ from the ECU's, and writing it), `menu.js`, `sending.js`, `live.js`,
 `tips.js`, and for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on
 two layers, the static one behind the moving one, so a frame redraws only needles and digits.
 
-Bundled, not ours: the Michroma typeface (`web/fonts/`, SIL Open Font License 1.1) and a surface texture from
+Bundled, not ours: the Inter and Michroma typefaces (`web/fonts/`, SIL Open Font License 1.1) and a surface texture from
 Poly Haven (`web/textures/`, CC0). The grid's colour scale is ColorBrewer's "Spectral".
 
 ## Tests
