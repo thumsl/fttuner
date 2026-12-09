@@ -1,20 +1,10 @@
-# FuelTech's own files. They are not ours to put in a repository: unpack the installer here instead.
+# The private lab (thumsl/fttuner-lab), cloned here: what reads FuelTech's own files, and those files.
+/lab/
+# FuelTech's own files, where an older checkout still has them: they belong in lab/.
 /installer-payload/
 /decompiled/
-/flasher/tools/oracle/lib/
-
-# Made from FuelTech's software by our own scripts, or cut out of its decompiled code, for the tests. (What fttune
-# reads at run time, tuner/fttune/data/*.json, is kept here: the installed app carries it.)
-/flasher/tests/golden/
+/firmware/
 /flasher/tests/fixtures/*.ftfw
-/flasher/docs/reference/
-
-# What a build makes
-/flasher/tools/oracle/build/
-/flasher/tools/oracle/build-tuner/
-obj/
-/usb-bridge/*.dll
-/usb-bridge/ftusb_helper
 
 # What fttune writes while it runs: a unit's journal, what a map slot held, notes about the car, the logs read out
 # of its own memory, its tune as last known. They carry the unit's serial number and belong to the car, not to the code.
@@ -29,9 +19,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .venv/
-
-# whole-desktop screenshots taken along the way: no document refers to them
-/analysis/*.png
 
 # written by the build of the installed app (tuner/packaging): how it was installed
 /tuner/fttune/installed_by
