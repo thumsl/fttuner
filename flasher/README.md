@@ -20,7 +20,7 @@ Needs: macOS, the system Python 3 (no packages), and libusb for the real link (`
 ## Use
 
 ```sh
-cd ~/personal/ftmanager/flasher
+cd flasher                                    # from the repository's folder
 FW=/path/to/FT550.ftfw                        # a firmware file for the ECU
 
 bin/ftflash inspect  $FW                      # what is in the file
