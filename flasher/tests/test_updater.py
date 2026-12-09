@@ -18,8 +18,9 @@ from ftflash.clock import VirtualClock
 from ftflash.device import Device
 from ftflash.sim.ecu import SimTransport, VirtualEcu
 from ftflash.updater import Options, Refused, UpdateError, Updater
+from tests.support import firmware
 
-FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "ft550_synthetic.ftfw")
+FIXTURE = firmware.path("ft550.ftfw")
 
 ECU, DASH, USB = 1, 2, 3
 

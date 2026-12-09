@@ -1,5 +1,4 @@
 """The text view of the virtual ECU: its screen, its three processors, its settings memory."""
-import os
 import unittest
 
 from ftflash import ftfw
@@ -7,8 +6,9 @@ from ftflash.clock import VirtualClock
 from ftflash.device import Device
 from ftflash.sim import panel
 from ftflash.sim.ecu import SimTransport, VirtualEcu
+from tests.support import firmware
 
-FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "ft550_synthetic.ftfw")
+FIXTURE = firmware.path("ft550.ftfw")
 ECU, DASH, USB = 1, 2, 3
 
 

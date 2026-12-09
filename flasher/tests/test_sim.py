@@ -4,15 +4,15 @@ These tests pin down how the simulated unit behaves. That behaviour is a model b
 what FT Manager expects of a real ECU; where the real unit's behaviour is not known, the
 model is deliberately strict (it refuses or "bricks" rather than quietly accepting).
 """
-import os
 import unittest
 
 from ftflash import ftfw, model
 from ftflash.clock import VirtualClock
 from ftflash.device import Device, DeviceError
 from ftflash.sim.ecu import SimTransport, VirtualEcu
+from tests.support import firmware
 
-FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "ft550_synthetic.ftfw")
+FIXTURE = firmware.path("ft550.ftfw")
 
 ECU, DASH, USB = 1, 2, 3
 PPC5644A, PPC5645S, ARM = 1, 3, 5

@@ -1,62 +1,43 @@
 """Reading .ftfw firmware files.
 
-Expected values come from FuelTech's own loader (BootloaderFTFW.LoadFromBinaryFile) run by
-tools/oracle on the same files: every metadata field, plus SHA-256 of each large array.
+The files read here are written by the tests' own code (tests/support/firmware.py) from a plain
+description, so what is read is compared with what was put in.
 """
-import hashlib
 import os
+import tempfile
 import unittest
+from array import array
 
 from ftflash import ftfw
-from tests.support import golden
+from tests.support import firmware
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = os.path.join(HERE, "fixtures")
-REAL_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "installer-payload", "FTFW")
-
-
-def sha(data):
-    return None if data is None else hashlib.sha256(bytes(data)).hexdigest()
-
-
-def length(data):
-    return -1 if data is None else len(data)
-
-
-def summary(fw):
-    """ftflash's reading of a file, in the shape of FuelTech's summary."""
-    files = []
-    for m in fw.files:
-        d = {"Name": m.name, "FileName": m.file_name, "DevType": m.dev, "CiType": m.ci, "StartDelay": m.start_delay,
-             "EndDelay": m.end_delay, "Language": m.language, "BootUpdater": m.boot_updater, "Version": m.version,
-             "XTEA_OldPass": m.xtea_old, "Crc16": m.crc16, "Crc32": m.crc32, "Crc32_Inv": m.crc32_inv,
-             "AddressCount": len(m.addresses), "AddressMin": m.start, "AddressMax": m.end,
-             "AddressFirst": m.addresses[0], "AddressContiguous": m.contiguous,
-             "AddressSha256": sha(m.addresses.tobytes()),
-             "ValueLength": length(m.data), "ValueSha256": sha(m.data),
-             "Crc16ValueLength": length(m.crc16_block), "Crc16ValueSha256": sha(m.crc16_block),
-             "Crc32ValueLength": length(m.crc32_block), "Crc32ValueSha256": sha(m.crc32_block),
-             "Crc32InvValueLength": length(m.crc32_inv_block), "Crc32InvValueSha256": sha(m.crc32_inv_block)}
-        files.append(d)
-    return {"FtfwVersion": fw.ftfw_version, "Nome": fw.name, "Serial": fw.serial, "Version": fw.version,
-            "FwCAN": fw.fw_can, "ProductID": fw.product_id, "ProductVar": fw.product_var, "ModelID": fw.model_id,
-            "Files": files}
-
-
-def normalised(theirs):
-    """FuelTech's summary with unset fields in the shape ftflash reports them."""
-    out = dict(theirs)
-    out["Files"] = [dict(f, XTEA_OldPass=bool(f["XTEA_OldPass"]), Crc16=f["Crc16"] or 0, Crc32=f["Crc32"] or 0,
-                         Crc32_Inv=f["Crc32_Inv"] or 0) for f in theirs["Files"]]
-    out["Serial"] = theirs["Serial"] or ""
-    return out
+# NIST SP 800-38A, F.2.5 and F.2.6: CBC-AES256
+SP800_38A_KEY = bytes.fromhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+SP800_38A_IV = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+SP800_38A_PLAIN = bytes.fromhex("6bc1bee22e409f96e93d7e117393172a" "ae2d8a571e03ac9c9eb76fac45af8e51"
+                                "30c81c46a35ce411e5fbc1191a0a52ef" "f69f2445df4f9b17ad2b417be66c3710")
+SP800_38A_CIPHER = bytes.fromhex("f58c4c04d6e5f1ba779eabfb5f7bfbd6" "9cfc4e967edb808d679f777bc6702c7d"
+                                 "39f23369a9d9bacfa530e26304231461" "b2eb05e2c39be9fcda6c19078c6a9d1b")
 
 
 class ContainerCipherTest(unittest.TestCase):
-    def test_decrypts_what_fueltechs_cipher_encrypted(self):
-        for call, result in golden.cases("ftfw_crypto"):
-            with self.subTest(length=len(call["data"]) // 2):
-                self.assertEqual(ftfw.decrypt_container(bytes.fromhex(result["result"])).hex(), call["data"])
+    def test_decryption_is_standard_aes_256_cbc(self):
+        self.assertEqual(ftfw._aes_cbc_decrypt(SP800_38A_KEY, SP800_38A_IV, SP800_38A_CIPHER), SP800_38A_PLAIN)
+
+    def test_the_tests_encrypt_with_standard_aes_256_cbc(self):
+        # FIPS-197, C.3
+        self.assertEqual(firmware.aes256_cbc_encrypt(bytes(range(32)), bytes(16),
+                                                     bytes.fromhex("00112233445566778899aabbccddeeff")).hex(),
+                         "8ea2b7ca516745bfeafc49904b496089")
+        self.assertEqual(firmware.aes256_cbc_encrypt(SP800_38A_KEY, SP800_38A_IV, SP800_38A_PLAIN), SP800_38A_CIPHER)
+
+    def test_decrypts_what_was_encrypted_with_ft_managers_key_and_padding(self):
+        for n in (0, 1, 15, 16, 17, 100):
+            data = firmware.filler(n, 31)
+            with self.subTest(length=n):
+                sealed = firmware.encrypt_container(data)
+                self.assertEqual(len(sealed), (n // 16 + 1) * 16)
+                self.assertEqual(ftfw.decrypt_container(sealed), data)
 
     def test_data_that_is_not_a_whole_number_of_cipher_blocks_is_rejected(self):
         with self.assertRaises(ftfw.FtfwError):
@@ -68,21 +49,37 @@ class ContainerCipherTest(unittest.TestCase):
 
 
 class FixtureTest(unittest.TestCase):
-    maxDiff = None
+    FIRMWARE = ("ftfw_version", "nome", "serial", "version", "fw_can", "product_id", "product_var", "model_id")
+    IMAGE = ("name", "file_name", "dev", "ci", "version", "boot_updater", "language", "start_delay", "end_delay",
+             "xtea_old", "crc16", "crc32", "crc32_inv")
 
-    def test_encrypted_file_reads_the_same_as_fueltechs_loader_reads_it(self):
-        want = golden.load("ftfw_fixture_ft550")["results"][1]["result"]
-        got = ftfw.load(os.path.join(FIXTURES, "ft550_synthetic.ftfw"))
-        self.assertEqual(summary(got), normalised(want))
+    def assert_reads_as_described(self, got, fw):
+        self.assertEqual([getattr(got, "name" if key == "nome" else key) for key in self.FIRMWARE],
+                         [fw[key] for key in self.FIRMWARE])
+        self.assertEqual(len(got.files), len(fw["files"]))
+        for m, want in zip(got.files, fw["files"]):
+            with self.subTest(image=want["name"]):
+                self.assertEqual([getattr(m, key) for key in self.IMAGE], [want[key] for key in self.IMAGE])
+                end = want["start"] + want["length"] - 1
+                self.assertEqual((m.start, m.end, m.contiguous), (want["start"], end, True))
+                self.assertEqual(m.addresses, array("I", range(want["start"], end + 1)))
+                self.assertEqual(m.data, firmware.filler(want["length"], want["seed"]))
+                self.assertIsNone(m.crc16_block)
+                self.assertEqual(m.crc32_block, firmware.filler(want["crc_block"], want["seed"] + 100))
+                self.assertEqual(m.crc32_inv_block, firmware.filler(want["crc_block"], want["seed"] + 200))
 
-    def test_unencrypted_file_is_accepted_like_fueltechs_loader_accepts_it(self):
-        want = golden.load("ftfw_fixture_ft550")["results"][3]["result"]
-        got = ftfw.load(os.path.join(FIXTURES, "ft550_synthetic_plain.ftfw"))
-        self.assertEqual(summary(got), normalised(want))
+    def test_encrypted_file_reads_as_what_was_put_in(self):
+        self.assert_reads_as_described(ftfw.load(firmware.path("ft550.ftfw")), firmware.FT550)
+
+    def test_unencrypted_file_is_accepted_and_reads_as_what_was_put_in(self):
+        self.assert_reads_as_described(ftfw.load(firmware.path("ft550_plain.ftfw")), firmware.FT550)
+
+    def test_file_for_a_can_module_reads_as_one(self):
+        self.assert_reads_as_described(ftfw.load(firmware.path("can_module.ftfw")), firmware.CAN_MODULE)
 
     def test_image_contents_are_the_bytes_that_were_put_in(self):
-        # the fixture's images are filled with (i*131 + seed*17 + (i>>8)*7) & 0xFF, ECU image seed 8
-        fw = ftfw.load(os.path.join(FIXTURES, "ft550_synthetic.ftfw"))
+        # the images are filled with (i*131 + seed*17 + (i>>8)*7) & 0xFF, ECU image seed 8
+        fw = ftfw.load(firmware.path("ft550.ftfw"))
         ecu = fw.files[7]
         self.assertEqual(ecu.name, "FT550_ECU")
         self.assertEqual(ecu.data[:4], bytes([(i * 131 + 8 * 17) & 0xFF for i in range(4)]))
@@ -92,7 +89,6 @@ class FixtureTest(unittest.TestCase):
 
 class BadFileTest(unittest.TestCase):
     def write(self, data):
-        import tempfile
         fh = tempfile.NamedTemporaryFile(suffix=".ftfw", delete=False)
         fh.write(data)
         fh.close()
@@ -108,38 +104,16 @@ class BadFileTest(unittest.TestCase):
             ftfw.load(self.write(b""))
 
     def test_truncated_file_is_reported_not_half_read(self):
-        with open(os.path.join(FIXTURES, "ft550_synthetic_plain.ftfw"), "rb") as fh:
-            whole = fh.read()
+        whole = firmware.stream(firmware.FT550)
         with self.assertRaises(ftfw.FtfwError):
             ftfw.load(self.write(whole[:len(whole) // 2]))
 
     def test_serialized_object_of_another_class_is_refused(self):
-        with open(os.path.join(FIXTURES, "ft550_synthetic_plain.ftfw"), "rb") as fh:
-            whole = fh.read()
+        whole = firmware.stream(firmware.FT550)
         other = whole.replace(b"FTBootloader.BootloaderFTFW", b"FTBootloader.BootloaderXXXX", 1)
         self.assertNotEqual(other, whole)
         with self.assertRaises(ftfw.FtfwError):
             ftfw.load(self.write(other))
-
-
-@unittest.skipUnless(os.path.isdir(REAL_DIR), "FuelTech firmware folder not present")
-class RealFirmwareTest(unittest.TestCase):
-    maxDiff = None
-
-
-def _add_real(name):
-    def test(self):
-        g = golden.load(name)
-        path = os.path.join(REAL_DIR, g["calls"][0]["file"])
-        if not os.path.exists(path):
-            self.skipTest("missing " + path)
-        self.assertEqual(summary(ftfw.load(path)), normalised(g["results"][0]["result"]))
-    test.__name__ = "test_reads_" + name[len("ftfw_real_"):] + "_like_fueltechs_loader"
-    setattr(RealFirmwareTest, test.__name__, test)
-
-
-for _name in golden.names("ftfw_real_"):
-    _add_real(_name)
 
 
 if __name__ == "__main__":

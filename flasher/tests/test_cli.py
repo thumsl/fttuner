@@ -8,8 +8,9 @@ import unittest
 from ftflash import cli, ftfw
 from ftflash.clock import VirtualClock
 from ftflash.sim.ecu import SimTransport, VirtualEcu
+from tests.support import firmware
 
-FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "ft550_synthetic.ftfw")
+FIXTURE = firmware.path("ft550.ftfw")
 ECU, DASH, USB = 1, 2, 3
 
 
@@ -138,11 +139,7 @@ class SimulateTest(CliCase):
         self.assertIn("Refused", text)
 
     def test_firmware_for_a_can_module_cannot_be_rehearsed(self):
-        real = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                            "installer-payload", "FTFW", "NanoPRO.ftfw")
-        if not os.path.exists(real):
-            self.skipTest("NanoPRO.ftfw not present")
-        code, text = self.run_cli("simulate", real, "--fast")
+        code, text = self.run_cli("simulate", firmware.path("can_module.ftfw"), "--fast")
         self.assertEqual(code, 1)
         self.assertIn("CAN", text)
 
