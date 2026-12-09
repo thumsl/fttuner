@@ -287,7 +287,7 @@ class FetchOnTheSimulatedEcuTest(unittest.TestCase):
         self.wait()
 
 
-@unittest.skipUnless(DATA, "the data the log decoder reads (tools/gen_logdecode.py) is not here")
+@unittest.skipUnless(DATA, "the data the log decoder reads (data/log_channels.json) is not here")
 class RefusalsTest(unittest.TestCase):
     """What the decoder does not take reaches the person, in the page's language."""
 
