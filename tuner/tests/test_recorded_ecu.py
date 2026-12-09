@@ -3,7 +3,8 @@
 The simulated ECU holds what fttune's own encoder made; a real one holds what its firmware keeps. The first time
 fttune's own code read a real ECU the two were not the same (two blocks longer than FuelTech's converter writes
 them), and only the real one's bytes could show it. So where a recording is at hand, it is read here the way an ECU
-is read, and compared with what FuelTech's own reading makes of the same bytes.
+is read. Its comparison with what FuelTech's own reading makes of the same bytes is kept in a private lab, out of this
+repository.
 
 A recording is its owner's data: it stays in tuner/logs/ecu/ of the main checkout, which git ignores, and is never
 copied here. Without one these tests are skipped.
@@ -12,12 +13,11 @@ import glob
 import json
 import os
 import shutil
-import sys
 import tempfile
 import time
 import unittest
 
-from fttune import demo, edit, layout, mapfile, sending, unit
+from fttune import demo, edit, layout, sending, unit
 from fttune.link import Link
 from fttune.session import Session
 
@@ -25,16 +25,6 @@ TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.path.dirname(TUNER)
 RECORDED = os.path.join(ROOT.split(os.sep + os.path.join(".claude", "worktrees"))[0], "tuner", "logs", "ecu")
 RECORDINGS = sorted(glob.glob(os.path.join(RECORDED, "*.json")))
-
-
-def _yardstick():
-    """tools/yardstick.py where FuelTech's own code can be run here, else None."""
-    sys.path.insert(0, os.path.join(TUNER, "tools"))
-    try:
-        import yardstick
-    except Exception:
-        return None
-    return yardstick if yardstick.harness() is not None else None
 
 
 class Recorded:
@@ -111,28 +101,6 @@ class RecordedEcuTest(unittest.TestCase):
                 with self.subTest("%s, slot %d" % (os.path.basename(path), slot + 1)):
                     tune = sending.read_settings(ecu, ecu.status, slot, active_slot=ecu.in_use)
                     self.assertEqual((tune.name, tune.fields["Index"]), (ecu.names[slot], str(slot)))
-
-    def test_every_slot_is_what_fueltechs_own_reading_makes_of_the_same_bytes(self):
-        yardstick = _yardstick()
-        if yardstick is None:
-            self.skipTest("FuelTech's code cannot be run here")
-        import gen_layout
-        for path, ecu in self.known():
-            for slot in sorted(ecu.slots):
-                with self.subTest("%s, slot %d" % (os.path.basename(path), slot + 1)):
-                    ours = sending.read_settings(ecu, ecu.status, slot, active_slot=ecu.in_use)
-                    theirs = mapfile.MapFile("theirs", data=yardstick.read_adjust(ecu, ecu.status, slot))
-                    differ = sorted(place for place, _, _ in gen_layout.compare_tunes(
-                        ours, theirs, layout._load(ours.compat).tables, ours.unread))
-                    # The serial number FT Manager writes enciphered with a key of its own, and its own version. And
-                    # the colour of the log settings it made for a channel that had none: it makes one up at random
-                    # each time where it has none of its own for the channel. Those it made come first in the list.
-                    held = {parameter: data for parameter, data in ecu.slots[slot].items()}
-                    before = len(layout.decode(ours.compat, held)._root.find("Datalogger/FTManagerChannels"))
-                    made = len(ours._root.find("Datalogger/FTManagerChannels")) - before
-                    colours = {"Datalogger/FTManagerChannels/FTManagerChannelConfig%s/Color%s" % (
-                        "" if index == 0 else "[%d]" % (index + 1), which) for index in range(max(made, 0)) for which in "RGB"}
-                    self.assertEqual([place for place in differ if place not in colours], ["SERIAL", "SW_Version"])
 
     def test_setting_changes_and_a_save_change_only_those_settings_bytes_of_what_the_ecu_held(self):
         """On a simulated ECU that holds the recorded bytes and is reached the way a real one is: a setting in a block
