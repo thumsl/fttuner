@@ -1,80 +1,72 @@
-"""FT Manager's log files (.ftml)."""
-import glob
+"""FT Manager's log files (.ftml). The files here are those fttune writes of the simulated ECU's logs (tests/current.py);
+FT Manager's own sample logs are read, and compared with FuelTech's own loader, in a private lab, out of this
+repository."""
 import os
 import shutil
-import sys
 import tempfile
 import unittest
 
 from fttune import catalog, i18n, logfile
+from tests import current
 
-TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAMPLES = os.path.join(os.path.dirname(TUNER), "installer-payload", "C:", "Fueltech", "Samples")
-TURBO = os.path.join(SAMPLES, "660ft - Street LS E85 single turbo 5.037s.ftml")
-sys.path.insert(0, os.path.join(TUNER, "tools"))
-import fueltech                                                      # noqa: E402
+LOG = os.path.join(current.log_folder(), "demo drive 3.ftml")       # 40 seconds of the simulated ECU's engine
 
 
-@unittest.skipUnless(os.path.exists(TURBO), "FT Manager's sample logs are not here")
-class SampleLogTest(unittest.TestCase):
+class LogTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.log = logfile.LogFile(TURBO)
+        cls.log = logfile.LogFile(LOG)
 
     def test_says_what_recorded_it_and_when(self):
         log = self.log
-        self.assertEqual((log.name, log.software_version, log.ecu), ("660ft - Street LS E85 single turbo 5.037s", "2.11",
-                                                                     "FT500 SFI (2.11.00) map #2: 388 advanced"))
-        self.assertEqual(log.recorded.strftime("%Y-%m-%d"), "2016-04-21")
+        self.assertEqual((log.name, log.software_version, log.ecu), ("demo drive 3", "fttune", "FT550 SFI  (5.31.00)"))
+        self.assertEqual(log.recorded, current.RECORDED[3])
 
     def test_engine_speed_channel_has_its_name_unit_and_readings(self):
         speed = self.log.channel(24)
-        self.assertEqual((speed.label, speed.unit, speed.kind, speed.every_ms), ("RPM", "rpm", "analog", 10))
-        self.assertEqual((len(speed.values), min(speed.values), max(speed.values)), (4084, 544.0, 7315.0))
+        self.assertEqual((speed.label, speed.unit, speed.kind, speed.every_ms), ("RPM", "rpm", "analog", 20))
+        self.assertEqual((len(speed.values), min(speed.values), max(speed.values)), (2001, 836.0, 7616.0))
 
     def test_time_runs_from_the_moment_ft_manager_calls_zero(self):
         log, speed = self.log, self.log.channel(24)
-        self.assertAlmostEqual(log.zero_s, 30.51)
-        self.assertAlmostEqual(speed.time(0, log.zero_s), 0.01 - 30.51)
-        self.assertAlmostEqual(log.start_s, 0.01 - 30.51)
-        self.assertAlmostEqual(log.end_s, 40.84 - 30.51)
-        self.assertAlmostEqual(log.duration_s, 40.83)
+        self.assertAlmostEqual(log.zero_s, 0.0)
+        self.assertAlmostEqual(speed.time(0, log.zero_s), 0.02)
+        self.assertAlmostEqual(log.start_s, 0.02)
+        self.assertAlmostEqual(log.end_s, 40.04)
+        self.assertAlmostEqual(log.duration_s, 40.02)
 
     def test_the_run_is_the_stretch_ft_manager_shows_first(self):
-        start, end = self.log.run
-        self.assertAlmostEqual(start, -0.4616, places=3)
-        self.assertAlmostEqual(end, 5.6230, places=3)
+        self.assertEqual(self.log.run, (0.0, 10.0))
 
     def test_channels_say_what_kind_of_value_they_hold(self):
         kinds = {}
         for channel in self.log.channels:
             kinds[channel.kind] = kinds.get(channel.kind, 0) + 1
-        self.assertEqual(kinds, {"analog": 28, "digital": 6, "cut": 13, "gear": 1})
+        self.assertEqual(kinds, {"analog": 11, "digital": 1, "cut": 18, "gear": 1})
 
     def test_the_tune_that_was_in_the_unit_comes_with_the_log(self):
         tune = self.log.tune
-        self.assertEqual(tune.name, "388 advanced")
+        self.assertEqual(tune.name, current.NAME)
         self.assertFalse(tune.table(46).empty)
 
     def test_what_cut_the_engine_is_summed_up_by_cause(self):
-        summary, = self.log.describe()["cuts"]               # the 2-step on the start line
-        self.assertEqual((summary["cause"], summary["seconds"], summary["max"]), (7005, 0.62, 78.0))
-        self.assertEqual(summary["name"], self.log.channel(7005).label)
+        summary, = self.log.describe()["cuts"]               # the rev limiter, at the top of the pull
+        self.assertEqual((summary["cause"], summary["seconds"], summary["max"]), (7002, 5.06, 49.0))
+        self.assertEqual(summary["name"], self.log.channel(7002).label)
         cuts, = self.log.series(["cuts"], points=100000)
-        self.assertEqual(({run[2] for run in cuts["runs"]}, cuts["max"]), ({7005}, 78.0))
-        self.assertAlmostEqual(sum(run[1] - run[0] for run in cuts["runs"]), 0.62, places=6)
+        self.assertEqual(({run[2] for run in cuts["runs"]}, cuts["max"]), ({7002}, 49.0))
+        self.assertAlmostEqual(sum(run[1] - run[0] for run in cuts["runs"]), 5.06, places=6)
         self.assertEqual(len(self.log.cuts(points=2)["runs"]), 1)        # thinned to one stretch: still there
 
-    def test_a_log_in_which_nothing_cut_says_so(self):
-        quiet = logfile.LogFile(os.path.join(SAMPLES, "Dyno - Naturally Aspirated Big Block Chevy 850ci.ftml"))
-        self.assertEqual((quiet.describe()["cuts"], quiet.cuts()["runs"]), ([], []))
+    def test_a_stretch_in_which_nothing_cut_says_so(self):
+        self.assertEqual(self.log.cuts(start=0.0, end=10.0)["runs"], [])
 
     def test_summary_lists_every_channel_with_its_extremes(self):
         summary = self.log.describe()
-        self.assertEqual((summary["name"], summary["channels_count"]), (self.log.name, 48))
+        self.assertEqual((summary["name"], summary["channels_count"]), (self.log.name, 31))
         speed = next(c for c in summary["channels"] if c["id"] == 24)
         self.assertEqual((speed["label"], speed["unit"], speed["samples"], speed["min"], speed["max"]),
-                         ("RPM", "rpm", 4084, 544.0, 7315.0))
+                         ("RPM", "rpm", 2001, 836.0, 7616.0))
         self.assertTrue(speed["shown"])
         self.assertNotIn("values", speed)
 
@@ -82,7 +74,6 @@ class SampleLogTest(unittest.TestCase):
         self.assertIsNone(self.log.channel(999999))
 
 
-@unittest.skipUnless(os.path.exists(TURBO), "FT Manager's sample logs are not here")
 def a_log(channels):
     """A log that holds just these channels: {number: (kind, every ms, readings)}."""
     log = object.__new__(logfile.LogFile)
@@ -169,18 +160,17 @@ class CutsTest(unittest.TestCase):
         self.assertEqual(log.events(0.05, 0.2), [(0.06, OVERBOOST)])
 
 
-@unittest.skipUnless(os.path.exists(TURBO), "FT Manager's sample logs are not here")
 class SeriesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.log = logfile.LogFile(TURBO)
+        cls.log = logfile.LogFile(LOG)
 
     def test_whole_channel_when_it_fits(self):
         series = self.log.series([24], start=0.0, end=1.0, points=1000)[0]
         self.assertEqual(series["id"], 24)
         self.assertEqual(len(series["seconds"]), len(series["values"]))
-        self.assertEqual(len(series["values"]), 101)                   # every reading from 0.00 to 1.00 s
-        self.assertAlmostEqual(series["seconds"][0], 0.0, places=6)
+        self.assertEqual(len(series["values"]), 50)                    # every reading from 0.02 to 1.00 s
+        self.assertAlmostEqual(series["seconds"][0], 0.02, places=6)
         self.assertAlmostEqual(series["seconds"][-1], 1.0, places=6)
 
     def test_long_stretch_is_thinned_without_losing_its_peaks(self):
@@ -206,13 +196,12 @@ class SeriesTest(unittest.TestCase):
             self.log.series([999999])
 
 
-@unittest.skipUnless(os.path.exists(TURBO), "FT Manager's sample logs are not here")
 class OnTableTest(unittest.TestCase):
     """Where on a table of its tune the engine was during a log, and what a channel read there."""
 
     @classmethod
     def setUpClass(cls):
-        cls.log = logfile.LogFile(TURBO)
+        cls.log = logfile.LogFile(LOG)
         cls.found = cls.log.on_table(46, 231)               # lambda over the main ignition table (by MAP)
 
     def test_names_the_table_and_the_channel(self):
@@ -235,24 +224,24 @@ class OnTableTest(unittest.TestCase):
             self.assertEqual(cell["table_value"], tune_table.cells[i][j])
             if cell["readings"]:
                 self.assertTrue(0.6 <= cell["min"] <= cell["mean"] <= cell["max"] <= 1.3)
-            self.assertAlmostEqual(cell["seconds"], (cell["readings"] + cell["left_out"]) * 0.01)
+            self.assertAlmostEqual(cell["seconds"], (cell["readings"] + cell["left_out"]) * 0.05)    # every 50 ms
 
     def test_a_cell_matches_counting_by_hand(self):
         log, table = self.log, self.log.tune.table(46)
-        speed, pressure, lam = log.channel(24), log.channel(1), log.channel(231)
-        busiest = max(self.found["cells"], key=lambda cell: cell["readings"])
+        speed, pressure, throttle = log.channel(24), log.channel(1), log.channel(0)
+        found = log.on_table(46, 0)                         # the throttle: no lambda sensor, so every reading is kept
+        busiest = max(found["cells"], key=lambda cell: cell["readings"])
         mine = []
-        for index, value in enumerate(lam.values):          # all three are sampled every 10 ms, so index for index
+        for index, value in enumerate(throttle.values):     # all three are sampled every 20 ms, so index for index
             r, c = table.locate(speed.values[index], pressure.values[index])
-            if (table.rows[int(round(r))], table.columns[int(round(c))]) == (busiest["row"], busiest["column"]) \
-                    and 0.6 <= value <= 1.3:
+            if (table.rows[int(round(r))], table.columns[int(round(c))]) == (busiest["row"], busiest["column"]):
                 mine.append(value)
         self.assertEqual((busiest["readings"], busiest["min"], busiest["max"]), (len(mine), min(mine), max(mine)))
         self.assertAlmostEqual(busiest["mean"], sum(mine) / len(mine), places=9)
 
     def test_only_a_stretch_of_the_log_can_be_looked_at(self):
         run = self.log.on_table(46, 231, start=0.0, end=5.0)
-        self.assertEqual(run["readings"], 501)
+        self.assertEqual(run["readings"], 100)
         self.assertLess(len(run["cells"]), len(self.found["cells"]) + 1)
 
     def test_table_without_known_axes_is_refused(self):
@@ -356,29 +345,34 @@ class OnTableBoundsTest(unittest.TestCase):
         self.assertFalse(logfile.is_lambda_reading(None))
 
 
-@unittest.skipUnless(os.path.exists(TURBO), "FT Manager's sample logs are not here")
 class ShelfTest(unittest.TestCase):
     """The logs of one folder."""
 
     def setUp(self):
-        self.shelf = logfile.Shelf(SAMPLES)
+        self.folder = tempfile.mkdtemp(prefix="fttune-test-")
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        for name in os.listdir(current.log_folder()):
+            shutil.copy(os.path.join(current.log_folder(), name), self.folder)
+        with open(os.path.join(self.folder, "notes.txt"), "w") as fh:      # not a log
+            fh.write("the car")
+        self.shelf = logfile.Shelf(self.folder)
 
     def test_lists_the_log_files_of_the_folder_and_nothing_else(self):
         listed = self.shelf.list()
         self.assertEqual(sorted(entry["file"] for entry in listed), sorted(
-            name for name in os.listdir(SAMPLES) if name.endswith(".ftml")))
+            name for name in os.listdir(self.folder) if name.endswith(".ftml")))
         self.assertEqual(len(listed), 3)
         self.assertTrue(all(entry["bytes"] > 100000 for entry in listed))
 
     def test_opens_a_log_by_its_file_name(self):
-        self.assertEqual(self.shelf.open(os.path.basename(TURBO)).software_version, "2.11")
+        self.assertEqual(self.shelf.open(os.path.basename(LOG)).software_version, "fttune")
 
     def test_opened_log_is_kept_for_the_next_question(self):
-        name = os.path.basename(TURBO)
+        name = os.path.basename(LOG)
         self.assertIs(self.shelf.open(name), self.shelf.open(name))
 
     def test_names_that_point_outside_the_folder_are_refused(self):
-        for name in ("../Samples/" + os.path.basename(TURBO), "/etc/passwd", "..", ""):
+        for name in ("../%s/%s" % (os.path.basename(self.folder), os.path.basename(LOG)), "/etc/passwd", "..", ""):
             with self.assertRaises(KeyError, msg=name):
                 self.shelf.open(name)
 
@@ -387,25 +381,22 @@ class ShelfTest(unittest.TestCase):
             self.shelf.open("nothing.ftml")
 
     def test_log_handed_over_as_bytes_is_listed_first_and_can_be_opened(self):
-        shelf = logfile.Shelf(SAMPLES)
-        with open(TURBO, "rb") as fh:
-            entry = shelf.add("my run.ftml", fh.read())
+        shelf = logfile.Shelf(self.folder)
+        entry = shelf.add("my run.ftml", current.log_data())
         self.assertEqual((entry["file"], entry["added"]), ("my run.ftml", True))
         self.assertEqual(shelf.list()[0]["file"], "my run.ftml")
         self.assertEqual(len(shelf.list()), 4)
-        self.assertEqual(shelf.open("my run.ftml").software_version, "2.11")
+        self.assertEqual(shelf.open("my run.ftml").software_version, "fttune")
         self.assertEqual(shelf.open("my run.ftml").name, "my run")
 
     def test_handing_over_works_without_a_folder(self):
         shelf = logfile.Shelf(None)
-        with open(TURBO, "rb") as fh:
-            shelf.add("one.ftml", fh.read())
+        shelf.add("one.ftml", current.log_data())
         self.assertEqual([entry["file"] for entry in shelf.list()], ["one.ftml"])
 
     def test_only_the_file_name_of_what_is_handed_over_is_kept(self):
         shelf = logfile.Shelf(None)
-        with open(TURBO, "rb") as fh:
-            entry = shelf.add("C:\\Users\\someone\\logs/../run 7.ftml", fh.read())
+        entry = shelf.add("C:\\Users\\someone\\logs/../run 7.ftml", current.log_data())
         self.assertEqual(entry["file"], "run 7.ftml")
 
     def test_bytes_that_are_not_a_log_are_refused(self):
@@ -417,8 +408,7 @@ class ShelfTest(unittest.TestCase):
 
     def test_only_the_last_few_handed_over_are_kept(self):
         shelf = logfile.Shelf(None, keep_added=2)
-        with open(TURBO, "rb") as fh:
-            data = fh.read()
+        data = current.log_data()
         for name in ("a.ftml", "b.ftml", "c.ftml"):
             shelf.add(name, data)
         self.assertEqual(sorted(entry["file"] for entry in shelf.list()), ["b.ftml", "c.ftml"])
@@ -431,7 +421,7 @@ class ShelfTest(unittest.TestCase):
         folder = tempfile.mkdtemp(prefix="fttune-test-")
         self.addCleanup(shutil.rmtree, folder, True)
         for name in ("mine.ftml", "0054940983626021-log5-50484f23c9.ftml", "Log 6, 2026-11-18 21h40 [a2bee2ea7d].ftml"):
-            shutil.copy(TURBO, os.path.join(folder, name))
+            shutil.copy(LOG, os.path.join(folder, name))
         shelf = logfile.Shelf(None, ecu_folder=folder)
         names = {entry["file"]: entry["name"] for entry in shelf.list()}
         self.assertEqual(names["Log 6, 2026-11-18 21h40 [a2bee2ea7d].ftml"], "Log 6, 2026-11-18 21h40")
@@ -440,7 +430,7 @@ class ShelfTest(unittest.TestCase):
         entry = shelf.rename("0054940983626021-log5-50484f23c9.ftml", "  run #2   5.4s Interlagos.ftml ")
         self.assertEqual((entry["file"], entry["name"]), ("run #2 5.4s Interlagos [50484f23c9].ftml", "run #2 5.4s Interlagos"))
         self.assertEqual(logfile.mark_in(entry["file"]), "50484f23c9")
-        self.assertEqual(shelf.open(entry["file"]).software_version, "2.11")
+        self.assertEqual(shelf.open(entry["file"]).software_version, "fttune")
         self.assertFalse(shelf.has("0054940983626021-log5-50484f23c9.ftml"))
         self.assertEqual(shelf.rename("mine.ftml", "Mine")["file"], "Mine.ftml")         # only its case
         for wrong, said in (("", "needs a name"), ("a/b", "cannot hold"), ("con", "cannot be called"),
@@ -450,8 +440,7 @@ class ShelfTest(unittest.TestCase):
             self.assertIn(said, str(caught.exception))
         with self.assertRaises(KeyError):
             shelf.rename("nothing.ftml", "anything")
-        with open(TURBO, "rb") as fh:
-            shelf.add("dropped.ftml", fh.read())
+        shelf.add("dropped.ftml", current.log_data())
         self.assertEqual(shelf.rename("dropped.ftml", "run 3")["file"], "run 3.ftml")
         self.assertTrue(shelf.has("run 3.ftml"))
         self.assertFalse(shelf.has("dropped.ftml"))
@@ -467,44 +456,6 @@ class NotALogTest(unittest.TestCase):
         self.assertEqual(logfile.current_channel_number(500, file_version=28), 5000)
         self.assertEqual(logfile.current_channel_number(500, file_version=33), 500)
         self.assertEqual(logfile.current_channel_number(24, file_version=28), 24)
-
-
-@unittest.skipUnless(fueltech.available() and os.path.exists(TURBO), "needs the FuelTech-code harness and the sample logs")
-class AgainstFuelTechTest(unittest.TestCase):
-    """Every sample log, read here and by FuelTech's own loader."""
-
-    def test_every_channel_of_every_sample_log_reads_the_same(self):
-        folder = tempfile.mkdtemp()                                # FuelTech's loader gets copies, never the originals
-        self.addCleanup(shutil.rmtree, folder)
-        paths = sorted(glob.glob(os.path.join(SAMPLES, "*.ftml")))
-        copies = [shutil.copy(path, folder) for path in paths]
-        answers = fueltech.run([{"op": "log_summary", "path": copy} for copy in copies])
-        compared = 0
-        for path, answer in zip(paths, answers):
-            self.assertNotIn("exception", answer, path)
-            theirs, mine = answer["result"], logfile.LogFile(path)
-            self.assertEqual((mine.software_version, mine.ecu), (theirs["sw_version"], theirs["ecu_info"]), path)
-            self.assertEqual(mine.recorded.strftime("%Y-%m-%d %H:%M:%S"), theirs["date_session"], path)
-            self.assertEqual(mine.tune.name, theirs["map_name"], path)
-            self.assertAlmostEqual(mine.zero_s, theirs["offset_time"])
-            self.assertEqual(len(mine.channels), len(theirs["channels"]), path)
-            for ours, their in zip(mine.channels, theirs["channels"]):
-                where = "%s, channel %d" % (os.path.basename(path), their["type"])
-                self.assertEqual((ours.id, ours.every_ms, len(ours.values), ours.shown),
-                                 (their["type"], their["sample_rate"], their["count"], their["visible"]), where)
-                self.assertEqual(ours.kind, ["analog", "digital", "cut", "gear"][their["kind"]], where)
-                if their["count"]:
-                    self.assertEqual((min(ours.values), max(ours.values), ours.values[0], ours.values[-1]),
-                                     (their["min"], their["max"], their["first"], their["last"]), where)
-                    total = 0.0
-                    for value in ours.values:
-                        total += value
-                    self.assertEqual(total, their["sum"], where)
-                    self.assertAlmostEqual(ours.time(0, mine.zero_s), their["time_first"], places=9, msg=where)
-                    self.assertAlmostEqual(ours.time(len(ours.values) - 1, mine.zero_s), their["time_last"], places=9,
-                                           msg=where)
-                compared += 1
-        self.assertEqual(compared, 141)
 
 
 if __name__ == "__main__":
