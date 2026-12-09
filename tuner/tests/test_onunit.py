@@ -2,20 +2,17 @@
 
 The ECU is always the simulated one. Whether a real ECU takes these requests the same way is not known.
 """
-import os
 import unittest
 
 from fttune import catalog, demo, mapfile, onunit, tables, unit
 from fttune.link import Link
+from tests import current
 
-SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                      "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE = current.SAMPLE
 FUEL, SPARK, PULSE = 42, 46, 48
 RAM, FLASH = 513, 514
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class ChangingTheUnitsTuneTest(unittest.TestCase):
     def setUp(self):
         self.tune = mapfile.MapFile(SAMPLE)
@@ -39,7 +36,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
     def test_changed_cell_is_what_the_unit_then_holds(self):
         done = self.changes.apply(FUEL, [(0, 0)], "set", 3.0)
         self.assertEqual(done, {"cells": 1, "kept_at": {(0, 0): 3.0},
-                                "changed": [{"row": 0, "column": 0, "before": 2.517, "after": 3.0}]})
+                                "changed": [{"row": 0, "column": 0, "before": 2.305, "after": 3.0}]})
         self.assertEqual(self.held().cells[0][0], 3.0)
         self.assertAlmostEqual(self.held().cells[0][1], self.tune.table(FUEL).cells[0][1])
 
@@ -48,7 +45,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.assertEqual(self.writes(), [RAM])
         self.assertNotIn((0, FUEL), self.device.memory)                 # its flash is as it was
         self.device.restart()                                           # ignition off and on
-        self.assertAlmostEqual(self.held().cells[0][0], 2.517)
+        self.assertAlmostEqual(self.held().cells[0][0], 2.305)
 
     def test_nothing_but_the_changed_cells_bytes_differs_from_what_the_unit_gave(self):
         before = self.unit.read_parameter(FUEL, slot=0)
@@ -64,7 +61,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
 
     def test_every_tool_for_several_cells_works_on_the_units_table(self):
         self.changes.apply(FUEL, [(0, 0), (0, 1)], "multiply", 1.1)
-        self.assertAlmostEqual(self.held().cells[0][0], 2.769, places=3)
+        self.assertAlmostEqual(self.held().cells[0][0], 2.536, places=3)
         self.changes.apply(FUEL, [(0, 0), (1, 0), (2, 0)], "interpolate", along="rows")
         middle = self.held().cells[1][0]
         self.assertTrue(self.held().cells[0][0] > middle > self.held().cells[2][0] or
@@ -73,7 +70,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.assertEqual(self.writes(), [RAM, RAM, RAM])
 
     def test_change_that_changes_nothing_sends_nothing(self):
-        done = self.changes.apply(FUEL, [(0, 0)], "set", 2.517)
+        done = self.changes.apply(FUEL, [(0, 0)], "set", 2.305)
         self.assertEqual(done["cells"], 0)
         self.assertEqual((self.writes(), self.changes.changes(), self.changes.undo_count), ([], [], 0))
 
@@ -93,7 +90,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.changes.apply(SPARK, [(1, 1)], "add", 1.0)
         listed = self.changes.changes()
         self.assertEqual([(c["parameter"], c["row"], c["column"]) for c in listed], [(FUEL, 0, 0), (SPARK, 1, 1)])
-        self.assertEqual((listed[0]["before"], listed[0]["after"], listed[0]["kind"]), (2.517, 3.0, "cell"))
+        self.assertEqual((listed[0]["before"], listed[0]["after"], listed[0]["kind"]), (2.305, 3.0, "cell"))
         self.assertEqual(listed[0]["what"], self.kinds[FUEL].title)
 
     def test_latest_change_is_taken_back_on_the_unit(self):
@@ -103,7 +100,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.assertEqual((taken["kind"], taken["parameter"], taken["cells"]), ("cells", FUEL, 2))
         self.assertEqual(self.held().cells[0][0], 3.0)
         self.changes.undo()
-        self.assertAlmostEqual(self.held().cells[0][0], 2.517)
+        self.assertAlmostEqual(self.held().cells[0][0], 2.305)
         self.assertIsNone(self.changes.undo())
         self.assertEqual((self.changes.changes(), self.writes()), ([], [RAM, RAM, RAM, RAM]))
 
@@ -111,7 +108,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.changes.apply(FUEL, [(0, 0)], "set", 3.0)
         self.changes.apply(SPARK, [(1, 1)], "add", 1.0)
         self.assertEqual(sorted(self.changes.revert()), sorted([self.kinds[FUEL].title, self.kinds[SPARK].title]))
-        self.assertAlmostEqual(self.held().cells[0][0], 2.517)
+        self.assertAlmostEqual(self.held().cells[0][0], 2.305)
         self.assertEqual(self.held(SPARK).cells[1][1], self.tune.table(SPARK).cells[1][1])
         self.assertEqual((self.changes.changes(), self.changes.undo_count), ([], 0))
 
@@ -143,7 +140,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
             self.changes.apply(FUEL, [(0, 0)], "set", 3.0)
         self.assertIn("refused", str(caught.exception))
         self.assertEqual((self.changes.changes(), self.changes.undo_count), ([], 0))
-        self.assertAlmostEqual(self.held().cells[0][0], 2.517)
+        self.assertAlmostEqual(self.held().cells[0][0], 2.305)
 
     def test_unit_that_stops_answering_is_an_error(self):
         self.device.deaf_after = 0
@@ -173,23 +170,23 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
             return tables.patch(kind, data, {(0, c): round(table.cells[1][c] * factor, 3) for c in range(2)})[0]
 
         self.device.makes[PULSE] = make
-        return [[10.995, 6.0], [3.665, 2.0]]                            # what the sample tune holds
+        return [[8.875, 5.875], [3.55, 2.35]]                           # what the demo tune holds
 
     def test_table_the_unit_rounds_in_its_own_way_is_changed_and_shown_as_the_unit_holds_it(self):
         self.pulse_kept_as_a_factor()
         done = self.changes.apply(PULSE, [(0, 0), (0, 1), (1, 0), (1, 1)], "multiply", 0.65)
-        self.assertEqual(self.changes.table(PULSE).cells, [[7.146, 3.9], [2.382, 1.3]])     # 7.147 was sent
-        self.assertEqual((done["cells"], done["kept_at"][(0, 0)]), (4, 7.146))
+        self.assertEqual(self.changes.table(PULSE).cells, [[5.77, 3.82], [2.308, 1.528]])   # 5.769 was sent
+        self.assertEqual((done["cells"], done["kept_at"][(0, 0)]), (4, 5.77))
         self.assertEqual(self.writes(), [RAM])                          # nothing was put back
         self.changes.undo()
-        self.assertEqual((self.changes.table(PULSE).cells, self.changes.changes()), ([[10.995, 6.0], [3.665, 2.0]], []))
+        self.assertEqual((self.changes.table(PULSE).cells, self.changes.changes()), ([[8.875, 5.875], [3.55, 2.35]], []))
 
     def test_cell_the_unit_moves_along_with_a_changed_one_is_told(self):
         self.pulse_kept_as_a_factor()
-        done = self.changes.apply(PULSE, [(0, 0)], "set", 7.33)
-        self.assertEqual(self.changes.table(PULSE).cells, [[7.33, 4.0], [3.665, 2.0]])
+        done = self.changes.apply(PULSE, [(0, 0)], "set", 7.1)
+        self.assertEqual(self.changes.table(PULSE).cells, [[7.1, 4.7], [3.55, 2.35]])
         self.assertEqual([(c["row"], c["column"], c["before"], c["after"], c.get("by_unit", False)) for c in done["changed"]],
-                         [(0, 0, 10.995, 7.33, False), (0, 1, 6.0, 4.0, True)])
+                         [(0, 0, 8.875, 7.1, False), (0, 1, 5.875, 4.7, True)])
         self.assertEqual(len(self.changes.changes()), 2)
         self.changes.keep()
         self.assertEqual(self.writes(), [RAM, FLASH])
@@ -198,9 +195,9 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.pulse_kept_as_a_factor()
         with self.assertRaises(onunit.LiveError) as caught:
             self.changes.apply(PULSE, [(0, 1)], "set", 5.0)             # the cold pulse at speed is not the unit's to keep
-        self.assertIn("row 0 column 1: sent 5, holds 6", str(caught.exception))
+        self.assertIn("row 0 column 1: sent 5, holds 5.875", str(caught.exception))
         self.assertIn("Nothing was changed", str(caught.exception))
-        self.assertEqual((self.changes.table(PULSE).cells, self.changes.changes()), ([[10.995, 6.0], [3.665, 2.0]], []))
+        self.assertEqual((self.changes.table(PULSE).cells, self.changes.changes()), ([[8.875, 5.875], [3.55, 2.35]], []))
 
     def test_setting_kept_in_two_blocks_is_listed_once_and_taken_back_whole(self):
         self.device.load({283: bytes(40), 1350: bytes(40)})
@@ -273,7 +270,7 @@ class ChangingTheUnitsTuneTest(unittest.TestCase):
         self.changes.apply(FUEL, [(0, 0)], "set", 3.0)
         self.changes.undo()
         self.assertEqual([(n["what"], n["parameter"]) for n in self.noted], [("change", FUEL), ("undo", FUEL)])
-        self.assertEqual(self.noted[0]["cells"], [{"row": 0, "column": 0, "before": 2.517, "after": 3.0}])
+        self.assertEqual(self.noted[0]["cells"], [{"row": 0, "column": 0, "before": 2.305, "after": 3.0}])
         self.assertEqual(self.noted[0]["table"], self.kinds[FUEL].title)
 
     def test_change_can_be_held_back_before_anything_is_sent(self):

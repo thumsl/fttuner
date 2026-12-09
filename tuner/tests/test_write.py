@@ -3,16 +3,14 @@
 Nothing here touches USB. What a real ECU answers to a write is not known; the simulated one
 answers the way FT Manager's own code expects to be answered (see the notes in fttune/demo.py).
 """
-import os
 import unittest
 
 from fttune import demo, mapfile, unit
 from fttune.link import Link
 from ftflash import packet
+from tests import current
 
-SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                      "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE = current.SAMPLE
 
 
 class RequestsTest(unittest.TestCase):
@@ -35,13 +33,12 @@ class RequestsTest(unittest.TestCase):
         self.assertEqual((sent.command, (sent.flags >> 3) & 0x0F, sent.payload), (521, 1, b""))
 
     def test_name_of_a_slot_travels_as_26_bytes_with_each_pair_swapped(self):
-        raw = unit.encode_name("VQ35DE")
-        self.assertEqual((len(raw), raw[:6]), (26, b"QV53ED"))
-        self.assertEqual(unit.decode_name(raw), "VQ35DE")
+        raw = unit.encode_name("fttune")
+        self.assertEqual((len(raw), raw[:6]), (26, b"tfuten"))
+        self.assertEqual(unit.decode_name(raw), "fttune")
         self.assertEqual(unit.decode_name(unit.encode_name("A name that is far too long for a slot")), "A name that is far too lon")
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class SimulatedUnitTakesWritesTest(unittest.TestCase):
     def setUp(self):
         self.device = demo.DemoUnit(mapfile.MapFile(SAMPLE))
@@ -50,9 +47,9 @@ class SimulatedUnitTakesWritesTest(unittest.TestCase):
         self.unit = unit.Unit(self.link)
 
     def test_parameter_written_to_a_slot_reads_back_from_that_slot_and_no_other(self):
-        self.assertTrue(self.unit.acknowledged(unit.write_request(2000, b"\x12\x34", slot=1)))
-        self.assertEqual(self.unit.read_parameter(2000, slot=1), b"\x12\x34")
-        self.assertIsNone(self.unit.read_parameter(2000, slot=0))
+        self.assertTrue(self.unit.acknowledged(unit.write_request(3000, b"\x12\x34", slot=1)))
+        self.assertEqual(self.unit.read_parameter(3000, slot=1), b"\x12\x34")
+        self.assertIsNone(self.unit.read_parameter(3000, slot=0))
 
     def test_table_of_the_tune_it_holds_reads_as_bytes_too(self):
         raw = self.unit.read_parameter(42, slot=0)
@@ -84,12 +81,12 @@ class SimulatedUnitTakesWritesTest(unittest.TestCase):
         self.assertEqual(self.unit.read_parameter(42, slot=0), kept[:-2] + b"\x56\x78")
 
     def test_write_to_working_memory_can_be_refused_like_any_other(self):
-        self.device.unknown.add(2001)
-        self.assertFalse(self.unit.acknowledged(unit.ram_write_request(2001, b"\x00", slot=0)))
-        self.device.refuse[2002] = 5
+        self.device.unknown.add(3001)
+        self.assertFalse(self.unit.acknowledged(unit.ram_write_request(3001, b"\x00", slot=0)))
+        self.device.refuse[3002] = 5
         with self.assertRaises(unit.Refused):
-            self.unit.acknowledged(unit.ram_write_request(2002, b"\x00", slot=0))
-        self.assertIsNone(self.unit.read_parameter(2002, slot=0))
+            self.unit.acknowledged(unit.ram_write_request(3002, b"\x00", slot=0))
+        self.assertIsNone(self.unit.read_parameter(3002, slot=0))
 
     def test_start_of_a_write_is_acknowledged_and_its_end_is_not_answered(self):
         self.assertTrue(self.unit.acknowledged(unit.start_write_request(1)))
@@ -97,23 +94,23 @@ class SimulatedUnitTakesWritesTest(unittest.TestCase):
         self.assertEqual([command for command, _ in self.device.requests][-2:], [520, 521])
 
     def test_parameter_the_firmware_does_not_have_is_refused_and_that_is_told_apart(self):
-        self.device.unknown.add(2001)
-        self.assertFalse(self.unit.acknowledged(unit.write_request(2001, b"\x00", slot=1)))
-        self.assertIsNone(self.unit.read_parameter(2001, slot=1))
+        self.device.unknown.add(3001)
+        self.assertFalse(self.unit.acknowledged(unit.write_request(3001, b"\x00", slot=1)))
+        self.assertIsNone(self.unit.read_parameter(3001, slot=1))
 
     def test_write_refused_for_another_reason_is_an_error(self):
-        self.device.refuse[2002] = 5
+        self.device.refuse[3002] = 5
         with self.assertRaises(unit.Refused) as caught:
-            self.unit.acknowledged(unit.write_request(2002, b"\x00", slot=1))
+            self.unit.acknowledged(unit.write_request(3002, b"\x00", slot=1))
         self.assertEqual(caught.exception.code, 5)
 
     def test_write_nobody_answers_is_an_error(self):
         self.device.silent = True
         with self.assertRaises(IOError):
-            self.unit.acknowledged(unit.write_request(2000, b"\x00", slot=1), attempts=2)
+            self.unit.acknowledged(unit.write_request(3000, b"\x00", slot=1), attempts=2)
 
     def test_slots_have_names_and_the_one_in_use_carries_the_tunes(self):
-        self.assertEqual(self.unit.slot_name(0, active_slot=0), "VQ35DE 60-2")
+        self.assertEqual(self.unit.slot_name(0, active_slot=0), current.NAME)
         self.assertEqual(self.unit.slot_name(1, active_slot=0), "")
 
     def test_writing_which_slot_is_in_use_makes_it_the_one_in_use(self):

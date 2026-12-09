@@ -3,7 +3,6 @@
 The ECU here is the simulated one (fttune.demo), running in real time, so these tests
 take a few tenths of a second each.
 """
-import os
 import time
 import unittest
 
@@ -11,10 +10,9 @@ from fttune import catalog, demo, mapfile
 from fttune.link import BROADCAST, BROADCAST_CONFIG, NACK, READ_RAM, SEND_RAM_EEPROM, STATUS, Link
 from fttune.unit import ERROR_BUSY, Live, Refused, Unit, broadcast_request, write_request
 from ftflash import packet
+from tests import current
 
-SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                      "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE = current.SAMPLE
 
 
 class RequestTest(unittest.TestCase):
@@ -80,7 +78,6 @@ class LiveValuesTest(unittest.TestCase):
         self.assertEqual(live.snapshot()[0], {0: 10, 1: 20})
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class UnitTest(unittest.TestCase):
     def setUp(self):
         self.tune = mapfile.MapFile(SAMPLE)
@@ -91,10 +88,10 @@ class UnitTest(unittest.TestCase):
 
     def test_status_says_which_unit_and_firmware_this_is(self):
         status = self.unit.status()
-        self.assertEqual((status.product_id, status.version, status.compat), (550, 49100, 172))
+        self.assertEqual((status.product_id, status.version, status.compat), (550, 53100, 182))
 
     def test_table_read_from_the_unit_is_the_table_of_its_map(self):
-        kind = catalog.tables(172)[42]
+        kind = catalog.tables(182)[42]
         table, expected = self.unit.read_table(kind, slot=1), self.tune.table(42)
         self.assertEqual((table.rows, table.columns), (expected.rows, expected.columns))
         self.assertEqual(table.cells, expected.cells)
@@ -102,13 +99,13 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(asked, [(42).to_bytes(2, "big")])
 
     def test_table_the_unit_does_not_have_reads_as_nothing(self):
-        kind = next(k for k in catalog.tables(189).values() if k.parameter not in catalog.tables(172))
+        kind = next(k for k in catalog.tables(189).values() if k.parameter not in catalog.tables(182))
         self.assertIsNone(self.unit.read_table(kind))
 
     def test_live_values_arrive_once_channels_were_asked_for(self):
         self.assertTrue(self.unit.watch([catalog.RPM, catalog.MAP, catalog.TPS, 8]))
         raw, age, rate, slot = self.unit.live.snapshot()
-        channels = catalog.channels(172)
+        channels = catalog.channels(182)
         self.assertEqual(set(raw), {catalog.RPM, catalog.MAP, catalog.TPS, 8})
         self.assertTrue(500 <= channels[catalog.RPM].value(raw[catalog.RPM]) <= 9000)
         self.assertTrue(-1.0 <= channels[catalog.MAP].value(raw[catalog.MAP]) <= 3.0)
@@ -162,7 +159,6 @@ class _Unhurried(demo.DemoUnit):
         return None
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class LateAnswersTest(unittest.TestCase):
     """An answer that comes late is the answer to the request it was late for, and to no other."""
 
@@ -172,7 +168,7 @@ class LateAnswersTest(unittest.TestCase):
         self.link = Link(self.demo, poll_ms=5).start()
         self.addCleanup(self.link.close)
         self.unit = Unit(self.link)
-        self.kinds = [kind for number, kind in sorted(catalog.tables(172).items()) if not self.tune.table(number).empty][:4]
+        self.kinds = [kind for number, kind in sorted(catalog.tables(182).items()) if not self.tune.table(number).empty][:4]
 
     def asked(self, command, parameter):
         return sum(1 for asked, payload in self.demo.requests if asked == command and payload[:2] == parameter.to_bytes(2, "big"))
@@ -216,7 +212,6 @@ class LateAnswersTest(unittest.TestCase):
 
 
 class SimulatedEngineTest(unittest.TestCase):
-    @unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
     def test_simulated_injection_time_is_what_the_fuel_table_says_at_that_point(self):
         tune = mapfile.MapFile(SAMPLE)
         engine = demo.Engine(tune, closed_loop=False)

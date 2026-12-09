@@ -19,7 +19,7 @@ from tests.test_session import SAMPLE
 
 PACKAGE = os.path.dirname(os.path.abspath(i18n.__file__))
 WEB = os.path.join(PACKAGE, "web")
-THERE = os.path.exists(SAMPLE) and screens.data() is not None and os.path.exists(i18n.FUELTECH)
+THERE = screens.data() is not None and os.path.exists(i18n.FUELTECH)
 JS_TEXT = re.compile(r"""\bt\(\s*('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.|\$(?!\{))*`)""")
 PRINTF = re.compile(r"%(?:\([^)]*\))?[#0\- +]*\d*(?:\.\d+)?[sdifgeExXroc]")
 NAMED = re.compile(r"\{(\w+)\}")
@@ -154,7 +154,7 @@ class DictionaryTest(unittest.TestCase):
         self.assertEqual(gone, [])
 
 
-@unittest.skipUnless(THERE, "FT Manager's sample maps or the data read out of it (screens.json, texts.json) are not here")
+@unittest.skipUnless(THERE, "the data read out of FT Manager (screens.json, texts.json) is not here")
 class LanguageOverHttpTest(unittest.TestCase):
     """The page says its language; the program answers it in that language, and anything else in English."""
 

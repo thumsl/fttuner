@@ -7,20 +7,14 @@ import unittest
 import urllib.parse
 import urllib.request
 
-from fttune import catalog, layout
+from fttune import catalog
 from fttune.logfile import Shelf
 from fttune.server import serve
 from fttune.session import Session
 from tests import current
 
-SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                      "FT550 VQ35DE 60-2 VVT.ftm")
-
-
-LOGS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                    "installer-payload", "C:", "Fueltech", "Samples")
-TURBO_LOG = "660ft - Street LS E85 single turbo 5.037s.ftml"
+SAMPLE = current.SAMPLE
+LOG = "demo drive 3.ftml"               # of current.log_folder(): 40 seconds of the simulated ECU's engine
 
 
 def wait_for(condition, seconds=3.0):
@@ -33,7 +27,6 @@ def wait_for(condition, seconds=3.0):
     return condition()
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class DemoSessionTest(unittest.TestCase):
     def setUp(self):
         self.session = Session()
@@ -44,10 +37,10 @@ class DemoSessionTest(unittest.TestCase):
         state = self.session.state()
         self.assertEqual(state["source"], "demo")
         self.assertTrue(state["connected"])
-        # the sample (map format 172) as FT Manager would send it to an ECU of format 182 (demo.tune_for)
+        # the demo tune, of map format 182, held as it is (demo.tune_for)
         self.assertEqual((state["unit"]["product"], state["unit"]["firmware"], state["unit"]["map_format"]),
-                         ("FT550", "4.91", self.session.compat))
-        self.assertEqual(self.session.compat, 172 if not layout.known(182) else 182)
+                         ("FT550", "5.31", self.session.compat))
+        self.assertEqual(self.session.compat, 182)
 
     def test_every_table_of_the_units_map_format_is_listed_with_the_main_ones_first(self):
         listed = self.session.state()["tables"]
@@ -58,7 +51,7 @@ class DemoSessionTest(unittest.TestCase):
     def test_table_is_read_from_the_unit_when_asked_for(self):
         table = self.session.table(42)
         self.assertEqual((len(table["rows"]), len(table["columns"])), (24, 11))
-        self.assertAlmostEqual(table["cells"][0][0], 2.517)
+        self.assertAlmostEqual(table["cells"][0][0], 2.305)
         self.assertEqual((table["row_channel"], table["column_channel"], table["value_unit"]), (24, 1, "ms"))
 
     def test_table_is_read_only_once(self):
@@ -121,11 +114,9 @@ class DemoSessionTest(unittest.TestCase):
         self.assertEqual((watched[24]["label"], watched[24]["unit"]), ("RPM", "rpm"))
 
 
-OTHER_TUNE = os.path.join(LOGS, "Sample FuelTech.ftm")
 TRACTION = "SEC_ITEM_ADJCMP_TRACTIONCTRL"
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class FeaturesOfTheTuneTest(unittest.TestCase):
     def setUp(self):
         self.session = Session()
@@ -219,20 +210,18 @@ class FeaturesOfTheTuneTest(unittest.TestCase):
         self.assertIsNone(self.session.feature("SEC_ITEM_NO_SUCH_THING"))
 
 
-@unittest.skipUnless(os.path.exists(OTHER_TUNE), "FT Manager's sample maps are not here")
 class OpenedTuneTest(unittest.TestCase):
     """A tune file picked on the page."""
 
     def setUp(self):
         self.session = Session()
         self.addCleanup(self.session.close)
-        with open(OTHER_TUNE, "rb") as fh:
-            self.data = fh.read()
+        self.data = current.other_data()
         from fttune import mapfile
-        self.other = mapfile.MapFile(OTHER_TUNE)
+        self.other = mapfile.MapFile("other.ftm", data=self.data)
 
     def test_without_a_unit_the_tune_is_simply_what_is_open(self):
-        self.session.open_tune("Sample FuelTech.ftm", self.data)
+        self.session.open_tune("other.ftm", self.data)
         state = self.session.state()
         self.assertEqual((state["source"], state["connected"], state["map"]["name"], state["viewing"]),
                          ("file", False, self.other.name, None))
@@ -241,10 +230,10 @@ class OpenedTuneTest(unittest.TestCase):
     def test_with_a_unit_connected_the_file_is_browsed_in_its_place_and_live_values_go_on(self):
         self.session.open_demo(SAMPLE)
         units = self.session.table(42)["cells"]
-        self.session.open_tune("Sample FuelTech.ftm", self.data)
+        self.session.open_tune("other.ftm", self.data)
         state = self.session.state()
         self.assertEqual((state["source"], state["connected"]), ("demo", True))
-        self.assertEqual(state["viewing"], {"file": "Sample FuelTech.ftm"})
+        self.assertEqual(state["viewing"], {"file": "other.ftm"})
         self.assertEqual(state["map"]["name"], self.other.name)
         self.assertEqual(self.session.table(42)["cells"], self.other.table(42).cells)
         self.assertNotIn("slot", self.session.table(42))
@@ -265,7 +254,6 @@ def _harness_there():
     return current.there()
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class SendingATuneTest(unittest.TestCase):
     """Sending the tune file that is open to a spare map slot of the ECU. The ECU is always the simulated one."""
 
@@ -317,7 +305,7 @@ class SendingATuneTest(unittest.TestCase):
         self.beside_the_simulated_unit()
         slots = self.session.unit_slots()
         self.assertEqual([(s["slot"], s["in_use"]) for s in slots], [(0, True), (1, False), (2, False)])
-        self.assertEqual((slots[0]["name"], slots[1]["name"]), ("VQ35DE 60-2", ""))
+        self.assertEqual((slots[0]["name"], slots[1]["name"]), (current.NAME, ""))
 
     @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_slot_in_use_is_refused_and_nothing_is_sent(self):
@@ -368,7 +356,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertEqual((kept["slot"], kept["parameters"]["2000"] if "2000" in kept["parameters"] else None), (2, None))
         self.assertGreater(len(kept["parameters"]), 300)
         self.assertEqual(self.session.demo.active_slot, 0)              # the map in use is as it was
-        self.assertEqual(self.session.unit_slots()[1]["name"].strip(), "VQ35DE 60-2")
+        self.assertEqual(self.session.unit_slots()[1]["name"].strip(), current.NAME)
 
     @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_tune_sent_again_writes_only_what_the_slot_does_not_hold_and_the_rehearsal_says_so_first(self):
@@ -404,7 +392,7 @@ class SendingATuneTest(unittest.TestCase):
         self.assertTrue(self.wait()["result"]["verified"])
         kind = next(k for k in catalog.tables(182).values() if k.parameter == 42)
         self.assertEqual(self.session.unit.read_table(kind, slot=2).cells[0][0], 3.0)
-        self.assertAlmostEqual(self.session.unit.read_table(kind, slot=0).cells[0][0], 2.517)
+        self.assertAlmostEqual(self.session.unit.read_table(kind, slot=0).cells[0][0], 2.305)
 
     @unittest.skipUnless(current.there(), "needs the layout of map format 182")
     def test_unit_is_switched_to_the_new_tune_only_when_asked_and_only_after_a_checked_send(self):
@@ -529,7 +517,6 @@ class SendingATuneTest(unittest.TestCase):
         self.assertEqual(in_use["same"], in_use["compared"] - 1)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class EditingTest(unittest.TestCase):
     """Changing the tune file that is being browsed."""
 
@@ -570,14 +557,14 @@ class EditingTest(unittest.TestCase):
         self.assertEqual((undone["kind"], undone["cells"]), ("cells", 2))
         self.assertEqual(self.session.state()["edit"], {"can": True, "why": None, "changes": [], "undo": 0,
                                                         "live": False, "settings": True})
-        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.517)
+        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.305)
         self.assertIsNone(self.session.edit_undo())
 
     def test_changes_can_be_thrown_away(self):
         self.session.edit_cell(42, 0, 0, 3.0)
         self.session.edit_revert()
         self.assertEqual(self.session.state()["edit"]["changes"], [])
-        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.517)
+        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.305)
 
     def test_saving_gives_a_tune_file_with_the_changes(self):
         self.session.edit_setting("Config/TractionCtrlFlags/Enabled", "true")
@@ -603,10 +590,9 @@ class EditingTest(unittest.TestCase):
         self.assertEqual(self.session.table(42)["cells"][0][0], 3.0)
         self.session.close_tune()
         self.assertEqual(self.session.state()["edit"]["changes"], [])
-        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.517)
+        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.305)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class ChangingAUnitsTuneTest(unittest.TestCase):
     """Changing the tables of the tune an ECU runs, in its working memory. The ECU is always the simulated one."""
 
@@ -658,12 +644,12 @@ class ChangingAUnitsTuneTest(unittest.TestCase):
 
     def test_changed_cell_is_on_the_unit_and_in_the_table_shown(self):
         device = self.simulated()
-        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.517)
+        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.305)
         kept = self.session.edit_cell(42, 0, 0, 3.00049)
         self.assertEqual((kept, self.session.table(42)["cells"][0][0]), (3.0, 3.0))
         self.assertEqual(self.writes(device), [self.RAM])
         changes = self.session.state()["edit"]["changes"]
-        self.assertEqual([(c["parameter"], c["row"], c["column"], c["before"], c["after"]) for c in changes], [(42, 0, 0, 2.517, 3.0)])
+        self.assertEqual([(c["parameter"], c["row"], c["column"], c["before"], c["after"]) for c in changes], [(42, 0, 0, 2.305, 3.0)])
 
     def test_several_cells_are_changed_taken_back_and_put_back(self):
         device = self.simulated()
@@ -674,7 +660,7 @@ class ChangingAUnitsTuneTest(unittest.TestCase):
         self.assertEqual(len(self.session.state()["edit"]["changes"]), 2)
         self.session.edit_revert()
         self.assertEqual(self.session.state()["edit"]["changes"], [])
-        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.517)
+        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.305)
         self.assertNotIn(self.FLASH, self.writes(device))               # none of it ever went to flash
 
     def test_keeping_puts_the_changes_into_the_units_flash(self):
@@ -737,7 +723,7 @@ class ChangingAUnitsTuneTest(unittest.TestCase):
         device.silent = False                                           # and on again
         self.assertTrue(wait_for(lambda: self.session.state()["connected"], 5.0))
         self.assertTrue(wait_for(lambda: self.session.state()["edit"]["changes"] == [], 5.0))
-        self.assertAlmostEqual(self.session.table(42, fresh=True)["cells"][0][0], 2.517)
+        self.assertAlmostEqual(self.session.table(42, fresh=True)["cells"][0][0], 2.305)
 
     def test_what_the_unit_does_not_go_along_with_is_told_as_the_reason(self):
         device = self.simulated()
@@ -756,7 +742,7 @@ class ChangingAUnitsTuneTest(unittest.TestCase):
         with open(os.path.join(self.folder, files[0])) as fh:
             lines = [json.loads(line) for line in fh]
         self.assertEqual([(line["what"], line["who"], line["parameter"]) for line in lines], [("change", "agent", 42), ("undo", "page", 42)])
-        self.assertEqual(lines[0]["cells"], [{"row": 0, "column": 0, "before": 2.517, "after": 3.0}])
+        self.assertEqual(lines[0]["cells"], [{"row": 0, "column": 0, "before": 2.305, "after": 3.0}])
         self.assertGreater(lines[0]["engine"]["rpm"], 0)
         self.assertIn("time", lines[0])
 
@@ -779,7 +765,6 @@ class ChangingAUnitsTuneTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.folder), [])
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class AgentChangesTest(unittest.TestCase):
     """What an agent may change of the tune an ECU runs: nothing until it is switched on, then little at a time."""
 
@@ -814,7 +799,7 @@ class AgentChangesTest(unittest.TestCase):
         done = self.session.agent_apply(42, [[0, 0]], "multiply", 1.04)
         self.assertEqual(done["cells"], 1)
         self.assertEqual(done["changed"], [{"row": 0, "column": 0, "row_value": 400.0, "column_value": -1.0,
-                                            "before": 2.517, "after": 2.618}])
+                                            "before": 2.305, "after": 2.397}])
         self.assertEqual(self.writes(), [self.RAM])
         self.assertTrue(self.session.state()["agent"]["on"])
         self.assertEqual(len(self.session.state()["edit"]["changes"]), 1)      # the same list the page shows
@@ -904,7 +889,7 @@ class AgentChangesTest(unittest.TestCase):
         self.assertEqual(self.session.agent_undo()["parameter"], 46)
         self.assertEqual(len(self.session.agent_revert()), 1)
         self.assertEqual(self.session.state()["edit"]["changes"], [])
-        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.517)
+        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.305)
         self.assertFalse(hasattr(self.session, "agent_keep"))
         self.assertNotIn(self.FLASH, self.writes())
 
@@ -953,7 +938,7 @@ class AgentChangesTest(unittest.TestCase):
         self.session.table(42)
         before = len(self.reads_of(42))
         self.session.agent_apply(42, [[0, 0]], "multiply", 1.04)
-        self.assertEqual(self.session.table(42)["cells"][0][0], 2.618)
+        self.assertEqual(self.session.table(42)["cells"][0][0], 2.397)
         self.assertEqual(len(self.reads_of(42)) - before, 2)            # what it holds, and what it holds afterwards
 
     def test_answer_to_a_change_carries_what_the_tool_needs_without_asking_again(self):
@@ -1017,7 +1002,6 @@ class AgentChangesTest(unittest.TestCase):
                 self.session.agent_allow(True, **wrong)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class StayingConnectedTest(unittest.TestCase):
     """The ECU is switched off and on, or plugged in late, while the app runs."""
 
@@ -1087,7 +1071,6 @@ class StayingConnectedTest(unittest.TestCase):
         self.assertEqual(self.session.state()["unit"]["product"], "FT550")
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class FileSessionTest(unittest.TestCase):
     def test_map_file_alone_gives_its_tables_and_no_live_values(self):
         session = Session()
@@ -1095,12 +1078,12 @@ class FileSessionTest(unittest.TestCase):
         session.open_file(SAMPLE)
         state = session.state()
         self.assertEqual((state["source"], state["connected"]), ("file", False))
-        self.assertEqual(state["map"]["name"], "VQ35DE 60-2")
-        self.assertAlmostEqual(session.table(42)["cells"][0][0], 2.517)
+        self.assertEqual(state["map"]["name"], current.NAME)
+        self.assertAlmostEqual(session.table(42)["cells"][0][0], 2.305)
         self.assertEqual(session.frame()["values"], {})
 
 
-@unittest.skipUnless(current.there(), "FT Manager's sample tune or the layout of map format 182 is not here")
+@unittest.skipUnless(current.there(), "the layout of map format 182 is not here")
 class TablesFromTheSettingsTest(unittest.TestCase):
     """The tables read with the ECU's settings are not asked of the ECU again."""
 
@@ -1148,12 +1131,11 @@ class NoSourceTest(unittest.TestCase):
         self.assertEqual((state["source"], state["connected"], state["tables"]), ("none", False, []))
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class HttpTest(unittest.TestCase):
     def setUp(self):
         self.session = Session(ecu_logs=tempfile.mkdtemp())        # (not the logs read out of the owner's ECU)
         self.session.open_demo(SAMPLE)
-        self.server = serve(self.session, port=0, shelf=Shelf(LOGS))
+        self.server = serve(self.session, port=0, shelf=Shelf(current.log_folder()))
         self.addCleanup(self.session.close)
         self.addCleanup(self.server.shutdown)
         self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
@@ -1203,29 +1185,29 @@ class HttpTest(unittest.TestCase):
     def test_logs_of_the_folder_are_listed(self):
         _, _, body = self.get("/api/logs")
         listed = json.loads(body)
-        self.assertEqual(listed["folder"], LOGS)
+        self.assertEqual(listed["folder"], current.log_folder())
         self.assertEqual(len(listed["logs"]), 3)
 
     def test_log_is_summed_up_by_its_file_name(self):
-        _, _, body = self.get("/api/log?file=" + urllib.parse.quote(TURBO_LOG))
+        _, _, body = self.get("/api/log?file=" + urllib.parse.quote(LOG))
         summary = json.loads(body)
-        self.assertEqual((summary["firmware"], summary["channels_count"]), ("2.11", 48))
+        self.assertEqual((summary["firmware"], summary["tune"], summary["channels_count"]), ("fttune", current.NAME, 31))
 
     def test_readings_of_a_log_are_served_for_a_stretch_of_time(self):
-        _, _, body = self.get("/api/log/series?file=%s&channels=24,1&start=0&end=1&points=50" % urllib.parse.quote(TURBO_LOG))
+        _, _, body = self.get("/api/log/series?file=%s&channels=24,1&start=0&end=2&points=50" % urllib.parse.quote(LOG))
         answer = json.loads(body)
         self.assertEqual([s["id"] for s in answer["series"]], [24, 1])
-        self.assertEqual(answer["series"][0]["samples"], 101)
+        self.assertEqual(answer["series"][0]["samples"], 100)               # every 20 ms
         self.assertLessEqual(len(answer["series"][0]["values"]), 50)
 
     def test_log_is_laid_over_a_table_of_its_tune(self):
-        _, _, body = self.get("/api/log/table?file=%s&parameter=46&channel=231&start=0&end=5" % urllib.parse.quote(TURBO_LOG))
+        _, _, body = self.get("/api/log/table?file=%s&parameter=46&channel=231&start=0&end=5" % urllib.parse.quote(LOG))
         found = json.loads(body)
-        self.assertEqual((found["table"]["title"], found["readings"]), ("Main ignition table (by MAP)", 501))
+        self.assertEqual((found["table"]["title"], found["readings"]), ("Main ignition table (by MAP)", 100))   # every 50 ms
 
     def test_table_whose_axes_are_not_known_cannot_be_laid_under_a_log(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.get("/api/log/table?file=%s&parameter=59&channel=231" % urllib.parse.quote(TURBO_LOG))
+            self.get("/api/log/table?file=%s&parameter=59&channel=231" % urllib.parse.quote(LOG))
         self.assertEqual(caught.exception.code, 422)
 
     def post(self, path, body, kind="application/octet-stream"):
@@ -1234,13 +1216,12 @@ class HttpTest(unittest.TestCase):
             return reply.status, json.loads(reply.read())
 
     def test_log_file_can_be_handed_over_by_the_page(self):
-        with open(os.path.join(LOGS, TURBO_LOG), "rb") as fh:
-            status, entry = self.post("/api/logs/add?name=" + urllib.parse.quote("my run.ftml"), fh.read())
+        status, entry = self.post("/api/logs/add?name=" + urllib.parse.quote("my run.ftml"), current.log_data())
         self.assertEqual((status, entry["file"]), (201, "my run.ftml"))
         _, _, body = self.get("/api/logs")
         self.assertEqual(json.loads(body)["logs"][0]["file"], "my run.ftml")
         _, _, body = self.get("/api/log?file=" + urllib.parse.quote("my run.ftml"))
-        self.assertEqual(json.loads(body)["firmware"], "2.11")
+        self.assertEqual(json.loads(body)["firmware"], "fttune")
 
     def test_handed_over_file_that_is_not_a_log_is_refused(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -1256,8 +1237,8 @@ class HttpTest(unittest.TestCase):
     def test_search_is_served_and_includes_log_files(self):
         _, _, body = self.get("/api/search?q=idle+actuator")
         self.assertEqual(json.loads(body)["results"][0]["title"], "Idle actuator")
-        _, _, body = self.get("/api/search?q=single+turbo")
-        self.assertIn(("log", os.path.splitext(TURBO_LOG)[0]), [(r["kind"], r["title"]) for r in json.loads(body)["results"]])     # ".ftml" left out
+        _, _, body = self.get("/api/search?q=demo+drive")
+        self.assertIn(("log", os.path.splitext(LOG)[0]), [(r["kind"], r["title"]) for r in json.loads(body)["results"]])     # ".ftml" left out
 
     def test_feature_page_is_served(self):
         _, _, body = self.get("/api/feature?item=" + TRACTION)
@@ -1267,9 +1248,8 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 404)
 
     def test_tune_file_can_be_handed_over_by_the_page_and_put_away_again(self):
-        with open(OTHER_TUNE, "rb") as fh:
-            status, answer = self.post("/api/tune/open?name=" + urllib.parse.quote("Sample FuelTech.ftm"), fh.read())
-        self.assertEqual((status, answer["viewing"]), (201, {"file": "Sample FuelTech.ftm"}))
+        status, answer = self.post("/api/tune/open?name=" + urllib.parse.quote("other.ftm"), current.other_data())
+        self.assertEqual((status, answer["viewing"]), (201, {"file": "other.ftm"}))
         status, answer = self.post("/api/tune/close", b"")
         self.assertEqual((status, answer["viewing"]), (200, None))
 
@@ -1389,7 +1369,7 @@ class HttpTest(unittest.TestCase):
         _, answer = self.post("/api/agent/allow", json.dumps({"on": True}).encode(), kind="application/json")
         self.assertTrue(answer["agent"]["on"])
         _, answer = self.post("/api/agent/apply", body, kind="application/json")
-        self.assertEqual((answer["cells"], answer["changed"][0]["after"], answer["not_kept"]), (1, 2.618, 1))
+        self.assertEqual((answer["cells"], answer["changed"][0]["after"], answer["not_kept"]), (1, 2.397, 1))
         _, answer = self.post("/api/agent/undo", b"{}", kind="application/json")
         self.assertEqual((answer["undone"]["parameter"], answer["not_kept"]), (42, 0))
         with self.assertRaises(urllib.error.HTTPError) as caught:           # there is no keeping for an agent
@@ -1499,7 +1479,7 @@ class HttpTest(unittest.TestCase):
 
     def test_channel_a_log_does_not_have_is_a_404(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.get("/api/log/series?file=%s&channels=999999" % urllib.parse.quote(TURBO_LOG))
+            self.get("/api/log/series?file=%s&channels=999999" % urllib.parse.quote(LOG))
         self.assertEqual(caught.exception.code, 404)
 
     def test_the_page_itself_is_served(self):

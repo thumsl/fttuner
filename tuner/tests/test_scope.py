@@ -99,7 +99,6 @@ class DescribeTest(unittest.TestCase):
         self.assertEqual(scope.envelope([1.0, 2.0], 100), ([1.0, 2.0], [1.0, 2.0], 1))
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class CaptureTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()

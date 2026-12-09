@@ -18,7 +18,7 @@ BLOCK = 283                 # the block of settings the idle control's are in (a
 RAM, FLASH = 513, 514
 
 
-@unittest.skipUnless(current.there(), "the sample tune or the layout of map format 182 is not here")
+@unittest.skipUnless(current.there(), "the layout of map format 182 is not here")
 class UnitSettingsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -336,7 +336,6 @@ class UnitSettingsTest(unittest.TestCase):
         self.assertEqual(self.writes(), [])
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class WithoutTheSettingsTest(unittest.TestCase):
     def test_plain_simulated_unit_says_why_a_setting_cannot_be_changed(self):
         session = Session(check_every_s=0.1)
@@ -360,7 +359,6 @@ class LimitsOnSettingsTest(unittest.TestCase):
             limits.check_setting("x", "4", "5", "0")                # four steps in all from nothing
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class NotesTest(unittest.TestCase):
     def test_notes_about_a_real_unit_are_kept_in_a_file_named_after_it_and_read_back(self):
         folder = tempfile.mkdtemp()

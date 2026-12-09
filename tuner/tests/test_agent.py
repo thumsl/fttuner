@@ -1,5 +1,4 @@
 """What an agent can ask of the running app."""
-import os
 import shutil
 import tempfile
 import time
@@ -10,9 +9,9 @@ from fttune.logfile import Shelf
 from fttune.server import serve
 from fttune.session import Session
 
-SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                      "FT550 VQ35DE 60-2 VVT.ftm")
+from tests import current
+
+SAMPLE = current.SAMPLE
 
 
 def wait_for(condition, seconds=3.0):
@@ -25,9 +24,7 @@ def wait_for(condition, seconds=3.0):
     return condition()
 
 
-LOGS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                    "installer-payload", "C:", "Fueltech", "Samples")
-TURBO = "660ft - Street LS E85 single turbo 5.037s.ftml"
+LOG = "demo drive 3.ftml"               # of current.log_folder(): 40 seconds of the simulated ECU's engine
 
 
 class Served(unittest.TestCase):
@@ -36,13 +33,12 @@ class Served(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder, True)
         self.session = Session(ecu_logs=folder)
         opened(self.session)
-        server = serve(self.session, port=0, shelf=Shelf(LOGS))
+        server = serve(self.session, port=0, shelf=Shelf(current.log_folder()))
         self.addCleanup(self.session.close)
         self.addCleanup(server.shutdown)
         return agent.App("http://127.0.0.1:%d" % server.server_address[1])
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class SimulatedUnitTest(Served):
     def setUp(self):
         self.app = self.serve(lambda session: session.open_demo(SAMPLE))
@@ -51,7 +47,7 @@ class SimulatedUnitTest(Served):
     def test_status_says_what_is_connected(self):
         status = self.app.status()
         self.assertEqual((status["source"], status["connected"], status["problem"]), ("simulated ECU", True, None))
-        self.assertEqual((status["unit"]["product"], status["unit"]["firmware"]), ("FT550", "4.91"))
+        self.assertEqual((status["unit"]["product"], status["unit"]["firmware"]), ("FT550", "5.31"))
         tables = len(catalog.tables(self.session.compat))       # the simulated ECU's map format (demo.tune_for)
         self.assertEqual((status["tables"], status["live_values_being_sent"], status["map_in_use"]), (tables, 47, 1))
 
@@ -113,7 +109,7 @@ class SimulatedUnitTest(Served):
                          ("rpm", 24, 24))
         self.assertEqual((table["column_axis"]["unit"], len(table["column_axis"]["values"])), ("bar", 11))
         self.assertEqual((len(table["cells"]), len(table["cells"][0])), (24, 11))
-        self.assertAlmostEqual(table["cells"][0][0], 2.517)
+        self.assertAlmostEqual(table["cells"][0][0], 2.305)
 
     def test_table_says_where_the_engine_is_on_it_right_now(self):
         table = self.app.read_table(42)
@@ -193,7 +189,6 @@ class SimulatedUnitTest(Served):
         self.assertIn("99999", str(caught.exception))
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class ChangingTablesTest(Served):
     """The tools that change the tune the ECU runs. The ECU is the simulated one."""
 
@@ -225,7 +220,7 @@ class ChangingTablesTest(Served):
         done = self.app.change_table(42, [[0, 0], [0, 1]], "multiply", 1.04)
         self.assertEqual(done["cells_changed"], 2)
         first = done["changed"][0]
-        self.assertEqual((first["rpm"], first["bar"], first["before"], first["after"]), (400.0, -1.0, 2.517, 2.618))
+        self.assertEqual((first["rpm"], first["bar"], first["before"], first["after"]), (400.0, -1.0, 2.305, 2.397))
         self.assertEqual(done["table"], "Main fuel table A (by MAP)")
         self.assertIn("RPM", " ".join(done["engine_now"]))
         self.assertIn("working memory", done["note"])
@@ -247,7 +242,7 @@ class ChangingTablesTest(Served):
         self.assertEqual((undone["taken_back"], undone["cells_still_changed"]), ("Main ignition table (by MAP)", 1))
         back = self.app.put_back_changes()
         self.assertEqual((back["put_back"], back["cells_still_changed"]), (["Main fuel table A (by MAP)"], 0))
-        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.517)
+        self.assertAlmostEqual(self.session.table(42)["cells"][0][0], 2.305)
         self.assertNotIn(514, self.writes())
 
     def test_undo_with_nothing_to_take_back_says_so(self):
@@ -286,14 +281,13 @@ class ChangingTablesTest(Served):
                          [(42, "Main fuel table A (by MAP)"), (46, "Main ignition table (by MAP)")])
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class MapFileTest(Served):
     def setUp(self):
         self.app = self.serve(lambda session: session.open_file(SAMPLE))
 
     def test_status_says_it_is_a_file_without_live_values(self):
         status = self.app.status()
-        self.assertEqual((status["source"], status["connected"], status["map"]["name"]), ("map file", False, "VQ35DE 60-2"))
+        self.assertEqual((status["source"], status["connected"], status["map"]["name"]), ("map file", False, current.NAME))
 
     def test_table_is_read_from_the_file(self):
         table = self.app.read_table(46)
@@ -308,7 +302,6 @@ class MapFileTest(Served):
             self.assertIn("no ecu is connected", str(caught.exception).lower())
 
 
-@unittest.skipUnless(os.path.exists(os.path.join(LOGS, TURBO)), "FT Manager's sample logs are not here")
 class LogsTest(Served):
     """Logs need no ECU: a map file on its own is enough to have the app running."""
 
@@ -317,49 +310,50 @@ class LogsTest(Served):
 
     def test_logs_are_listed_by_file_name(self):
         listed = self.app.list_logs()
-        self.assertEqual(listed["folder"], LOGS)
-        self.assertIn(TURBO, [entry["file"] for entry in listed["logs"]])
+        self.assertEqual(listed["folder"], current.log_folder())
+        self.assertIn(LOG, [entry["file"] for entry in listed["logs"]])
         self.assertTrue(all(entry["megabytes"] > 0.1 for entry in listed["logs"]))
 
     def test_log_is_summed_up_with_its_channels(self):
-        log = self.app.read_log(TURBO)
-        self.assertEqual((log["firmware"], log["tune"], log["recorded"]), ("2.11", "388 advanced", "2016-04-21 15:18:11"))
-        self.assertAlmostEqual(log["starts_at_s"], -30.5)
-        self.assertAlmostEqual(log["run"]["to_s"], 5.623)
+        log = self.app.read_log(LOG)
+        self.assertEqual((log["firmware"], log["tune"], log["recorded"]), ("fttune", current.NAME, "2026-11-20 12:30:00"))
+        self.assertAlmostEqual(log["starts_at_s"], 0.02)
+        self.assertEqual(log["run"], {"from_s": 0.0, "to_s": 10.0})
         speed = next(c for c in log["channels"] if c["channel"] == 24)
-        self.assertEqual(speed, {"channel": 24, "name": "RPM", "unit": "rpm", "kind": "analog", "every_ms": 10,
-                                 "samples": 4084, "min": 544.0, "max": 7315.0})
+        self.assertEqual(speed, {"channel": 24, "name": "RPM", "unit": "rpm", "kind": "analog", "every_ms": 20,
+                                 "samples": 2001, "min": 836.0, "max": 7616.0})
 
     def test_channels_that_recorded_nothing_are_left_out_of_the_summary(self):
-        self.assertTrue(all(c["samples"] > 0 for c in self.app.read_log(TURBO)["channels"]))
+        self.assertTrue(all(c["samples"] > 0 for c in self.app.read_log(LOG)["channels"]))
 
     def test_readings_of_a_stretch_come_thinned_and_summed_up(self):
-        answer = self.app.log_readings(TURBO, [24, 1], start=0, end=5, points=40)
+        answer = self.app.log_readings(LOG, [24, 1], start=0, end=5, points=40)
         speed, pressure = answer["channels"]
-        self.assertEqual((speed["name"], speed["samples"], pressure["name"]), ("RPM", 501, "MAP"))
+        self.assertEqual((speed["name"], speed["samples"], pressure["name"]), ("RPM", 250, "MAP"))
         self.assertLessEqual(len(speed["values"]), 40)
         self.assertEqual(len(speed["values"]), len(speed["seconds"]))
         self.assertTrue(speed["min"] <= speed["mean"] <= speed["max"])
 
     def test_engine_position_on_a_table_during_a_log(self):
-        found = self.app.log_on_table(TURBO, 46, 231, start=0, end=5)
+        found = self.app.log_on_table(LOG, 46, 231, start=0, end=5)
         self.assertEqual((found["table"]["title"], found["channel"]["label"], found["readings"]),
-                         ("Main ignition table (by MAP)", "O2 Closed Loop", 501))
-        self.assertEqual(sum(cell["readings"] + cell["left_out"] for cell in found["cells"]), 501)
+                         ("Main ignition table (by MAP)", "O2 Closed Loop", 100))
+        self.assertEqual(sum(cell["readings"] + cell["left_out"] for cell in found["cells"]), 100)
         self.assertEqual(found["bounds"], {"low": 0.6, "high": 1.3, "from": "autotune"})
         self.assertEqual(found["left_out"], sum(cell["left_out"] for cell in found["cells"]))
 
     def test_readings_kept_over_a_table_can_be_chosen(self):
-        every = self.app.log_on_table(TURBO, 46, 231, start=0, end=5, every=True)
+        every = self.app.log_on_table(LOG, 46, 231, start=0, end=5, every=True)
         self.assertEqual((every["bounds"]["from"], every["left_out"]), ("every", 0))
-        self.assertEqual(sum(cell["readings"] for cell in every["cells"]), 501)
-        given = self.app.log_on_table(TURBO, 46, 231, start=0, end=5, low=0.8, high=0.9)
-        self.assertEqual(given["bounds"], {"low": 0.8, "high": 0.9, "from": "given"})
+        self.assertEqual(sum(cell["readings"] for cell in every["cells"]), 100)
+        given = self.app.log_on_table(LOG, 46, 231, start=0, end=5, low=0.97, high=1.02)
+        self.assertEqual(given["bounds"], {"low": 0.97, "high": 1.02, "from": "given"})
         kept = [cell for cell in given["cells"] if cell["readings"]]
-        self.assertTrue(all(0.8 <= cell["min"] <= cell["max"] <= 0.9 for cell in kept))
-        self.assertEqual(self.app.log_on_table(TURBO, 46, 24, start=0, end=5)["left_out"], 0)     # engine speed
+        self.assertTrue(kept and given["left_out"])
+        self.assertTrue(all(0.97 <= cell["min"] <= cell["max"] <= 1.02 for cell in kept))
+        self.assertEqual(self.app.log_on_table(LOG, 46, 24, start=0, end=5)["left_out"], 0)     # engine speed
         with self.assertRaises(agent.ToolError) as caught:
-            self.app.log_on_table(TURBO, 46, 231, low=1.2, high=0.8)
+            self.app.log_on_table(LOG, 46, 231, low=1.2, high=0.8)
         self.assertIn("above the highest", str(caught.exception))
 
     def test_log_that_is_not_there_is_refused_in_plain_words(self):
@@ -371,27 +365,25 @@ class LogsTest(Served):
 
     def test_channel_a_log_does_not_have_is_refused_in_plain_words(self):
         with self.assertRaises(agent.ToolError) as caught:
-            self.app.log_readings(TURBO, [999999])
+            self.app.log_readings(LOG, [999999])
         self.assertIn("999999", str(caught.exception))
 
     def test_table_that_cannot_be_laid_under_a_log_says_why(self):
         with self.assertRaises(agent.ToolError) as caught:
-            self.app.log_on_table(TURBO, 59, 231)
+            self.app.log_on_table(LOG, 59, 231)
         self.assertIn("axes", str(caught.exception))
 
 
 def _harness_there():
     """Whether fttune's own code reads the tune of the simulated ECU these tests use (tests/current.py)."""
-    from tests import current
     return current.there()
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE) and _harness_there(), "the sample tune or the layout of map format 182 is not here")
+@unittest.skipUnless(_harness_there(), "the layout of map format 182 is not here")
 class EcuLogsTest(Served):
     """The logs in a simulated ECU's own memory, read out and then read like any other log."""
 
     def setUp(self):
-        from tests import current
         self.app = self.serve(lambda session: session.open_demo(current.path()))
         self.session.demo.memory_delay_s = 0
         wait_for(lambda: self.session.frame()["slot"] is not None)
@@ -402,7 +394,7 @@ class EcuLogsTest(Served):
         self.assertEqual((listed["logs"][0]["name"], listed["logs"][0]["map_slot"], listed["logs"][0]["file"]), ("Log 3", 1, None))
         fetched = self.app.fetch_ecu_log()
         self.assertEqual((fetched["file"], fetched["read_before"]), ("Simulated ECU, log 3.ftml", False))
-        self.assertEqual(fetched["read_log"]["tune"], "VQ35DE 60-2")
+        self.assertEqual(fetched["read_log"]["tune"], current.NAME)
         self.assertIn("read from the ECU just now", fetched["tune"])
         self.assertEqual([cut["cause"] for cut in fetched["read_log"]["cuts"]], [7002])      # the rev limiter
         runs = self.app.log_readings(fetched["file"], ["cuts"])["channels"][0]["runs"]

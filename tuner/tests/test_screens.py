@@ -19,7 +19,7 @@ BY_TIMING = "Config/IdleFlags/IdleEnabled"          # FT Manager's "Idle by timi
 TRACTION = "Config/TractionCtrlFlags/Enabled"
 FUEL_MAP, FUEL_TPS, IGN_MAP, IGN_TPS, IGN_SIMPLE = 42, 44, 46, 47, 72
 DWELL_MAP, DWELL_RPM = 735, 733
-THERE = os.path.exists(SAMPLE) and screens.data() is not None
+THERE = screens.data() is not None
 
 
 def rows_of(page):
@@ -39,7 +39,7 @@ def rows_of(page):
     return found
 
 
-@unittest.skipUnless(THERE, "FT Manager's sample maps or the data read out of FT Manager are not here")
+@unittest.skipUnless(THERE, "the data read out of FT Manager (screens.json) is not here")
 class ViewTest(unittest.TestCase):
     def setUp(self):
         self.draft = edit.Draft(mapfile.MapFile(SAMPLE))
@@ -167,7 +167,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(view.worked({"o": "or", "a": [known, unknown]}), 1)
 
 
-@unittest.skipUnless(THERE, "FT Manager's sample maps or the data read out of FT Manager are not here")
+@unittest.skipUnless(THERE, "the data read out of FT Manager (screens.json) is not here")
 class TablesAsFtManagerNamesThemTest(unittest.TestCase):
     def test_rows_columns_and_cells_are_named_with_their_units(self):
         kinds = catalog.tables(182)
@@ -188,7 +188,7 @@ class TablesAsFtManagerNamesThemTest(unittest.TestCase):
         self.assertEqual(catalog.tables(182)[375].title, "Timing table for rev launch")
 
 
-@unittest.skipUnless(THERE, "FT Manager's sample maps or the data read out of FT Manager are not here")
+@unittest.skipUnless(THERE, "the data read out of FT Manager (screens.json) is not here")
 class SessionPagesTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
@@ -291,7 +291,7 @@ class SessionPagesTest(unittest.TestCase):
             self.assertTrue(json.loads(reply.read())["prefs"]["show_off"])
 
 
-@unittest.skipUnless(THERE, "FT Manager's sample maps or the data read out of FT Manager are not here")
+@unittest.skipUnless(THERE, "the data read out of FT Manager (screens.json) is not here")
 class AgentAtStartTest(unittest.TestCase):
     def session(self, **chosen):
         prefs = Prefs(None)

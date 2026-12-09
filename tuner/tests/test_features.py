@@ -1,12 +1,10 @@
 """Which features of a tune are switched on, and which tables are in use, read from the tune's settings."""
-import os
 import unittest
 
 from fttune import catalog, features, mapfile
+from tests import current
 
-SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                      "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE = current.SAMPLE
 TRACTION, CLOSED_LOOP, NITROUS, TIME_BASED = ("SEC_ITEM_ADJCMP_TRACTIONCTRL", "SEC_ITEM_MAPINJ_LAMBDACLOSEDLOOP",
                                               "SEC_ITEM_ADJCMP_NOXCTRL", "SEC_ITEM_ADJCMP_TMRBASED")
 
@@ -53,7 +51,6 @@ class SwitchRulesTest(unittest.TestCase):
             self.assertIn(item, items)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class SampleMapTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

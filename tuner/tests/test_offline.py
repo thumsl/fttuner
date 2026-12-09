@@ -18,7 +18,7 @@ FUEL, SPARK = 42, 46
 RAM, FLASH = 513, 514
 
 
-@unittest.skipUnless(current.there(), "the sample tune or the layout of map format 182 is not here")
+@unittest.skipUnless(current.there(), "the layout of map format 182 is not here")
 class OfflineTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

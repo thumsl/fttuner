@@ -2,16 +2,28 @@
 import io
 import json
 import os
+import shutil
+import tempfile
 import unittest
 import urllib.request
+import xml.etree.ElementTree as ET
 from contextlib import redirect_stderr, redirect_stdout
 
-from fttune import cli
+from fttune import cli, edit, mapfile
 from fttune.session import Session
+from tests import current
 
-SAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                       "installer-payload", "C:", "Fueltech")
-SAMPLE = os.path.join(SAMPLES, "_SAMPLE START MAPS", "Import Drag Race", "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE = current.SAMPLE
+
+
+def named(name, folder):
+    """The demo tune, called something else, in a file of its own."""
+    root = current.made_from()._root
+    root.find("Name").text = name
+    path = os.path.join(folder, "named.ftm")
+    with open(path, "wb") as fh:
+        fh.write(edit.saved(mapfile.MapFile(path, text=ET.tostring(root))))
+    return path
 
 
 class NoUsbSession(Session):
@@ -23,13 +35,14 @@ class NoUsbSession(Session):
         self.asked_for_usb = True
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class StartTest(unittest.TestCase):
     def start(self, *arguments):
         out = io.StringIO()
+        logs = tempfile.mkdtemp(prefix="fttune-test-")         # what is read out of an ECU: nothing yet
+        self.addCleanup(shutil.rmtree, logs, True)
         with redirect_stdout(out):
             session, server = cli.start(list(arguments) + ["--port", "0", "--no-browser", "--no-update-check"],
-                                        session=NoUsbSession())
+                                        session=NoUsbSession(ecu_logs=logs))
         self.addCleanup(session.close)
         self.addCleanup(server.shutdown)
         self.said = out.getvalue()
@@ -38,12 +51,14 @@ class StartTest(unittest.TestCase):
             return session, json.loads(reply.read())
 
     def test_demo_serves_a_simulated_unit_holding_the_given_map(self):
-        _, state = self.start("--demo", SAMPLE)
-        self.assertEqual((state["source"], state["map"]["name"]), ("demo", "VQ35DE 60-2"))
+        folder = tempfile.mkdtemp(prefix="fttune-test-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        _, state = self.start("--demo", named("given map", folder))
+        self.assertEqual((state["source"], state["map"]["name"]), ("demo", "given map"))
 
-    def test_demo_without_a_map_uses_one_of_ft_managers_samples(self):
+    def test_demo_without_a_map_uses_fttunes_own_demo_tune(self):
         _, state = self.start("--demo")
-        self.assertEqual((state["source"], state["connected"]), ("demo", True))
+        self.assertEqual((state["source"], state["connected"], state["map"]["name"]), ("demo", True, current.NAME))
 
     def test_map_serves_the_file_on_its_own(self):
         _, state = self.start("--map", SAMPLE)
@@ -58,13 +73,13 @@ class StartTest(unittest.TestCase):
             return json.loads(reply.read())
 
     def test_logs_come_from_the_folder_named(self):
-        folder = os.path.join(SAMPLES, "Samples")
+        folder = current.log_folder()
         listed = self.logs(self.start("--map", SAMPLE, "--logs", folder))
-        self.assertEqual((listed["folder"], len(listed["logs"])), (folder, 3))
+        self.assertEqual((listed["folder"], len(listed["logs"])), (folder, current.DRIVES))
 
-    def test_without_a_folder_named_ft_managers_sample_logs_are_offered(self):
+    def test_without_a_folder_named_only_the_logs_read_out_of_an_ecu_are_offered(self):
         listed = self.logs(self.start("--map", SAMPLE))
-        self.assertEqual(len(listed["logs"]), 3)
+        self.assertEqual((listed["folder"], listed["logs"]), (None, []))
 
     def test_it_says_where_the_page_is_and_that_a_real_unit_is_only_read(self):
         session, _ = self.start("--demo", SAMPLE)

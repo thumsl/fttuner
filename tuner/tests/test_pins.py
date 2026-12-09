@@ -106,7 +106,6 @@ class RequestTest(unittest.TestCase):
                          (("A1", "blue", 1), ("B1", "gray", 1), ("C1", "yellow", 1), ("A9", "blue", 9), ("C8", "yellow", 8)))
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class BenchTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()

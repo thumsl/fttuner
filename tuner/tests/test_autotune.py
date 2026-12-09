@@ -11,10 +11,9 @@ import unittest
 
 from fttune import autotune
 from fttune.tables import Table
+from tests import current
 
-SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                      "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS", "Import Drag Race",
-                      "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE = current.SAMPLE
 ROWS = [1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0]
 COLUMNS = [-0.8, -0.6, -0.4, -0.2, 0.0, 0.5, 1.0]
 
@@ -415,7 +414,6 @@ def reading_of(values):
             "target": values[151], "correction": values[152], "temp": values[3], "pulse": values[25]}
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class SimulatedEngineTest(unittest.TestCase):
     """The simulated ECU's engine, whose lambda follows its fuel table, and autotune on it."""
 
@@ -493,7 +491,6 @@ FAST = {"rpm_min": 500, "temp_min": 0, "level": "fast", "evidence_s": 0.3, "writ
 RAM, FLASH = 513, 514
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class SessionTest(unittest.TestCase):
     """The session runs autotune against the simulated ECU, in real time."""
 
@@ -680,7 +677,6 @@ class SessionTest(unittest.TestCase):
         self.assertEqual((taken["who"], taken["stats"]["writes"]), ("agent", 0))
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class OverHttpTest(unittest.TestCase):
     """What the page and the agent tools are given, over a served simulated ECU."""
 
