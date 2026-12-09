@@ -76,16 +76,18 @@ DRIVES = len(demolog.DRIVES)    # the logs there are: 1 (180 s), 2 (300 s) and 3
 RECORDED = {number: datetime.datetime(2026, 11, 20, 9 + number, 30) for number in range(1, DRIVES + 1)}
 
 
-def log_data(number=DRIVES):
-    """The bytes of a log file (.ftml) fttune writes of one of the simulated ECU's logs, named "Simulated ECU, log N"."""
-    if number not in _logs:
+def log_data(number=DRIVES, software="fttune"):
+    """The bytes of a log file (.ftml) fttune writes of one of the simulated ECU's logs, named "Simulated ECU, log N".
+    ``software``: what the file says made it; "fttune" marks a log as read out of an ECU (logfile.LogFile.from_ecu)."""
+    if (number, software) not in _logs:
         held = made_from()
         memory = demolog.Memory(demo.Engine(held), held.compat, 0)
-        for made in memory.logs:
-            raw = bytes(memory.data[made["start"]:made["end"]])
-            _logs[made["number"]] = logdecode.log_file(raw, held.compat, held, "Simulated ECU, log %d" % made["number"],
-                                                       made["start"], made["end"], when=RECORDED[made["number"]])[0]
-    return _logs[number]
+        made = memory.logs[number - 1]
+        raw = bytes(memory.data[made["start"]:made["end"]])
+        _logs[(number, software)] = logdecode.log_file(raw, held.compat, held, "Simulated ECU, log %d" % number,
+                                                       made["start"], made["end"], software=software,
+                                                       when=RECORDED[number])[0]
+    return _logs[(number, software)]
 
 
 def log_folder():

@@ -1,11 +1,10 @@
 """The logs an ECU keeps in its own memory: its list of them, reading one out, and fttune making a log file of it
 (logdecode.py). The ECU is always the simulated one (demolog.py), also where the session is made to take it for a real
-one. Where FuelTech's code can be run, the list and the bytes are compared with what FuelTech's Device makes of the
-same memory; the log files themselves are compared with FuelTech's in test_logdecode.py."""
+one. The comparison of the list and the bytes with what FuelTech's Device makes of the same memory, and of the log files
+with FuelTech's own, is kept in a private lab, out of this repository."""
 import json
 import os
 import shutil
-import sys
 import tempfile
 import threading
 import time
@@ -22,21 +21,16 @@ from fttune.session import Session
 from fttune.unit import Refused, Stopped, Unit
 from ftflash import model
 
+from tests import current
 from tests.test_session import SAMPLE, wait_for
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
-import fueltech                                                      # noqa: E402
-import yardstick                                                     # noqa: E402
-
-THERE = os.path.exists(SAMPLE)
 DATA = all(os.path.exists(os.path.join(catalog.DATA, name)) for name in ("log_channels.json", "measures.json"))
-HARNESS = THERE and yardstick.harness() is not None
-# A log is made with the tune of its slot, read from the ECU: the simulated ECU runs the sample tune as map format 182
+# A log is made with the tune of its slot, read from the ECU: the simulated ECU runs the demo tune, of map format 182
 # (the owner's FT550's), one whose settings fttune reads (a checked layout, fttune/layout.py)
 FORMAT = 182
-READY = THERE and DATA and sending.missing_layout(FORMAT) is None
-NOT_READY = ("FT Manager's sample maps, the data the log decoder reads (tools/gen_logdecode.py) or a checked layout of "
-             "map format %d are not here" % FORMAT)
+READY = DATA and sending.missing_layout(FORMAT) is None
+NOT_READY = ("the data the log decoder reads (data/log_channels.json, data/measures.json) or a checked layout of map "
+             "format %d is not here" % FORMAT)
 _FOLDER = tempfile.mkdtemp(prefix="fttune-test-")
 
 
@@ -45,7 +39,7 @@ def tearDownModule():
 
 
 def sample_tune():
-    """The sample tune as one of map format FORMAT: the path of a file of this test run's own."""
+    """The demo tune as one of map format FORMAT: the path of a file of this test run's own."""
     path = os.path.join(_FOLDER, "sample %d.ftm" % FORMAT)
     if not os.path.exists(path):
         tune = mapfile.MapFile(SAMPLE)
@@ -129,7 +123,6 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual(logmemory.share(10 ** 12, _Status()), 100.0)
 
 
-@unittest.skipUnless(THERE, "FT Manager's sample maps are not here")
 class ReadMemoryTest(unittest.TestCase):
     """Unit.read_memory against the simulated ECU: Device.ReadMemory's pieces, and what it does when they go wrong."""
 
@@ -187,7 +180,6 @@ class ReadMemoryTest(unittest.TestCase):
         self.assertLess(found[2][2] - found[2][1], found[0][2] - found[0][1])
 
 
-@unittest.skipUnless(THERE, "FT Manager's sample maps are not here")
 class ShelfTest(unittest.TestCase):
     """The shelf of logs lists and opens those read out of an ECU beside the folder's own."""
 
@@ -195,13 +187,12 @@ class ShelfTest(unittest.TestCase):
         folders = [tempfile.mkdtemp(prefix="fttune-test-") for _ in range(2)]
         for folder in folders:
             self.addCleanup(shutil.rmtree, folder, True)
-        sample = os.path.join(os.path.dirname(SAMPLE), "..", "..", "Samples")
-        names = sorted(name for name in os.listdir(sample) if name.endswith(".ftml"))
-        shutil.copy(os.path.join(sample, names[0]), os.path.join(folders[0], "mine.ftml"))
-        shutil.copy(os.path.join(sample, names[1]), os.path.join(folders[1], "550X-log1-abc.ftml"))
+        with open(os.path.join(folders[0], "mine.ftml"), "wb") as fh:
+            fh.write(current.log_data(1, software="5.31"))              # one not read out of an ECU by fttune
+        with open(os.path.join(folders[1], "550X-log1-abc.ftml"), "wb") as fh:
+            fh.write(current.log_data(2))
         shelf = logfile.Shelf(folders[0], ecu_folder=folders[1])
-        with open(os.path.join(sample, names[2]), "rb") as fh:
-            shelf.add("Simulated ECU, log 3.ftml", fh.read(), ecu=True)
+        shelf.add("Simulated ECU, log 3.ftml", current.log_data(3), ecu=True)
         listed = {entry["file"]: entry["ecu"] for entry in shelf.list()}
         self.assertEqual(listed, {"mine.ftml": False, "550X-log1-abc.ftml": True, "Simulated ECU, log 3.ftml": True})
         self.assertTrue(shelf.open("550X-log1-abc.ftml").describe()["from_ecu"])
@@ -262,8 +253,8 @@ class FetchOnTheSimulatedEcuTest(unittest.TestCase):
             _recorded_matches(self, log, self.session.demo.log_memory.logs[number - 1]["recorded"], FORMAT)
             summary = log.describe()
             self.assertTrue(summary["from_ecu"])
-            self.assertEqual((summary["firmware"], summary["tune"]), ("fttune", "VQ35DE 60-2"))
-            self.assertEqual(summary["notes"]["MapInfo"], "Map #1: VQ35DE 60-2")     # FT Manager's own English for "Ajuste"
+            self.assertEqual((summary["firmware"], summary["tune"]), ("fttune", current.NAME))
+            self.assertEqual(summary["notes"]["MapInfo"], "Map #1: " + current.NAME)  # FT Manager's own English for "Ajuste"
         listed = self.session.ecu_logs()["logs"]
         self.assertEqual([entry["file"] for entry in listed], done["files"])     # "already read", and where
 
@@ -314,7 +305,6 @@ class RefusalsTest(unittest.TestCase):
         self.assertIn("formato de mapa da ECU é 133", portuguese)
         self.assertNotIn("another way", portuguese)
 
-    @unittest.skipUnless(THERE, "FT Manager's sample maps are not here")
     def test_a_log_decoded_on_another_slot_than_its_tunes_is_refused(self):
         words, _ = demolog.log_words(demo.Engine(mapfile.MapFile(SAMPLE)), 182, 2, 9.5, 0, 1)
         raw = demolog.laid_out(words)
@@ -323,7 +313,6 @@ class RefusalsTest(unittest.TestCase):
             logmemory.Logbook._made(raw, 182, a_tune(), "Log 1", 2560, 2560 + len(raw), 1)
         self.assertIn("recorded on map slot 1, not 2", str(caught.exception))
 
-    @unittest.skipUnless(THERE, "FT Manager's sample maps are not here")
     def test_without_the_decoders_data_the_list_is_read_and_a_log_is_not_and_it_says_why(self):
         session = Session(ecu_logs=tempfile.mkdtemp(prefix="fttune-test-"))
         self.addCleanup(session.close)
@@ -337,7 +326,6 @@ class RefusalsTest(unittest.TestCase):
         self.assertIn("log_channels.json is missing", str(caught.exception))
         self.assertIsNone(session.state()["ecu_logs"])
 
-    @unittest.skipUnless(THERE, "FT Manager's sample maps are not here")
     def test_where_the_slots_tune_cannot_be_read_the_list_is_read_and_a_log_is_not_and_it_says_why(self):
         session = Session(ecu_logs=tempfile.mkdtemp(prefix="fttune-test-"))
         self.addCleanup(session.close)
@@ -453,52 +441,6 @@ class ALogsTuneIsNamedThroughTheSlotInUseTest(unittest.TestCase):
         self.assertEqual(read.name.strip(), self.tune.name.strip())
 
 
-@unittest.skipUnless(HARNESS, "FuelTech's code cannot be run here (dotnet and the built harness)")
-class AgainstFueltechsCodeTest(unittest.TestCase):
-    """What fttune does itself, against FuelTech's own Device and converters run through the harness."""
-
-    def device(self):
-        device = demo.DemoUnit(mapfile.MapFile(SAMPLE))
-        device.memory_delay_s = 0
-        return device
-
-    def test_its_list_of_logs_and_its_bytes_are_fueltechs_and_asked_for_the_same_way(self):
-        theirs = self.device()
-        log = demolog.Memory(demo.Engine(theirs.tune), 172, 0).logs[2]
-        answers = yardstick.run_fueltech([{"op": "datalogger_dir", "filter": True},
-                                        {"op": "read_memory", "dev": 1, "mem": 5, "index": log["start"],
-                                         "size": log["end"] - log["start"]}], theirs)
-        listed, data = answers[0]["result"], bytes.fromhex(answers[1]["result"])
-        ours = self.device()
-        link = Link(ours, poll_ms=5).start()
-        self.addCleanup(link.close)
-        unit = Unit(link)
-        status = model.StatusInfo.parse(ours._status())
-        found = logmemory.directory(lambda a, s: unit.read_memory(5, a, s), status)[0]
-        asked_by_us = [p for c, p in ours.requests if c == READ_MEMORY]
-        self.assertEqual(listed, [{"name": "Log %d" % n, "start": start, "end": end} for n, start, end in found])
-        self.assertEqual(data, unit.read_memory(5, log["start"], log["end"] - log["start"]))
-        asked_by_them = [p for c, p in theirs.requests if c == READ_MEMORY]
-        self.assertEqual(asked_by_them[:len(asked_by_us)], asked_by_us)          # the list: the very same requests
-
-    def test_a_list_that_is_out_of_order_is_read_as_fueltechs_code_reads_it(self):
-        def spoilt():                   # the first log's page erased, the second's holding something that is no log
-            device = self.device()
-            device.log_memory = demolog.Memory(demo.Engine(device.tune), device.tune.compat, 0)
-            first, second = (log["start"] for log in device.log_memory.logs[:2])
-            device.log_memory.data[first:first + 2] = b"\xff\xff"
-            device.log_memory.data[second:second + 2] = b"\x12\x34"
-            return device
-        listed = yardstick.run_fueltech([{"op": "datalogger_dir", "filter": True}], spoilt())[0]["result"]
-        ours = spoilt()
-        link = Link(ours, poll_ms=5).start()
-        self.addCleanup(link.close)
-        unit = Unit(link)
-        found = logmemory.directory(lambda a, s: unit.read_memory(5, a, s), model.StatusInfo.parse(ours._status()))[0]
-        self.assertEqual(len(found), 2)                 # the erased page to the third log, and the third log
-        self.assertEqual(listed, [{"name": "Log %d" % n, "start": start, "end": end} for n, start, end in found])
-
-
 @unittest.skipUnless(READY, NOT_READY)
 class CutsAndSavingTest(unittest.TestCase):
     """A log read out of the simulated ECU: what cut its engine, as one; saved as it is, and opened again."""
@@ -575,28 +517,6 @@ class CutsAndSavingTest(unittest.TestCase):
         with open(os.path.join(folder, "kept.ftml"), "wb") as fh:
             fh.write(data)
         self.assertEqual(logfile.Shelf(folder).data("kept.ftml"), data)
-
-    @unittest.skipUnless(HARNESS, "FuelTech's code cannot be run here (dotnet and the built harness)")
-    def test_fueltechs_own_loader_reads_the_file_as_fttune_does(self):
-        folder = tempfile.mkdtemp(prefix="fttune-test-")
-        self.addCleanup(shutil.rmtree, folder, True)
-        path = os.path.join(folder, "ours.ftml")
-        with open(path, "wb") as fh:
-            fh.write(self.session.shelf.data(self.file))
-        theirs = fueltech.run([{"op": "log_summary", "path": path}])[0]
-        self.assertNotIn("exception", theirs)
-        theirs, mine = theirs["result"], logfile.LogFile(path)
-        self.assertEqual((mine.software_version, mine.ecu, mine.tune.name), (theirs["sw_version"], theirs["ecu_info"],
-                                                                             theirs["map_name"]))
-        self.assertEqual(mine.recorded.strftime("%Y-%m-%d %H:%M:%S"), theirs["date_session"])
-        self.assertEqual(len(mine.channels), len(theirs["channels"]))
-        for ours, their in zip(mine.channels, theirs["channels"]):
-            self.assertEqual((ours.id, ours.every_ms, len(ours.values), ours.kind),
-                             (their["type"], their["sample_rate"], their["count"],
-                              ["analog", "digital", "cut", "gear"][their["kind"]]))
-            if their["count"]:
-                self.assertEqual((min(ours.values), max(ours.values), ours.values[0], ours.values[-1]),
-                                 (their["min"], their["max"], their["first"], their["last"]))
 
 
 @unittest.skipUnless(READY, NOT_READY)
