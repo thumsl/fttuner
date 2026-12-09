@@ -8,8 +8,10 @@ six-cylinder with a 60-2 wheel).
 The logs are those of the simulated ECU's log memory (demolog.py) holding the demo tune, made into log files by
 fttune's own code (logdecode.log_file) as when they are read out of it.
 """
+import atexit
 import datetime
 import os
+import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 
@@ -47,6 +49,7 @@ def path(compat=FORMAT):
     if not os.path.exists(where):
         with open(where, "wb") as fh:
             fh.write(data(compat))
+        atexit.register(os.remove, where)
     return where
 
 
@@ -95,6 +98,7 @@ def log_folder():
     where = os.path.join(tempfile.gettempdir(), "fttune-test-logs-%d" % os.getpid())
     if not os.path.isdir(where):
         os.makedirs(where)
+        atexit.register(shutil.rmtree, where, True)
         for number in range(1, DRIVES + 1):
             with open(os.path.join(where, "demo drive %d.ftml" % number), "wb") as fh:
                 fh.write(log_data(number))
