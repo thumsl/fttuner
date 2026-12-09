@@ -1,26 +1,15 @@
 """FT Manager's own conduct around its converters: before a write, after a read, and on loading an older tune file.
 
-Each rule is tried on a small tune made here, so that these run anywhere. Where FuelTech's own code can be run, the
-rules are also compared with it on FT Manager's sample tunes and on the owner's tune (from a log read out of the car's
-ECU), where those are on this computer.
+Each rule is tried on a small tune made here, so that these run anywhere. Their comparison with FuelTech's own code,
+on FT Manager's sample tunes and on the owner's tune, is kept in a private lab, out of this repository.
 """
-import glob
 import os
-import shutil
-import sys
-import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
-from fttune import edit, mapfile, tidy
+from fttune import _paths, mapfile, tidy                             # noqa: F401  (_paths makes ftflash importable)
 
 TUNER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ROOT = os.path.dirname(TUNER)
-SAMPLES = os.path.join(ROOT, "installer-payload", "C:", "Fueltech")
-OWNER_LOGS = os.path.join(ROOT.split(os.sep + os.path.join(".claude", "worktrees"))[0], "tuner", "logs")
-sys.path.insert(0, os.path.join(TUNER, "tools"))
-sys.path.insert(0, os.path.join(ROOT, "flasher"))
-import fueltech                                                      # noqa: E402
 
 
 # ---- a small tune made by hand ---------------------------------------------------------------------------------------
@@ -621,138 +610,6 @@ class CoversTest(unittest.TestCase):
         self.assertTrue(tidy.covers("on_load", 182, file_version=123))
         self.assertFalse(tidy.covers("on_load", 182, file_version=122))
         self.assertFalse(tidy.covers("something else", 182))
-
-
-# ---- compared with FuelTech's own code ---------------------------------------------------------------------------------
-
-def _owner_tune():
-    """The tune of the owner's ECU, from the newest of its logs; None where those are not on this computer."""
-    from fttune import logfile
-    found = sorted(glob.glob(os.path.join(OWNER_LOGS, "*.ftml")))
-    return logfile.LogFile(found[-1]).tune if found else None
-
-
-def _samples(count):
-    found = sorted(glob.glob(os.path.join(SAMPLES, "**", "*.ftm"), recursive=True))
-    step = max(1, len(found) // count)
-    return found[::step][:count]
-
-
-def _leaves(root):
-    out = []
-
-    def walk(node, place):
-        if not len(node):
-            out.append((place, (node.text or "").strip()))
-        seen = {}
-        for child in node:
-            seen[child.tag] = seen.get(child.tag, -1) + 1
-            walk(child, "%s/%s[%d]" % (place, child.tag, seen[child.tag]))
-    for child in root:
-        if child.tag not in ("SERIAL", "SW_Version", "Index", "Name"):
-            walk(child, child.tag)
-    return out
-
-
-def _differences(a, b):
-    def same(x, y):
-        if x == y:
-            return True
-        try:
-            return abs(float(x) - float(y)) <= 1e-9 * max(abs(float(x)), abs(float(y)))
-        except ValueError:
-            return False
-    left, right = dict(_leaves(a)), dict(_leaves(b))
-    return sorted(p for p in set(left) | set(right) if not same(left.get(p), right.get(p)))[:10]
-
-
-@unittest.skipUnless(fueltech.available() and os.path.isdir(SAMPLES), "needs the FuelTech-code harness and the sample tunes")
-class AgainstFuelTechTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.folder = tempfile.mkdtemp(prefix="fttune-tidy-")
-        cls.current = []
-        calls = []
-        for number, path in enumerate(_samples(4)):
-            calls.append({"op": "resave_tune", "path": path, "save_to": os.path.join(cls.folder, "%d.ftm" % number)})
-        for call, answer in zip(calls, fueltech.run(calls)):
-            if (answer.get("result") or {}).get("saved"):
-                cls.current.append(call["save_to"])
-        owner = _owner_tune()
-        if owner is not None:
-            path = os.path.join(cls.folder, "owner.ftm")
-            with open(path, "wb") as fh:
-                fh.write(edit.saved(owner))
-            cls.current.append(path)
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.folder, ignore_errors=True)
-
-    def test_fix_ups_encode_as_fuel_techs_own(self):
-        calls = []
-        for number, path in enumerate(self.current):
-            fixed = os.path.join(self.folder, "fixed%d.ftm" % number)
-            with open(fixed, "wb") as fh:
-                fh.write(edit.saved(tidy.fix_ups(mapfile.MapFile(path))[0]))
-            calls += [{"op": "adjust_buffers_from_file", "path": path, "parameters": "all", "fix": True},
-                      {"op": "adjust_buffers_from_file", "path": fixed, "parameters": "all", "fix": False}]
-        answers = fueltech.run(calls)
-        for number, path in enumerate(self.current):
-            theirs, ours = answers[2 * number]["result"], answers[2 * number + 1]["result"]
-            self.assertEqual([k for k in theirs if theirs[k] != ours.get(k)], [], path)
-
-    def test_on_load_of_a_current_file_is_fuel_techs_loader(self):
-        calls = [{"op": "resave_tune", "path": path, "save_to": path + ".again"} for path in self.current]
-        fueltech.run(calls)
-        for path in self.current:
-            mine = tidy.on_load(mapfile.MapFile(path))
-            self.assertEqual(_differences(mapfile.MapFile(path + ".again")._root, mine._root), [], path)
-
-    def test_before_write_sends_what_fuel_techs_own_sends_and_after_read_reads_as_it_reads(self):
-        # What FT Manager sends is compared, not the tune it keeps: after sending, Device.WriteAdjust reads parameter 297
-        # and the log settings back into the tune and converts it as after a read.
-        import yardstick
-        from fttune.link import READ_RAM
-
-        class Holder(yardstick.StandIn):
-            def _answer(self, request):                     # no tuner's password
-                if request.command == READ_RAM and request.payload == (183).to_bytes(2, "big"):
-                    return bytes([1]) + request.payload + bytes(16)
-                return super()._answer(request)
-
-        path = self.current[-1]                             # the owner's tune where it is here
-        tune = tidy.on_load(mapfile.MapFile(path))          # FuelTech's write_adjust loads the file
-        answer = status(tune.compat, tune.product_id)
-        read = os.path.join(self.folder, "read.ftm")
-        writer = Holder(answer)
-        yardstick.run_fueltech([{"op": "write_adjust", "path": path, "slot": 1, "active": 0}], writer)
-        held = {p: v for (slot, p), v in writer.memory.items() if slot == 1}
-        mine = os.path.join(self.folder, "mine.ftm")
-        with open(mine, "wb") as fh:
-            fh.write(edit.saved(tidy.before_write(tune, answer)[0]))
-        ours = fueltech.run([{"op": "adjust_buffers_from_file", "path": mine, "parameters": "all", "fix": False}])[0]["result"]
-        ours = {int(k): bytes.fromhex(v) for k, v in ours.items() if k != "compat" and v}
-        whole = held.get(460, b"") + held.get(1116, b"")
-        self.assertEqual([p for p in held if p not in (460, 1116) and ours.get(p) != held[p]], [])
-        self.assertIn(ours.get(460), (whole, held.get(460)))
-        reader = Holder(answer)
-        reader.memory = dict(writer.memory)
-        yardstick.run_fueltech([{"op": "read_adjust", "slot": 1, "active": 1, "save_to": read}], reader)
-        order = []
-        for request in reader.packets:
-            number = int.from_bytes(request.payload, "big") if request.command == READ_RAM else None
-            if number is not None and number not in order:
-                order.append(number)
-        held[460] = whole
-        held.pop(1116, None)
-        decoded = os.path.join(self.folder, "decoded.ftm")
-        fueltech.run([{"op": "decode_buffers", "compat": tune.compat, "buffers": {str(k): v.hex() for k, v in held.items()},
-                       "order": [n for n in order if n in held], "product_id": tune.product_id, "name": tune.name,
-                       "save_to": decoded}])
-        if tidy.covers("after_read", tune.compat):
-            got = tidy.after_read(mapfile.MapFile(decoded), answer)
-            self.assertEqual(_differences(mapfile.MapFile(read)._root, got._root), [])
 
 
 if __name__ == "__main__":
