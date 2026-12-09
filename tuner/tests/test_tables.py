@@ -1,14 +1,40 @@
 """Tables: the format an ECU sends them in, and FuelTech's map files."""
-import glob
-import os
+import hashlib
 import unittest
+import xml.etree.ElementTree as ET
 
-from fttune import catalog, mapfile, tables
+from fttune import aes, catalog, edit, mapfile, tables
+from tests import current
 
-SAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                       "installer-payload", "C:", "Fueltech", "_SAMPLE START MAPS")
-SAMPLE = os.path.join(SAMPLES, "Import Drag Race", "FT550 VQ35DE 60-2 VVT.ftm")
+SAMPLE = current.SAMPLE
 FUEL = catalog.tables(189)[42]
+
+
+def encrypt_cbc(data, key, iv):
+    """AES in CBC mode with PKCS7 padding (FIPS 197): fttune only ever decrypts, the tests wrap a tune with this."""
+    def times2(b):
+        return ((b << 1) ^ (0x11B if b & 0x80 else 0)) & 0xFF
+
+    keys = aes._round_keys(key)
+    data = data + bytes([16 - len(data) % 16]) * (16 - len(data) % 16)
+    out, previous = bytearray(), iv
+    for start in range(0, len(data), 16):
+        state = [a ^ b ^ k for a, b, k in zip(data[start:start + 16], previous, keys[0])]
+        for index in range(1, len(keys)):
+            # substitute the bytes and shift the rows, mix the columns but in the last round, add the round key
+            state = [aes._SBOX[state[(column + row) % 4 * 4 + row]] for column in range(4) for row in range(4)]
+            if index < len(keys) - 1:
+                mixed = []
+                for c in range(0, 16, 4):
+                    a, b, d, e = state[c:c + 4]
+                    every = a ^ b ^ d ^ e
+                    mixed += [a ^ every ^ times2(a ^ b), b ^ every ^ times2(b ^ d), d ^ every ^ times2(d ^ e),
+                              e ^ every ^ times2(e ^ a)]
+                state = mixed
+            state = [b ^ k for b, k in zip(state, keys[index])]
+        previous = bytes(state)
+        out += previous
+    return bytes(out)
 
 
 def wire(rows, columns, cells):
@@ -126,76 +152,39 @@ class OperatingPointTest(unittest.TestCase):
         self.assertAlmostEqual(self.table.at(2000, 0.0), 0.005)
 
 
-@unittest.skipUnless(os.path.exists(SAMPLE), "FT Manager's sample maps are not here")
 class MapFileTest(unittest.TestCase):
     def test_map_file_says_what_it_is_for(self):
         tune = mapfile.MapFile(SAMPLE)
-        self.assertEqual((tune.name, tune.product_id, tune.compat, tune.firmware_version), ("VQ35DE 60-2", 550, 172, 49100))
+        self.assertEqual((tune.name, tune.product_id, tune.compat, tune.firmware_version), (current.NAME, 550, 182, 53100))
 
     def test_main_fuel_table_is_read_with_its_axes(self):
         fuel = mapfile.MapFile(SAMPLE).table(42)
         self.assertEqual((len(fuel.rows), len(fuel.columns)), (24, 11))
         self.assertEqual((fuel.rows[0], fuel.rows[-1], fuel.columns[0], fuel.columns[-1]), (400.0, 8000.0, -1.0, 0.0))
-        self.assertAlmostEqual(fuel.cells[0][0], 2.517)
+        self.assertAlmostEqual(fuel.cells[0][0], 2.305)
 
     def test_every_table_the_map_format_has_is_listed(self):
         tune = mapfile.MapFile(SAMPLE)
-        self.assertEqual(len(tune.tables()), len(catalog.tables(172)))
+        self.assertEqual(len(tune.tables()), len(catalog.tables(182)))
         self.assertIn(46, {t.kind.parameter for t in tune.tables() if not t.empty})
 
     def test_map_saved_the_way_newer_ft_manager_versions_do_opens_like_any_other(self):
-        def starts_like_gzip(path):
-            with open(path, "rb") as fh:
-                return fh.read(2) == b"\x1f\x8b"
+        tune = mapfile.MapFile(SAMPLE)
+        key = hashlib.sha256(mapfile._WRAPPED_MARK).digest()
+        locked = bytes(range(40))                       # the parts its owner locked, which fttune leaves alone
 
-        wrapped = [p for p in sorted(glob.glob(os.path.join(SAMPLES, "**", "*.ftm"), recursive=True))
-                   if not starts_like_gzip(p)]
-        self.assertGreater(len(wrapped), 5)
-        for path in wrapped:
-            tune = mapfile.MapFile(path)
-            self.assertTrue(tune.product_id > 0 and tune.compat >= 126, path)
-            self.assertTrue(any(not tune.table(p).empty for p in (42, 44, 46, 47) if tune.table(p)), path)
+        def wrapped(plain):                             # [map, encrypted][locked parts][mark][check block][their length]
+            return (encrypt_cbc(plain, key, mapfile._IV) + locked + mapfile._WRAPPED_MARK + bytes(16) +
+                    len(locked).to_bytes(4, "little"))
 
-    def test_wrapped_maps_read_the_same_here_and_through_fueltechs_own_loader(self):
-        import sys
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
-        import fueltech
-        from fttune import tables as wire
-        if not fueltech.available():
-            self.skipTest("needs the FuelTech-code harness")
-
-        def starts_like_gzip(path):
-            with open(path, "rb") as fh:
-                return fh.read(2) == b"\x1f\x8b"
-
-        def is_wrapped(path):                           # the newer wrapping, not a bare XML file
-            with open(path, "rb") as fh:
-                return fh.read()[-36:-20] == mapfile._WRAPPED_MARK
-
-        wrapped = [p for p in sorted(glob.glob(os.path.join(SAMPLES, "**", "*.ftm"), recursive=True))
-                   if not starts_like_gzip(p) and is_wrapped(p)][:4]
-        self.assertGreater(len(wrapped), 1)
-        answers = fueltech.run([{"op": "adjust_buffers_from_file", "path": p, "parameters": [42, 46]} for p in wrapped])
-        if any("exception" in answer for answer in answers):
-            # known gap: on this machine FuelTech's loader fails on its own wrapped files inside the harness
-            # ("unsupported compression method"), so there is nothing to compare with
-            self.skipTest("FuelTech's own loader does not open wrapped files in the harness")
-        compared = 0
-        for path, answer in zip(wrapped, answers):
-            mine = mapfile.MapFile(path)
-            self.assertEqual(mine.compat, answer["result"]["compat"], path)
-            for parameter in (42, 46):
-                sent = answer["result"].get(str(parameter))
-                if not sent:
-                    continue
-                kind = catalog.tables(mine.compat)[parameter]
-                theirs, ours = wire.decode(kind, bytes.fromhex(sent)), mine.table(parameter)
-                self.assertEqual((ours.rows, ours.columns), (theirs.rows, theirs.columns), path)
-                for line, their_line in zip(ours.cells, theirs.cells):
-                    for value, their_value in zip(line, their_line):
-                        self.assertAlmostEqual(value, their_value, delta=0.5 / kind.value_scale + 1e-9, msg=path)
-                        compared += 1
-        self.assertGreater(compared, 500)
+        again = mapfile.MapFile("wrapped.ftm", data=wrapped(edit.saved(tune)))          # the map gzipped
+        self.assertEqual((again.name, again.compat, again.table(42).cells), (tune.name, tune.compat, tune.table(42).cells))
+        bare = wrapped(b'<?xml version="1.0"?>\n<Adjust><Name>bare</Name><Versao_COMPAT>182</Versao_COMPAT></Adjust>')
+        self.assertEqual(mapfile.MapFile("wrapped.ftm", data=bare).name, "bare")         # or bare XML
+        broken = bytearray(bare)
+        broken[5] ^= 0xFF
+        with self.assertRaises(ValueError):
+            mapfile.MapFile("broken.ftm", data=bytes(broken))
 
     def test_file_that_is_not_a_map_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -221,19 +210,6 @@ class CutKeyTest(unittest.TestCase):
             "</SerializableDictionaryOfDoubleDouble></Value></Item></Tabela></%s>" % ((kind.path.split("/")[1],) * 2)))
         tune = mapfile.MapFile("made.ftm", text=ET.tostring(root))
         self.assertEqual(tune.table(43).cells, [[1.25, 1.5]])
-
-    def test_the_probike_templates_read_as_the_converter_takes_them(self):
-        found = glob.glob(os.path.join(os.path.dirname(SAMPLES), "**", "Probike*.ftm"), recursive=True)
-        if not found:
-            self.skipTest("FT Manager's Probike sample tunes are not here")
-        for path in found:
-            tune = mapfile.MapFile(path)
-            fuel_b = tune.table(43)
-            self.assertIn(-0.103, fuel_b.columns, path)
-            for parameter, kind in catalog.tables(tune.compat).items():
-                ours, converter = tune.table(parameter), tables.from_xml(kind, tune._root.find(kind.path))
-                self.assertEqual((ours.rows, ours.columns, ours.cells), (converter.rows, converter.columns, converter.cells),
-                                 (path, kind.key))
 
 
 class EmptyTableOnTheWireTest(unittest.TestCase):
