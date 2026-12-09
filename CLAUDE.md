@@ -31,11 +31,6 @@ something works on a real ECU, read `tuner/README.md` "What has run on a real EC
   Manager says nothing, the thing stays unnamed and the README says so. (`IdleEnabled` is "idle by timing
   limits", not idle control's switch.)
 
-## Open work
-
-- The installed app has had no release yet. Its data is all in the repository; the steps left are in
-  `docs/superpowers/specs/2026-11-18-desktop-app-design.md` ("Status"). Remove this note once released.
-
 ## How to work here
 
 - Build what was asked, check it once, hand over. For the page, one round with `tuner/tools/shoot.mjs`; for
