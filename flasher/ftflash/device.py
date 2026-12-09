@@ -1,7 +1,8 @@
 """The FuelTech command layer: one method per request FT Manager's updater makes.
 
-Every request is built, chunked, retried and paced the way FTManager_USB.Device does it;
-tests/test_conformance.py holds this module to byte-identical USB traffic for each call.
+Every request is built, chunked, retried and paced the way FTManager_USB.Device does it; a
+test kept in a private lab, out of this repository, holds this module to byte-identical USB
+traffic with FuelTech's own code for each call.
 
 Deliberate differences, all on the cautious side:
   * replies are awaited PATIENCE times longer than FT Manager waits before a resend,

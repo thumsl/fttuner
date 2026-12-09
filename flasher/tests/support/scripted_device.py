@@ -2,8 +2,9 @@
 
 It understands just enough of the 0xAA packet framing to split what the host writes into
 requests, answers each one with a canned reply, and records every USB OUT transfer exactly
-as it arrived. It keeps no ECU state: it exists so that the bytes written by FuelTech's own
-code (run through tools/oracle) and the bytes written by ftflash can be compared one to one.
+as it arrived. It keeps no ECU state: it exists so that the bytes written by ftflash can be
+compared one to one with those FuelTech's own code writes for the same calls (that comparison
+needs FuelTech's code and is kept in a private lab, out of this repository).
 
 The framing and CRC here are written out independently of the ftflash package on purpose.
 """

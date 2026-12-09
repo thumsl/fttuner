@@ -1,9 +1,9 @@
 # FT Manager's update procedure (5.72) and how ftflash follows it
 
-Source: the update form of `FTManager.exe` (obfuscated; excerpts with the call proxies resolved
-are in `reference/`) and `FTManager_USB.Device` (`decompiled/FTManager_USB/FTManager_USB/Device.cs`,
-not obfuscated). `tools/reverse/proxymap.py` produces the excerpts. They are FuelTech's code, so
-`reference/` is not in the repository, like `decompiled/` itself: make them where they are needed.
+Source: the update form of `FTManager.exe` (obfuscated; read as excerpts with the call proxies
+resolved, cited below as `reference/NN`) and `FTManager_USB.Device` (`Device.cs`, not obfuscated).
+The excerpts and the decompiled code are FuelTech's code; they, and the tool that makes the
+excerpts, are kept in a private lab, out of this repository.
 
 `pins(reset, ECU, DASH, USB)` below is `Device.BootloaderEnterState`: a request to the USB bridge
 chip saying which processors should start in their bootloader, and whether to reset the two

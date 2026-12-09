@@ -21,7 +21,7 @@ Needs: macOS, the system Python 3 (no packages), and libusb for the real link (`
 
 ```sh
 cd ~/personal/ftmanager/flasher
-FW=../installer-payload/FTFW/FT550.ftfw
+FW=/path/to/FT550.ftfw                        # a firmware file for the ECU
 
 bin/ftflash inspect  $FW                      # what is in the file
 bin/ftflash simulate $FW                      # rehearse on the virtual ECU (old unit: everything gets updated)
@@ -109,30 +109,38 @@ them, and nothing needs to: they are passed on untouched, exactly as FT Manager 
 
 ## What is and is not verified
 
-Verified by running FuelTech's own code (`tools/oracle` runs the unmodified `FTManager_USB.dll` and
-`FTManager_Bll.dll` on .NET against a fake device):
+Verified by running FuelTech's own code (a harness runs the unmodified `FTManager_USB.dll` and
+`FTManager_Bll.dll` on .NET against a fake device). That harness (`tools/oracle`), its recordings
+(`tests/golden`) and the tests that compare with them (`tests/test_conformance.py`,
+`tests/test_sim_with_fueltech_code.py` and others) need FuelTech's files, so they are kept in a
+private lab, out of this repository:
 
 - **Every request** `ftflash` sends is byte-identical, USB transfer by USB transfer, to what
   FuelTech's code sends for the same operation, including retries after lost or refused requests
-  (34 recorded scenarios, `tests/golden`, `tests/test_conformance.py`).
+  (34 recorded scenarios).
 - **Decoding what the unit says**: status, bootloader identity, bridge status, and the map slot in
   use for all 15 layouts of the real-time packet that FT Manager 5.72 knows, each compared with
   FuelTech's decoder.
 - **Reading firmware files**: identical to FuelTech's loader for all 14 files shipped with FT Manager
   5.72 (every field, and hashes of every data block).
+- **Writing test firmware files**: the synthetic files the tests here write
+  (`tests/support/firmware.py`) are byte-identical to what FuelTech's own serializer and cipher
+  write from the same description.
 - **The simulator speaks the protocol**: FuelTech's code can enter update mode, write and verify
-  images and restart the virtual unit, and reads the map slot in use from its real-time packets
-  (`tests/test_sim_with_fueltech_code.py`).
+  images and restart the virtual unit, and reads the map slot in use from its real-time packets.
+
+The tests in this repository check the same code without FuelTech's files: against standard check
+values, packets and replies built by hand from the documented layouts, and those synthetic files.
 
 Verified only against the simulator and by reading FuelTech's decompiled updater:
 
 - **The order of operations** (which image when, boot-pin changes, waits, checks). The original is
   obfuscated user-interface code that cannot be run here; it was translated by hand
-  (`docs/UPDATE-SEQUENCE.md`; the excerpts of FuelTech's code it cites as `reference/NN` are made on
-  the spot by `tools/reverse/proxymap.py` and are not in the repository). Tests pin the resulting request order
-  and check that the update can be resumed after a pulled cable at any point without damage. Section
-  7 of that document lists every place where `ftflash` deliberately does something else than FT
-  Manager.
+  (`docs/UPDATE-SEQUENCE.md`; the excerpts of FuelTech's code it cites as `reference/NN`, and
+  `tools/reverse/proxymap.py` that makes them, are kept in a private lab, out of this repository).
+  Tests pin the resulting request order and check that the update can be resumed after a pulled
+  cable at any point without damage. Section 7 of that document lists every place where `ftflash`
+  deliberately does something else than FT Manager.
 - **Behaviour when things go wrong.** Independent reviews compared the result with the original and
   then tried to break it: lost and late answers, pulled cables, power cuts, a firmware that is slow
   to start, bootloader rewrites left running by an earlier run. Each problem they could demonstrate
@@ -170,8 +178,6 @@ ftflash/               the tool
   sim/                 the virtual ECU and its text view
   cli.py               commands
 tests/                 run:  python3 -I -m unittest discover -s tests -t .
-tests/golden/          recordings made from FuelTech's code (synthetic data only)
-tools/oracle/          the harness that makes those recordings (needs dotnet; see make_golden.py)
-tools/reverse/         helpers for reading the obfuscated FT Manager code
-docs/                  the update sequence, with the FuelTech code it was taken from
+tests/support/         a scripted fake device, and the writer of the tests' firmware files
+docs/                  the update sequence as FT Manager runs it, and where ftflash differs
 ```
