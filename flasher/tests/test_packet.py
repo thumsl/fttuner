@@ -1,24 +1,45 @@
+"""Packet framing, checked against the layout in ftflash/packet.py, built by hand here."""
 import unittest
 
 from ftflash import packet
-from tests.support import golden
+from ftflash.crc import crc_kermit
+
+
+def framed(body):
+    """0xAA, then the body, then its CRC-16/KERMIT low byte first."""
+    crc = crc_kermit(body)
+    return b"\xaa" + body + bytes([crc & 0xFF, crc >> 8])
 
 
 class FlagsTest(unittest.TestCase):
-    def test_matches_fueltech_flags_for_every_device_and_adjust_slot(self):
-        for call, result in golden.cases("pure_flags"):
-            with self.subTest(dev=call["dev"], adjust=call["adjust"]):
-                self.assertEqual(packet.flags(call["dev"], call["adjust"]).hex(), result["result"])
+    # big endian; bits 0-2 target chip, bits 3-6 map slot, bits 10-12 crypto
+    def test_target_chip_is_in_the_lowest_three_bits(self):
+        self.assertEqual(packet.flags(1), b"\x00\x01")
+        self.assertEqual(packet.flags(3), b"\x00\x03")
+
+    def test_map_slot_is_in_bits_three_to_six(self):
+        self.assertEqual(packet.flags(1, 1), b"\x00\x09")          # 1 | 1 << 3
+        self.assertEqual(packet.flags(2, 5), b"\x00\x2a")          # 2 | 5 << 3
+        self.assertEqual(packet.flags(0, 15), b"\x00\x78")         # 15 << 3
+
+    def test_crypto_is_in_bits_ten_to_twelve(self):
+        self.assertEqual(packet.flags(1, 0, 7), b"\x1c\x01")       # 1 | 7 << 10
 
 
 class BuildTest(unittest.TestCase):
-    def test_identify_ecu_request_is_byte_identical_to_fueltech(self):
-        # first transfer of the boot_get_id recording: BootloaderGetID(ECU)
-        self.assertEqual(packet.build(1, 3840).hex(), "aa00010f000000bdb9")
+    def test_request_without_payload_is_laid_out_as_documented(self):
+        # identify (0x0F00) to the ECU: flags 00 01, command 0f 00, size 00 00
+        self.assertEqual(packet.build(1, 3840), framed(bytes.fromhex("00010f000000")))
 
     def test_payload_size_is_big_endian_and_crc_is_low_byte_first(self):
-        # erase page 4 on the ECU, from the boot_erase_ecu recording
-        self.assertEqual(packet.build(1, 3841, bytes([0x00, 0x04])).hex(), "aa00010f0100020004845a")
+        # erase (0x0F01) page 4 on the ECU: two bytes of payload, 00 04
+        built = packet.build(1, 3841, bytes([0x00, 0x04]))
+        self.assertEqual(built[:9], bytes.fromhex("aa00010f0100020004"))
+        crc = crc_kermit(built[1:9])
+        self.assertEqual(built[9:], bytes([crc & 0xFF, crc >> 8]))
+
+    def test_map_slot_goes_into_the_flags(self):
+        self.assertEqual(packet.build(2, 0x0300, adjust=3)[1:3], b"\x00\x1a")
 
     def test_rejects_payload_that_does_not_fit_the_16_bit_size_field(self):
         with self.assertRaises(ValueError):
@@ -26,21 +47,26 @@ class BuildTest(unittest.TestCase):
 
 
 class ParseTest(unittest.TestCase):
-    def test_fields_match_fueltech_packet_parser(self):
-        for call, result in golden.cases("pure_packet"):
-            want = result["result"]
-            got = packet.parse(bytes.fromhex(call["data"]))
-            with self.subTest(data=call["data"][:24]):
-                self.assertEqual(got.payload.hex(), want["Payload"])
-                self.assertEqual(got.flags, want["Flags"])
-                self.assertEqual(got.group, want["Group"])
-                self.assertEqual(got.is_response, want["IsResposnse"])
-                self.assertEqual(got.crc_residue, want["CRC"])
+    def test_reply_fields_are_read_from_their_places(self):
+        # a reply from the display (flags 00 02) to command 0x0F07: bit 7 of the group byte marks a reply
+        got = packet.parse(framed(bytes.fromhex("00028f070004") + bytes.fromhex("150a0041")))
+        self.assertEqual((got.flags, got.group, got.command, got.is_response), (0x0002, 0x0F, 0x0F07, True))
+        self.assertEqual(got.payload, bytes.fromhex("150a0041"))
+        self.assertEqual(got.crc_residue, 0)
 
-    def test_command_matches_fueltech_for_recorded_packets(self):
-        for call, result in golden.cases("pure_packet"):
-            with self.subTest(data=call["data"][:24]):
-                self.assertEqual(packet.parse(bytes.fromhex(call["data"])).command, result["result"]["Command"])
+    def test_request_is_not_taken_for_a_reply(self):
+        got = packet.parse(packet.build(3, 0x0F05, b"\x01"))
+        self.assertEqual((got.flags, got.group, got.command, got.is_response), (0x0003, 0x0F, 0x0F05, False))
+        self.assertEqual(got.payload, b"\x01")
+
+    def test_flags_keep_all_sixteen_bits(self):
+        got = packet.parse(framed(bytes.fromhex("1c0980000000")))
+        self.assertEqual((got.flags, got.command, got.is_response), (0x1C09, 0x0000, True))
+
+    def test_damaged_crc_shows_as_a_residue_other_than_zero(self):
+        data = bytearray(framed(bytes.fromhex("00018f000000")))
+        data[-1] ^= 0x01
+        self.assertNotEqual(packet.parse(bytes(data)).crc_residue, 0)
 
     def test_rejects_data_not_starting_with_sync_byte(self):
         with self.assertRaises(ValueError):

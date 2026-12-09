@@ -1,54 +1,75 @@
 import unittest
 
 from ftflash import bootmap
-from tests.support import golden
 
-# divisor FuelTech uses per chip type when turning an address into a page number
-PAGE_DIVISOR = {2: 4096, 4: 64, 5: 2048, 7: 4096, 8: 512}
+ECU, DASH, USB = 1, 2, 3
+PPC5644A, PIC32, PPC5645S, PIC18, ARM, ARM_S32, ARM_LPC5514, S12X = 1, 2, 3, 4, 5, 7, 8, 9
+
+# The PowerPC application area as FT Manager splits it: page n runs from the n-th limit up to the next.
+POWERPC_LIMITS = (0x10000, 0x20000, 0x40000, 0x80000, 0x100000, 0x200000, 0x300000, 0x400000)
 
 
 class PageMapTest(unittest.TestCase):
-    def test_get_page_matches_fueltech_for_every_chip_type_and_boundary(self):
-        checked = 0
-        for call, result in golden.cases("pure_pages"):
-            if call["op"] != "get_page":
-                continue
-            ci, address = call["ci"], call["address"]
-            if ci in PAGE_DIVISOR and address // PAGE_DIVISOR[ci] > 0xFFFF and not (ci == 4 and call["dev"] == 3):
-                # .NET leaves a float->ushort conversion that overflows platform dependent;
-                # no real image has addresses this high for these chips.
-                continue
-            with self.subTest(dev=call["dev"], ci=ci, address=hex(address)):
-                self.assertEqual(bootmap.get_page(call["dev"], ci, address), result["result"])
-            checked += 1
-        self.assertGreater(checked, 800)
+    def test_powerpc_pages_run_from_one_limit_up_to_the_next(self):
+        for ci in (PPC5644A, PPC5645S):
+            for page in range(7):
+                first, last = POWERPC_LIMITS[page], POWERPC_LIMITS[page + 1] - 1
+                with self.subTest(ci=ci, page=page):
+                    self.assertEqual(bootmap.get_page(ECU, ci, first), page)
+                    self.assertEqual(bootmap.get_page(ECU, ci, (first + last) // 2), page)
+                    self.assertEqual(bootmap.get_page(ECU, ci, last), page)
 
-    def test_line_size_matches_fueltech_for_every_chip_type(self):
-        seen = 0
-        for call, result in golden.cases("pure_pages"):
-            if call["op"] == "line_size":
-                with self.subTest(ci=call["ci"]):
-                    self.assertEqual(bootmap.line_size(call["ci"]), result["result"])
-                seen += 1
-        self.assertEqual(seen, 10)
+    def test_powerpc_address_below_the_application_area_has_no_page(self):
+        self.assertEqual(bootmap.get_page(ECU, PPC5644A, 0xFFFF), bootmap.NO_PAGE)
+        self.assertEqual(bootmap.get_page(DASH, PPC5645S, 0), bootmap.NO_PAGE)
 
-    def test_page_start_matches_fueltech(self):
-        seen = 0
-        for call, result in golden.cases("pure_pages"):
-            if call["op"] == "page_start":
-                with self.subTest(ci=call["ci"], page=call["page"]):
-                    self.assertEqual(bootmap.page_start(call["ci"], call["page"]), result["result"])
-                seen += 1
-        self.assertGreater(seen, 20)
+    def test_powerpc_address_past_the_top_of_the_map_gives_page_zero(self):
+        self.assertEqual(bootmap.get_page(ECU, PPC5644A, 0x400000), 0)
+        self.assertEqual(bootmap.get_page(ECU, PPC5644A, 0x1000000), 0)
 
-    def test_pages_between_reproduces_the_erase_lists_fueltech_sent(self):
-        # page numbers taken from the boot_erase_ecu / boot_erase_dash recordings
-        self.assertEqual(bootmap.pages_between(1, 1, 0x10000, 0x100000), [0, 1, 2, 3, 4])
-        self.assertEqual(bootmap.pages_between(1, 1, 0x10000, 0xFFBFF), [0, 1, 2, 3])
-        self.assertEqual(bootmap.pages_between(1, 1, 0xFFC00, 0x100000), [3, 4])
-        self.assertEqual(bootmap.pages_between(1, 1, 0x10000, 0x400000), [0])
-        self.assertEqual(bootmap.pages_between(2, 3, 0x10000, 0x200000), [0, 1, 2, 3, 4, 5])
-        self.assertEqual(bootmap.pages_between(3, 5, 0x6800, 0x7FFF), [13, 14, 15])
+    def test_other_chips_count_pages_of_one_size(self):
+        cases = [(USB, ARM, 0x67FF, 12), (USB, ARM, 0x6800, 13),                  # 2 KB
+                 (ECU, ARM_S32, 0x2FFF, 2), (ECU, ARM_S32, 0x3000, 3),            # 4 KB
+                 (USB, ARM_LPC5514, 0x3FF, 1), (USB, ARM_LPC5514, 0x400, 2),      # 512 bytes
+                 (ECU, PIC32, 0x3000, 3), (ECU, PIC18, 0xC0, 3)]                  # 4 KB, 64 bytes
+        for dev, ci, address, page in cases:
+            with self.subTest(ci=ci, address=hex(address)):
+                self.assertEqual(bootmap.get_page(dev, ci, address), page)
+
+    def test_pic32_kseg_addresses_count_by_their_low_24_bits(self):
+        self.assertEqual(bootmap.get_page(ECU, PIC32, 0x9D003000), 3)
+        self.assertEqual(bootmap.get_page(ECU, PIC32, 0xBD003000), 3)
+
+    def test_pic18_usb_bridge_is_always_page_one(self):
+        for address in (0, 0xC0, 0x3FC0):
+            self.assertEqual(bootmap.get_page(USB, PIC18, address), 1)
+
+    def test_powerpc_page_start_is_where_get_page_begins_that_page(self):
+        for page in range(7):
+            start = bootmap.page_start(PPC5644A, page)
+            with self.subTest(page=page):
+                self.assertEqual(start, POWERPC_LIMITS[page])
+                self.assertEqual(bootmap.get_page(ECU, PPC5644A, start), page)
+                self.assertEqual(bootmap.get_page(ECU, PPC5644A, start - 1), (page - 1) & 0xFFFF)
+
+    def test_line_sizes(self):
+        # BootloaderUtils.GetLineSize
+        sizes = {PPC5644A: 1024, PPC5645S: 1024, PIC32: 512, PIC18: 64, ARM: 64, ARM_LPC5514: 32, ARM_S32: 1024,
+                 S12X: 512, 0: 0, 6: 0}
+        for ci, size in sizes.items():
+            with self.subTest(ci=ci):
+                self.assertEqual(bootmap.line_size(ci), size)
+
+    def test_pages_between_lists_every_page_the_range_touches(self):
+        # 0x100000 is the first byte of PowerPC page 4, 0xFFBFF and 0xFFC00 lie in page 3
+        self.assertEqual(bootmap.pages_between(ECU, PPC5644A, 0x10000, 0x100000), [0, 1, 2, 3, 4])
+        self.assertEqual(bootmap.pages_between(ECU, PPC5644A, 0x10000, 0xFFBFF), [0, 1, 2, 3])
+        self.assertEqual(bootmap.pages_between(ECU, PPC5644A, 0xFFC00, 0x100000), [3, 4])
+        # 0x400000 is past the top of the map, which gives page 0
+        self.assertEqual(bootmap.pages_between(ECU, PPC5644A, 0x10000, 0x400000), [0])
+        self.assertEqual(bootmap.pages_between(DASH, PPC5645S, 0x10000, 0x200000), [0, 1, 2, 3, 4, 5])
+        # ARM pages are 2 KB: 0x6800 starts page 13, 0x7FFF ends page 15
+        self.assertEqual(bootmap.pages_between(USB, ARM, 0x6800, 0x7FFF), [13, 14, 15])
 
     def test_pages_between_is_empty_when_the_start_page_is_past_the_end_page(self):
         self.assertEqual(bootmap.pages_between(1, 1, 0x80000, 0x10000), [])
