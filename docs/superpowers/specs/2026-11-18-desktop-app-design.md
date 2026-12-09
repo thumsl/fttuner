@@ -9,7 +9,9 @@ also built into an app each system installs the usual way, that runs in the back
 ## Decisions
 
 - **FT Manager's derived data is committed** (`tuner/fttune/data/*.json`): an app anyone can install has to carry
-  it. FuelTech's own files (the installer, its DLLs, decompiled code) stay out of git.
+  it. FuelTech's own files (the installer, its DLLs, decompiled code) stay out of git, and so does what reads them
+  (the generators and the checks against FuelTech's code), kept in a private lab. The app carries a demo tune of
+  fttune's own (`tuner/fttune/data/demo.ftm`) for `--demo`.
 - **The repository is public**; releases are its GitHub Releases.
 - **Unsigned** for now: Windows SmartScreen and macOS Gatekeeper ask once; the download text says how to go on.
 
@@ -57,13 +59,14 @@ also built into an app each system installs the usual way, that runs in the back
 ## Status (2026-11-18)
 
 Built and committed: everything above, and all the data the app carries: `tuner/packaging/check_data.py` (run by
-`tuner/tools/release.py` and the workflow) finds the twelve files and the six checked layouts. No release yet.
+`tuner/tools/release.py` and the workflow) finds the thirteen files (the demo tune among them, since 2026-12-09)
+and the six checked layouts. No release yet.
 
 The six layouts, `tuner/fttune/data/layout_{127,156,157,168,182,189}.json`, came from the Mac that had made them:
-`tools/gen_layout.py` peaks above 9 GB of memory, and on the Linux machine (15 GB) the kernel killed it every
-time. The other twelve data files were added on the Linux machine, from FT Manager 5.72. Eleven are the Mac's
-byte for byte, `screens.json` among them; `names.json` was of an older form there, without the names of the
-events an ECU notes in a log, and the Mac's took its place.
+the generator of layouts (now kept in a private lab, out of this repository) peaks above 9 GB of memory, and on the
+Linux machine (15 GB) the kernel killed it every time. The other twelve data files were added on the Linux machine,
+from FT Manager 5.72. Eleven are the Mac's byte for byte, `screens.json` among them; `names.json` was of an older
+form there, without the names of the events an ECU notes in a log, and the Mac's took its place.
 
 What is left, in order:
 

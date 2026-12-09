@@ -11,16 +11,17 @@ macOS, Linux): fttune in the background with an icon in the tray, started at log
 ## Start it
 
 ```sh
-./bin/fttune --demo            # a simulated ECU with a sample map and a made-up engine
+./bin/fttune --demo            # a simulated ECU with fttune's demo tune and a made-up engine
 ./bin/fttune --map FILE.ftm    # a tune file on its own: tables and settings, no live data
 ./bin/fttune                   # the ECU on the USB cable, picked up as soon as it answers
 ```
 
-Without a file, `--demo` holds FT Manager's sample tune (map format 172) as FT Manager would send it to an ECU of
-map format 182, so the simulated ECU has settings as well as tables. It serves the page at `http://127.0.0.1:8765`
-and opens it. `--logs FOLDER` sets the folder of log files,
-`--port N` the port, `--no-browser` keeps the browser shut, `--prefs FILE` sets where preferences are kept, and
-`--allow-writes` unlocks writing to a real ECU (see [Writing to an ECU](#writing-to-an-ecu)).
+Without a file, `--demo` holds fttune's own demo tune (`fttune/data/demo.ftm`): an FT550's tune of map format 182, so
+the simulated ECU has settings as well as tables, and tables worked out for a made-up naturally aspirated
+six-cylinder. A script kept in a private lab, out of this repository, makes it, with fttune's own encoder. It serves
+the page at `http://127.0.0.1:8765` and opens it. `--logs FOLDER` shows a folder's log files beside those read out of
+an ECU, `--port N` sets the port, `--no-browser` keeps the browser shut, `--prefs FILE` sets where preferences are
+kept, and `--allow-writes` unlocks writing to a real ECU (see [Writing to an ECU](#writing-to-an-ecu)).
 `--demo --share` answers requests from elsewhere, so the simulator can be shown through a tunnel
 (`cloudflared tunnel --url http://127.0.0.1:8765`); shared, preferences are kept only while it runs and the logs read
 out of your ECU are not offered. Without `--share`, and always for a real ECU or a map file, only this computer is answered.
@@ -301,7 +302,7 @@ The settings are on the view, each with its tip; they are kept in `prefs.json` a
   them; a cell that holds anything else was changed meanwhile and keeps that. Nothing is written again by
   itself, and a run's changes outlast the ignition only once they are saved.
 - On `--demo` the simulated engine's lambda follows its fuel table, with a delay and FuelTech's closed loop, and
-  the sample tune is made somewhat wrong for it, so a run can be watched converging. It measures nothing.
+  the tune it holds is made somewhat wrong for it, so a run can be watched converging. It measures nothing.
 - Not covered: bank B's table (the closed loop corrects both banks alike, so a run converges through bank A's),
   the simple-mode fuel tables, ignition, learning the delay, keeping evidence over a restart, cell locks.
 
@@ -631,10 +632,11 @@ Motion, "How to select a turbo, part 2": W_a = HP × A/F × BSFC / 60, 10 to 11 
 
 ## Our code and FuelTech's
 
-fttune does its work with its own code and never runs FuelTech's. FuelTech's code is what the generators in
-`tools/` read (`gen_layout.py N`: how map format N keeps a tune's settings; `gen_logdecode.py`: logs read out of an
-ECU; `gen_tidy.py`: FT Manager's starting tables; see [INSTALL](../docs/INSTALL.md#ft-managers-data-made-once)),
-and what the tests compare with (`tools/yardstick.py`, skipped where dotnet and the harness are missing).
+fttune does its work with its own code and never runs FuelTech's. FuelTech's code is what the generators of
+`fttune/data` read (how each map format keeps a tune's settings, how a log read out of an ECU is made into a file, FT
+Manager's starting tables, its screens, names and words), and what fttune's own code is checked against. The
+generators and those checks are kept in a private lab, out of this repository; what the generators made is
+committed in `fttune/data`, and nothing here needs FuelTech's files.
 
 - **Covered**: the settings of map formats 127, 156, 157, 168, 182 and 189, whose layouts passed every check
   against FuelTech's converter (`fttune/layout.py`); FT Manager's own conduct around it (`fttune/tidy.py`) for
@@ -648,8 +650,9 @@ and what the tests compare with (`tools/yardstick.py`, skipped where dotnet and 
   is the routine FT Manager sends with below format 182. From 182 on it asks the ECU's hashes and writes only what
   differs, with the same bytes, and so does fttune now (`sending.carry_out`); which parameters that leaves out is
   FT Manager's rule copied from its code (the simulated ECU's tests), not compared with FT Manager running, as the
-  harness has no stand-in that answers command 528. FT Manager's own order of the parameters there (built from its
-  table menu, the audit's section 1) is not copied: fttune writes what differs in `WriteAdjust`'s order.
+  harness that runs FuelTech's code for the checks has no stand-in that answers command 528. FT Manager's own order
+  of the parameters there (built from its table menu) is not copied: fttune writes what differs in `WriteAdjust`'s
+  order.
 - **Refused, with the reason**: any other map format (the layouts of 133, 135, 172 and 173 did not pass their
   checks), sending to format 127 (FT Manager's own write fails there), older tune files, a tune for another
   kind of ECU, a tune lacking settings its format keeps, a table lacking a cell for an ECU below format 157 (FT
@@ -777,8 +780,8 @@ fttune/updates.py               a newer release: asking GitHub, downloading, che
 fttune/places.py, autostart.py  how fttune was installed, where it then keeps its files, starting at login
 fttune/desktop.py               the system's message boxes, language and browser, for the app
 fttune/web/                     the page (UI.md: the rules it holds to)
-tools/                          generators for data/*.json, ui_look.py, shoot.mjs (drives the page in headless Chrome),
-                                yardstick.py (FuelTech's code, for tests to compare with), release.py
+fttune/data/                    what was read out of FT Manager (made in a private lab), and demo.ftm, the demo tune
+tools/                          shoot.mjs (drives the page in headless Chrome), record_ecu.py, release.py
 packaging/                      the app's builds: PyInstaller (Windows, Mac), Inno Setup, .deb and .rpm, icons
 journal/, backups/, logs/, notes/, offline/   written while running, per ECU (not in git)
 ```
@@ -800,16 +803,16 @@ Poly Haven (`web/textures/`, CC0). The grid's colour scale is ColorBrewer's "Spe
 uv run --no-project --python 3.14 --with "mcp>=2.3,<3" python -I -B -m unittest discover -s tests -t .   # with the MCP tests
 ```
 
-No test touches this computer's USB: every ECU in them is the simulated one. The tests that compare with
-FuelTech's code need dotnet and the built harness and are skipped without them (`FTORACLE_DIR` on an empty
-folder makes it count as missing). The page has no automatic tests.
+No test touches this computer's USB: every ECU in them is the simulated one. They need nothing of FuelTech's: their
+tune is the demo tune (`tests/current.py`), and their logs are the simulated ECU's, made into files by fttune's own
+code. The checks against FuelTech's code and files are kept in a private lab, out of this repository. The page has no
+automatic tests.
 
 The simulated ECU holds what fttune's own encoder made, and a real one holds what its firmware keeps: where the
 two differ, only a real ECU's bytes show it. `tools/record_ecu.py` records what the ECU on the cable gives for
 every parameter of its slots, with their hashes (it only reads; fttune must not be running), into `logs/ecu/`,
-which git ignores: a recording is its owner's data. `tests/test_recorded_ecu.py` reads every recording found
-there as an ECU is read, compares with FuelTech's code, and changes settings, saves and sends on a simulated ECU
-that holds those bytes. Without a recording it is skipped. Run it before landing a change to how an ECU's bytes
-are read, compared or written.
+which git ignores: a recording is its owner's data. `tests/test_recorded_ecu.py` reads every recording found there
+as an ECU is read, and changes settings, saves and sends on a simulated ECU that holds those bytes. Without a
+recording it is skipped. Run it before landing a change to how an ECU's bytes are read, compared or written.
 It is checked by driving it in headless Chrome with `tools/shoot.mjs` (see `UI.md`). With eight tabs open in
 one browser, only the one on show took live values in, and every one was answered.

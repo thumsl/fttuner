@@ -62,7 +62,8 @@ git clone https://github.com/thumsl/fttuner.git
 cd fttuner
 ./tuner/bin/fttune               # the ECU on the USB cable
 ./tuner/bin/fttune --map T.ftm   # a tune file on its own
-./tuner/bin/fttune --demo T.ftm  # a simulated ECU holding a tune file: nothing to plug in
+./tuner/bin/fttune --demo        # a simulated ECU with fttune's demo tune: nothing to plug in
+./tuner/bin/fttune --demo T.ftm  # the same, holding a tune file
 ```
 
 It opens the page in your browser. Ctrl-C stops it.
@@ -83,6 +84,10 @@ tuner/      fttune: the backend, the page, the AI tools and the app's packaging 
 flasher/    ftflash: firmware updates and maps over USB, with a simulated ECU (see flasher/README.md)
 docs/       installation, screenshots
 ```
+
+Nothing here needs FuelTech's own files. What reads them (the generators that made `tuner/fttune/data` out of FT
+Manager, and the checks of fttune's and ftflash's own code against FuelTech's) is kept in a private lab, out of this
+repository.
 
 ## License
 

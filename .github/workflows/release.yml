@@ -31,10 +31,13 @@ jobs:
           test "v$said" = "$GITHUB_REF_NAME" || { echo "the tag is $GITHUB_REF_NAME, fttune says $said"; exit 1; }
       - name: fttune/data holds what the app carries
         run: python3 -I tuner/packaging/check_data.py
-      # fttune's tests; those that need FT Manager's sample files or FuelTech's code (not in the repository) skip.
-      # (ftflash's need golden files made from FuelTech's firmware, kept out of the repository: run them locally.)
-      - name: Tests
+      # The tests need nothing of FuelTech's; the checks against FuelTech's own code and files are kept in a private
+      # lab, out of this repository. fttune's that need a recording of a real ECU or the mcp package skip.
+      - name: fttune's tests
         working-directory: tuner
+        run: python3 -I -B -m unittest discover -s tests -t .
+      - name: ftflash's tests
+        working-directory: flasher
         run: python3 -I -B -m unittest discover -s tests -t .
 
   windows:

@@ -22,8 +22,8 @@ The page at https://tuner.thums.com.br offers the right one while it does not fi
 - **Windows**: run the installer. It installs for you alone (no administrator), adds fttuner to the Start menu and
   starts it. The files are not signed yet, so Windows may say it protected your PC: choose *More info*, then *Run
   anyway*. The app carries libusb and libusbK, through which it reaches the ECU on the USB driver FT Manager
-  installs, so FT Manager keeps working. On a PC that never had FT Manager, install FT Manager once for its driver,
-  or give the ECU the WinUSB driver with Zadig (see [Windows](#windows) below). Not yet tried with a real ECU.
+  installs, so FT Manager keeps working. On a PC that never had FT Manager, give the ECU the WinUSB driver with
+  Zadig (see [Windows](#windows) below). Not yet tried with a real ECU.
 - **macOS**: open the .dmg and drag fttuner to Applications. It is not signed by Apple yet: the first time you open
   it, macOS refuses; open *System Settings → Privacy & Security* and choose *Open Anyway*. fttuner then sits in the
   menu bar, with no Dock icon. Intel Macs: run it [from the repository](#from-the-repository).
@@ -63,8 +63,7 @@ fttune is a Python program with nothing to install from pip. It needs:
 - **[uv](https://docs.astral.sh/uv/)**, only for AI agents (see [AI agents](#ai-agents-mcp))
 
 Start it from the repository's folder. It prints an address (http://127.0.0.1:8765) and opens it in your browser.
-`--demo` without a file needs FT Manager's sample tune, unpacked into `installer-payload/` (see [FT Manager's
-data](#ft-managers-data-made-once)); `--demo FILE.ftm` takes any tune file.
+`--demo` without a file holds fttune's own demo tune, for a made-up engine; `--demo FILE.ftm` takes any tune file.
 
 ```sh
 ./tuner/bin/fttune --demo        # a simulated ECU, to check that everything works
@@ -75,7 +74,7 @@ data](#ft-managers-data-made-once)); `--demo FILE.ftm` takes any tune file.
 |---|---|
 | `--demo [FILE.ftm]` | a simulated ECU running a made-up engine |
 | `--map FILE.ftm` | a tune file on its own: its tables and settings, no live data |
-| `--logs FOLDER` | the folder of `.ftml` log files to list |
+| `--logs FOLDER` | a folder of `.ftml` log files to list beside those read out of an ECU |
 | `--port N` | serve on another port (default 8765) |
 | `--no-browser` | don't open the browser |
 | `--allow-writes` | allow writing to a real ECU. Read [tuner/README.md](../tuner/README.md) first |
@@ -173,32 +172,14 @@ usbipd attach --wsl --busid <BUSID>      # each time the ECU is plugged in
 
 Then follow the [Linux](#linux) steps inside WSL, and open http://127.0.0.1:8765 in your Windows browser.
 
-## FT Manager's data, made once
+## FT Manager's data
 
 What fttune knows of FuelTech's formats (channels and tables, FT Manager's screens and texts, how each map format
-keeps a tune's settings) is read out of FT Manager 5.72 by the generators in `tuner/tools/` into
-`tuner/fttune/data/`, which is in the repository: running fttune needs none of what follows. It is for making the
-data again, for a new FT Manager or a map format not yet covered. That needs FT Manager unpacked and .NET
-(`dotnet`).
-
-1. Unpack FT Manager 5.72's installer (`SetupFTManager_v5.72.exe`) into `installer-payload/`, and copy its
-   `FTManager_Bll.dll` and `FTManager_USB.dll` into `flasher/tools/oracle/lib/`. Two of the generators
-   (`gen_tables.py`, `gen_table_names.py`) read FT Manager's code as C#: its assemblies are packed inside
-   `FTManager.exe`, and have to be unpacked and decompiled (with ILSpy) into `decompiled/`.
-2. Install .NET and build the harness that runs FuelTech's code for the generators:
-
-   ```sh
-   cd flasher/tools/oracle/Oracle && DOTNET_NOLOGO=1 dotnet build -c Release -o ../build-tuner
-   ```
-
-3. From `tuner/`, run the generators (each says at its top what it needs):
-   `gen_tables.py`, `gen_measures.py`, `gen_names.py`, `gen_table_names.py`, `gen_screens.py`, `gen_texts.py`,
-   `gen_help.py`, `gen_log_fixups.py`, `gen_logdecode.py` (how a log read out of an ECU is made into a file),
-   `gen_tidy.py` (FT Manager's starting tables), and `gen_layout.py N` for a map format N (how it keeps a
-   tune's settings, checked against FuelTech's converter: about 20 minutes a format). Without a checked layout
-   of its format, fttune shows an ECU's tables but neither reads nor writes its settings, and says so. Where the
-   system's temporary folder is small, point `TMPDIR` and `FTTUNE_LAYOUT_WORK` at a larger one.
-   `python3 -I tuner/packaging/check_data.py` says whether everything a release carries is there.
+keeps a tune's settings) was read out of FT Manager 5.72 into `tuner/fttune/data/`, which is in the repository:
+running fttune needs nothing else of FuelTech's. The generators that read it, and the checks of fttune's own code
+against FuelTech's, are kept in a private lab, out of this repository. Without a checked layout of its format, fttune
+shows an ECU's tables but neither reads nor writes its settings, and says so.
+`python3 -I tuner/packaging/check_data.py` says whether everything a release carries is there.
 
 ## AI agents (MCP)
 
