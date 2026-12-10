@@ -82,6 +82,24 @@ class OpenTest(unittest.TestCase):
             usb.UsbTransport()
         self.assertIn("No FuelTech", str(caught.exception))
 
+    @unittest.skipUnless(libusb_available(), "libusb is not installed")
+    def test_no_fueltech_device_at_all_is_told_apart_from_a_failure(self):
+        if usb.find_units():
+            self.skipTest("a FuelTech unit is actually connected")
+        with self.assertRaises(usb.NotFound):
+            usb.UsbTransport()
+
+    @unittest.skipUnless(libusb_available(), "libusb is not installed")
+    def test_every_device_on_the_bus_is_listed_without_opening_it(self):
+        lib = usb.load_libusb()
+        devices = usb.list_devices(lib)
+        for device in devices:
+            self.assertRegex(device["id"], r"^[0-9a-f]{4}:[0-9a-f]{4}$")
+            self.assertEqual(device["name"] is not None, device["id"].startswith("1c5e:"))
+        fueltech = [device["name"] is None for device in devices]
+        self.assertEqual(fueltech, sorted(fueltech), "FuelTech's are listed first")
+        self.assertRegex(usb.libusb_version(lib) or "1.0.0.0", r"^\d+\.\d+\.\d+\.\d+")
+
     def test_missing_libusb_is_explained_with_the_install_command(self):
         with self.assertRaises(TransportError) as caught:
             usb.load_libusb(paths=["/nonexistent/libusb-1.0.dylib"], search=False)

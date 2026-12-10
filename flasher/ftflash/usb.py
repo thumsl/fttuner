@@ -26,6 +26,15 @@ ERROR_TIMEOUT, ERROR_NO_DEVICE, ERROR_PIPE, ERROR_ACCESS, ERROR_BUSY = -7, -4, -
 ENDPOINT_KINDS = {0: "control", 1: "isochronous", 2: "bulk", 3: "interrupt"}
 
 
+class NotFound(TransportError):
+    """No FuelTech device of any kind is on the bus: nothing failed, there is nothing to talk to yet."""
+
+
+class _Version(ctypes.Structure):
+    _fields_ = [("major", ctypes.c_uint16), ("minor", ctypes.c_uint16), ("micro", ctypes.c_uint16),
+                ("nano", ctypes.c_uint16), ("rc", ctypes.c_char_p), ("describe", ctypes.c_char_p)]
+
+
 class _DeviceDescriptor(ctypes.Structure):
     _fields_ = [("bLength", ctypes.c_uint8), ("bDescriptorType", ctypes.c_uint8), ("bcdUSB", ctypes.c_uint16),
                 ("bDeviceClass", ctypes.c_uint8), ("bDeviceSubClass", ctypes.c_uint8),
@@ -127,6 +136,65 @@ def find_units(lib=None):
         lib.libusb_exit(context)
 
 
+def libusb_version(lib):
+    """The libusb in use as "1.0.27.11882", or None where it is too old to say."""
+    get = getattr(lib, "libusb_get_version", None)
+    if get is None:
+        return None
+    get.argtypes, get.restype = [], ctypes.POINTER(_Version)
+    told = get().contents
+    return "%d.%d.%d.%d%s" % (told.major, told.minor, told.micro, told.nano, (told.rc or b"").decode("ascii", "replace"))
+
+
+def _bcd(number):
+    return "%x.%02x" % (number >> 8, number & 0xFF)
+
+
+def _described(lib, device):
+    """What the system says of one device without opening it: {"id": "1c5e:1002", "name" (a FuelTech product's, else
+    None), "class", "usb", "release", "bus", "ports"}; None where its descriptor cannot be read."""
+    descriptor = _DeviceDescriptor()
+    if lib.libusb_get_device_descriptor(device, ctypes.byref(descriptor)) != 0:
+        return None
+    seen = {"id": "%04x:%04x" % (descriptor.idVendor, descriptor.idProduct),
+            "name": KNOWN_PRODUCTS.get(descriptor.idProduct, "FuelTech, unknown product")
+            if descriptor.idVendor == VENDOR_ID else None,
+            "class": descriptor.bDeviceClass, "usb": _bcd(descriptor.bcdUSB), "release": _bcd(descriptor.bcdDevice),
+            "bus": None, "ports": None}
+    bus = getattr(lib, "libusb_get_bus_number", None)
+    if bus is not None:
+        bus.argtypes, bus.restype = [ctypes.c_void_p], ctypes.c_uint8
+        seen["bus"] = bus(device)
+    ports = getattr(lib, "libusb_get_port_numbers", None)
+    if ports is not None:
+        ports.argtypes, ports.restype = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_int], ctypes.c_int
+        path = (ctypes.c_uint8 * 8)()
+        count = ports(device, path, len(path))
+        seen["ports"] = ".".join(str(path[i]) for i in range(count)) if count > 0 else None
+    return seen
+
+
+def list_devices(lib=None):
+    """Every device on the USB bus, as ``_described`` says it, FuelTech's first. Nothing is opened, so a device in
+    use by another program, or by this one, is listed all the same."""
+    lib = lib or load_libusb()
+    context = ctypes.c_void_p()
+    if lib.libusb_init(ctypes.byref(context)) != 0:
+        raise TransportError("libusb could not be initialised")
+    try:
+        listing = ctypes.POINTER(ctypes.c_void_p)()
+        count = lib.libusb_get_device_list(context, ctypes.byref(listing))
+        if count < 0:
+            raise TransportError("USB devices could not be listed: %s" % _error(lib, count))
+        try:
+            found = [seen for seen in (_described(lib, listing[i]) for i in range(count)) if seen is not None]
+        finally:
+            lib.libusb_free_device_list(listing, 1)
+    finally:
+        lib.libusb_exit(context)
+    return sorted(found, key=lambda seen: (seen["name"] is None, seen["bus"] or 0, seen["ports"] or "", seen["id"]))
+
+
 def parse_config_descriptor(raw):
     """Decode a USB configuration descriptor into {"configuration": n, "interfaces": {n: [(addr, kind, size)]}}."""
     if len(raw) < 9 or raw[0] != 9 or raw[1] != 2:
@@ -187,8 +255,8 @@ class UsbTransport(Transport):
                     names = ", ".join("0x%04X (%s)" % (p, KNOWN_PRODUCTS.get(p, "unknown")) for p in others)
                     raise TransportError("No FuelTech PowerFT ECU found, but another FuelTech device is connected: "
                                          "%s. This tool only talks to product 0x1002." % names)
-                raise TransportError("No FuelTech ECU found on USB. Check the cable; the unit should show up as "
-                                     "USB device 1C5E:1002.")
+                raise NotFound("No FuelTech ECU found on USB. Check the cable; the unit should show up as "
+                               "USB device 1C5E:1002.")
             if len(units) > 1:
                 raise TransportError("More than one FuelTech ECU is connected. Connect only the one to work on.")
             handle = ctypes.c_void_p()
