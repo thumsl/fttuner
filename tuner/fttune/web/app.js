@@ -23,7 +23,7 @@ import { wireSpot } from './search.js';
 import { wireSend } from './sending.js';
 import { closeDash, openDash, wireDash } from './dash.js';
 import { closeAutotune, openAutotune, paintAutotune, wireAutotune } from './autotune.js';
-import { wireReport } from './report.js';
+import { wireReport } from './send-report.js';
 
 export function paint() {
   requestAnimationFrame(paint);

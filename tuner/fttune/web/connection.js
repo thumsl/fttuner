@@ -12,7 +12,7 @@ import { shownAs } from './units.js';
 import { downloads, howToOpen, RELEASES, sayUpdate, system } from './update.js';
 import { differencesAsked } from './differences.js';
 import { tunePanelState } from './tune-panel.js';
-import { paintReportButton } from './report.js';
+import { paintReportButton } from './send-report.js';
 
 export function liveIsFresh() {
   const frame = app.frame;
@@ -96,7 +96,7 @@ function askReach() {
   const look = (names) => {
     if (!names.length) return;
     navigator.permissions.query({ name: names[0] }).then((status) => {
-      reach = app.reach = status.state;               // (a report says it too: report.js)
+      reach = app.reach = status.state;               // (a report says it too: send-report.js)
       status.onchange = () => { reach = app.reach = status.state; renderAway(); };
       renderAway();
     }, () => look(names.slice(1)));

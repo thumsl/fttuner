@@ -815,7 +815,7 @@ journal/, backups/, logs/, notes/, offline/   written while running, per ECU (no
 The page's modules: `app.js` (start, routing, the live loop), `core.js`, `i18n.js`, `connection.js`,
 `tables.js`, `pages.js`, `editing.js`, `charts.js`, `dialogs.js`, `differences.js` (what sets the tune on show apart
 from the ECU's, and writing it), `menu.js`, `sending.js`, `live.js`,
-`autotune.js`, `logs.js`, `tune-panel.js` (the tune beside a log), `report.js` (a report to fttuner's developer), `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `io.js` (the inputs and outputs, and an output held on), `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
+`autotune.js`, `logs.js`, `tune-panel.js` (the tune beside a log), `send-report.js` (a report to fttuner's developer), `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `io.js` (the inputs and outputs, and an output held on), `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
 `tips.js`, and for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on
 two layers, the static one behind the moving one, so a frame redraws only needles and digits.
 

@@ -1536,7 +1536,7 @@ body.grabbing, body.grabbing .scope-plot canvas { cursor: grabbing !important; u
 .io-cautions dd { margin: 2px 0 0; color: var(--ink-2); line-height: 1.45; }
 @media (max-width: 719px) { #view-io { padding: 12px 10px 20px; } }
 
-/* a report to fttuner's developer (report.js): offered in the top row while no ECU is found and after a failure,
+/* a report to fttuner's developer (send-report.js): offered in the top row while no ECU is found and after a failure,
    shown whole before it is sent */
 .connection #report-open { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; }
 .connection #report-open svg { flex: none; width: 15px; height: 15px; }

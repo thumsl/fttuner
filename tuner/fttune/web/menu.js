@@ -9,7 +9,7 @@ import { addLogFiles, logs, saveLog } from './logs.js';
 import { openSend, resumeSend } from './sending.js';
 import { openAgent, openChanges, openPrefs, openUnits, repaintOpen } from './dialogs.js';
 import { openDifferences } from './differences.js';
-import { openReport } from './report.js';
+import { openReport } from './send-report.js';
 
 // sure: "Discard all changes" was pressed once and asks to be pressed again;
 // saving: the changes are being written to the ECU's flash right now

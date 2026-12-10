@@ -1,7 +1,8 @@
-"""Where the reports sent from fttune's page are kept (tuner/fttune/report.py, tuner/fttune/web/report.js).
+"""Where the reports sent from fttune's page are kept (tuner/fttune/report.py, tuner/fttune/web/send-report.js).
 
 Its own small service beside the page (tuner/deploy), at https://tuner.thums.com.br/report. Python's own library
-only. It answers whether or not the proxy in front of it strips /report from the path.
+only. It answers whether or not the proxy in front of it strips /report from the path. The proxy sends it every
+path that begins with /report, /report.js too: no file of the page may be called so (web/send-report.js).
 
   POST /report         a report: JSON, at most LARGEST bytes; at most PER_HOUR from one address in an hour (the
                        address is held in memory for that, never written); at most KEPT kept, then it refuses more.

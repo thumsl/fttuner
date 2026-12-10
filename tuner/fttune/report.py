@@ -4,7 +4,7 @@ A report says what this computer has on its USB bus (every device, as the system
 fttune, Python, libusb and system it is, what the ECU said of itself, the failures fttune met since it started, and
 the end of its log (the installed app's fttuner.log). It never holds a tune, nor the ECU's serial number, and the
 person's home folder is written "~". The page shows all of it before anything is sent, adds what the browser knows
-and a note of the person's own, and sends it (web/report.js); fttune itself sends nothing anywhere.
+and a note of the person's own, and sends it (web/send-report.js); fttune itself sends nothing anywhere.
 """
 import collections
 import os
