@@ -603,6 +603,30 @@ Stone, *Introduction to Internal Combustion Engines*: the maximum of power again
 Motion, "How to select a turbo, part 2": W_a = HP × A/F × BSFC / 60, 10 to 11 hp per lb/min. US patent
 11,085,378: torque as a quadratic of ignition timing about MBT. FT Manager's help for its BSFC.
 
+## A report to fttuner's developer
+
+For an ECU that does not connect, or something that failed, on a computer we have no access to (an FT450, say): the
+page offers *Send a report* in the top row while no ECU is found on USB and after fttune met a failure it did not
+offer one for yet, and always in the menu; the card shown while fttune does not answer has it under Advanced. What
+it holds comes from `/api/report` (`fttune/report.py`):
+
+- every device on the USB bus as the system lists it (vendor and product, bus and ports; nothing is opened), and
+  the libusb in use;
+- fttune's version, how it was installed, the system and Python;
+- what the ECU said of itself (its answer to "who are you" in bytes too, the serial number's 17 written `xx`), the
+  problem on show, and why its settings could not be read;
+- the latest 50 distinct failures since fttune started, each with how often and when: an ECU found and not taken
+  up (it does not open, answers nothing, or as a product fttune does not know), a settings read, a sending, a log
+  read out of the ECU, a capture, an answer of 500 or more to the page, a request fttune's own code failed on. No ECU
+  on the bus at all is waiting, not a failure;
+- the last 64 KB of the installed app's `fttuner.log`.
+
+The person's home folder is written `~` and the ECU's serial number `<serial>` in every text; no tune goes in it.
+The page adds the browser and what it allows, and the person's note, shows all of it, and sends it only when *Send*
+is pressed, to `https://tuner.thums.com.br/report` (`deploy/report/collector.py`: at most 512 KB, ten an hour from
+one address, a thousand kept; reading them needs its password). *Copy* gives the same text to send by hand.
+fttune itself sends nothing anywhere.
+
 ## For agents
 
 `bin/fttune-mcp` is an MCP server (stdio) that questions the running app; setup is in
@@ -779,6 +803,8 @@ fttune/app.py, tray.py          the app: fttune with an icon in the tray, and it
 fttune/updates.py               a newer release: asking GitHub, downloading, checking, handing over
 fttune/places.py, autostart.py  how fttune was installed, where it then keeps its files, starting at login
 fttune/desktop.py               the system's message boxes, language and browser, for the app
+fttune/report.py                a report to fttuner's developer: USB devices, versions, the failures met
+deploy/, deploy/report/         the page as served from the web; the service that keeps the reports sent
 fttune/web/                     the page (UI.md: the rules it holds to)
 fttune/data/                    what was read out of FT Manager (made in a private lab), and demo.ftm, the demo tune
 tools/                          shoot.mjs (drives the page in headless Chrome), record_ecu.py, release.py
@@ -789,7 +815,7 @@ journal/, backups/, logs/, notes/, offline/   written while running, per ECU (no
 The page's modules: `app.js` (start, routing, the live loop), `core.js`, `i18n.js`, `connection.js`,
 `tables.js`, `pages.js`, `editing.js`, `charts.js`, `dialogs.js`, `differences.js` (what sets the tune on show apart
 from the ECU's, and writing it), `menu.js`, `sending.js`, `live.js`,
-`autotune.js`, `logs.js`, `tune-panel.js` (the tune beside a log), `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `io.js` (the inputs and outputs, and an output held on), `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
+`autotune.js`, `logs.js`, `tune-panel.js` (the tune beside a log), `report.js` (a report to fttuner's developer), `computed.js` (a formula's sheet and the estimate's), `ecu-logs.js`, `scope.js`, `io.js` (the inputs and outputs, and an output held on), `timeline.js` (what Scope and Logs share), `search.js`, `update.js` (a newer fttune, and the app's downloads),
 `tips.js`, and for the dash `dash.js`, `dash-kit.js`, `dash-designs.js`, `dash-cars.js`. A dash design draws on
 two layers, the static one behind the moving one, so a frame redraws only needles and digits.
 
