@@ -7,12 +7,14 @@ the same page as served from the web (SITES).
 import json
 import mimetypes
 import os
+import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import __version__, catalog, computed, edit, finding, i18n, logtune
+from . import __version__, catalog, computed, edit, finding, i18n, logtune, report
 from .i18n import said, tr
 from .logfile import CUTS, EVERY, Shelf
 
@@ -56,6 +58,8 @@ def _handler(session, shelf, anyone=False, updates=None):
             super().end_headers()
 
         def _json(self, data, status=200):
+            if status >= 500 and isinstance(data, dict) and data.get("error"):     # the ECU, or fttune, failed it
+                session.failures.note("request %s" % urlparse(self.path).path, data["error"])
             body = json.dumps(data).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -209,6 +213,8 @@ def _handler(session, shelf, anyone=False, updates=None):
                 # with this fttune's version, and what is known of a newer one (updates.py)
                 return self._json(dict(session.state(), version=__version__,
                                        update=said(updates.state()) if updates is not None else None))
+            if url.path == "/api/report":                   # what a report to fttuner's developer would say (report.py)
+                return self._json(report.build(session))
             if url.path == "/api/autotune":
                 return self._json(session.autotune_state(brief=query.get("brief", [""])[0] in ("1", "true")))
             if url.path == "/api/table":
@@ -590,7 +596,15 @@ def serve(session, port=8765, host="127.0.0.1", shelf=None, anyone=False, update
     shelf = shelf or Shelf(None)
     shelf.ecu_folder = shelf.ecu_folder or session.shelf.ecu_folder      # the logs read out of a real ECU are listed too
     session.shelf = shelf
-    server = ThreadingHTTPServer((host, port), _handler(session, shelf, anyone, updates))
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            """A request that fttune's own code failed on: written down for a report, then said as ever (stderr)."""
+            failed = sys.exc_info()[1]
+            if not isinstance(failed, (ConnectionError, TimeoutError)):     # (a page that went away meanwhile)
+                session.failures.note("program", traceback.format_exc(limit=-4).strip())
+            super().handle_error(request, client_address)
+
+    server = Server((host, port), _handler(session, shelf, anyone, updates))
     server.daemon_threads = True
     server.stopping = threading.Event()
     stop = server.shutdown

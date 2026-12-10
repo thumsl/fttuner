@@ -26,9 +26,11 @@ from . import unit as units
 from . import logfile, logmemory
 from .i18n import english, later, reason, said, tr
 from .link import Link
+from .report import Failures, status_answer
 from .unit import Protected, Unit
 from ftflash import model                                           # noqa: E402  (link made it importable)
 from ftflash.transport import TransportError                        # noqa: E402
+from ftflash.usb import NotFound                                    # noqa: E402
 
 
 def _product(product_id):
@@ -229,6 +231,7 @@ class Session:
         self._opener = None             # makes a new connection to the unit, when it can be reached again
         self.source = "none"            # none | file | demo | usb
         self.problem = None
+        self.failures = Failures()      # what failed since fttune started, for a report (report.py): kept over close()
         self.tune = None                # the map file, for "file" and "demo"
         self.opened = None              # a tune file picked on the page, browsed in place of the unit's tune
         self.draft = None               # the changes being made to the tune file that is being browsed
@@ -588,6 +591,7 @@ class Session:
             tune.path = later(lambda: tr("the ECU's tune"))
         except Exception as exc:                # whatever it is, the tables do not depend on it
             why = later(lambda detail=reason(exc): tr("The ECU's settings could not be read: %s.") % said(detail).rstrip("."))
+            self.failures.note("settings", why)
         self._tables_read(unit, slot, answers, cache)
         with self._lock:
             live = self._live_changes() if self.unit is unit else None
@@ -2017,6 +2021,7 @@ class Session:
             if not left:
                 self.problem = later(lambda: tr("The ECU did not confirm leaving its oscilloscope mode. If no live values "
                                                 "come, switch the ignition off and on."))
+                self.failures.note("scope", self.problem)
             self._revision += 1
         return self.scope_seen(points=0)
 
@@ -2335,6 +2340,8 @@ class Session:
                 return                                  # closed meanwhile
             self.sending.update(stage="done" if found is not None and found.problem is None else "failed",
                                 problem=problem, result=result)
+            if self.sending["stage"] == "failed":
+                self.failures.note("rehearsal", problem)
 
     def _send(self, unit, data, name, slot, active, status_payload):
         def tell(stage, done, total):
@@ -2377,6 +2384,8 @@ class Session:
             self._tables = {key: value for key, value in self._tables.items() if key[0] != slot}     # that slot holds something else now
             self.sending.update(stage="done" if outcome is not None and outcome.complete else "failed", problem=problem,
                                 result=result)
+            if self.sending["stage"] == "failed":
+                self.failures.note("sending", problem)
 
     def _keep_before(self, outcome, name):
         """Write what the slot held before the sending to a file; returns where."""
@@ -2470,6 +2479,8 @@ class Session:
             self._adopt(status, later(lambda: tr("The ECU's firmware does not answer (ignition on?).")))
             if self.status:
                 self._rewatch()
+            else:                               # found on USB, and not taken up: what a report is for
+                self.failures.note("connection", self.problem)
 
     def _adopt(self, status, problem):
         """Take in the ECU's answer to "who are you", or the lack of one (``problem`` says what that means, kept for later)."""
@@ -2483,6 +2494,9 @@ class Session:
                 self._agent_wanted = bool(self.prefs.get("agent_at_start"))
                 self._agent_as_chosen()
         else:
+            if status is not None:              # it answered, as a product fttune does not know
+                problem = later(lambda product=status.product_id: tr("The ECU answered as product %d, which fttune does "
+                                                                     "not know.") % product)
             self.problem = problem
             self._agent_on = False              # the unit is away: an agent starts from "off" when it is back
             self._revision += 1
@@ -2519,6 +2533,8 @@ class Session:
                 except (TransportError, IOError) as exc:
                     with self._lock:
                         self.problem = reason(exc)
+                    if not isinstance(exc, NotFound):   # (none on the bus is waiting, not a failure)
+                        self.failures.note("connection", exc)
             return
         if self._scoping or (self.sending is not None and self.sending["stage"] not in OVER):
             return                                      # a tune is being sent, or a capture taken: nothing else is asked of the unit
@@ -2605,6 +2621,7 @@ class Session:
                 "io": self.bench.brief(),               # whether testing outputs is switched on, and the one being tested
                 # the units the ECU's own screen shows its values in, and its fuel: what the page converts values with
                 "display": computed.display(self.unit_tune or self.tune or tune),
+                "failures": self.failures.brief(),      # how many since fttune started: the page offers a report for them
             }
             if self.status is not None:
                 s = self.status
@@ -2618,6 +2635,31 @@ class Session:
                                 "product": _product(tune.product_id), "map_format": tune.compat,
                                 "firmware": model.version_text(tune.firmware_version)}
             return state
+
+    def report_facts(self):
+        """What a report (report.py) says of the ECU, in English: where fttune looks for one, what is wrong, what the
+        ECU said of itself (the latest while it is away; its answer to "who are you" in bytes too, but for its serial
+        number), and why its settings are not known. With the texts a report leaves out: its serial number, as
+        written and as its journal is called."""
+        with self._lock:
+            answer = getattr(self.unit, "status_answer", None)
+            # (an answer as a product fttune does not know is not taken up as the ECU's status: read here all the same)
+            status = self.status or (model.StatusInfo.parse(answer) if answer else None) or self._last_status
+            facts = {"source": self.source, "connected": self.connected,
+                     "problem": english(lambda: said(self.problem)) if self.problem is not None else None,
+                     "status_answer": status_answer(answer),
+                     "settings": english(lambda: said(self._unit_tune_why)) if self._unit_tune_why is not None else None,
+                     "said": None}
+            if status is not None:
+                facts["said"] = {"product": status.product_id, "name": model.PRODUCT_NAMES.get(status.product_id),
+                                 "product_var": status.product_var, "memory_var": status.memory_var,
+                                 "firmware": model.version_text(status.version),
+                                 "firmware_ecu": model.version_text(status.version_ecu),
+                                 "firmware_display": model.version_text(status.version_ui), "map_format": status.compat,
+                                 "bootloaders": [model.version_text(status.boot_ecu), model.version_text(status.boot_ui)],
+                                 "hardware": [status.hardware_ecu, status.hardware_ui], "language": status.language}
+            serial = status.serial if status is not None else ""
+            return facts, [serial, "".join(ch for ch in serial if ch.isalnum())]
 
     def busy(self):
         """Why fttune should not stop now (to be updated): Autotune running, a tune being sent, a log being read out

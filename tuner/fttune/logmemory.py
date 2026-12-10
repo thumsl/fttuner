@@ -348,6 +348,8 @@ class Logbook:
             if self.fetching is not None and self._stop is stop:
                 self.fetching.update(stage=outcome, problem=problem)
             session._revision += 1
+        if outcome == "failed" and getattr(session, "failures", None) is not None:
+            session.failures.note("ECU logs", problem)
 
     def _held_tune(self, unit, slot):
         """The tune of this map slot as the session holds it already (the ECU's settings, read after it connected), a

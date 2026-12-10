@@ -205,6 +205,7 @@ class Unit:
     def __init__(self, link):
         self.link = link
         self.status_payload = None      # the unit's latest answer to "who are you", as it came
+        self.status_answer = None       # ... and the latest of any length, also one too short to be read (for a report)
         self.live = Live()
         link.on(BROADCAST, self.live.broadcast)
         link.on(REALTIME, self.live.realtime)
@@ -215,6 +216,7 @@ class Unit:
         for _ in range(attempts):
             answer = self.link.request(raw, STATUS, attempts=1)
             if answer is not None:
+                self.status_answer = bytes(answer.payload)
                 info = model.StatusInfo.parse(answer.payload)
                 if info is not None:
                     self.status_payload = bytes(answer.payload)
