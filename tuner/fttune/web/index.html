@@ -29,6 +29,7 @@
         <label class="away-port"><span>fttune’s port</span><input class="num" id="away-port" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="away-port-why"></label>
         <button type="button" class="ghost" id="away-connect">Connect</button>
         <p class="away-why" id="away-port-why">For an fttune started with --port. Kept in this browser.</p>
+        <p class="away-why away-report">fttune runs and the page does not find it? <button type="button" class="ghost" id="away-report">Send a report…</button></p>
         <div class="away-source" id="away-source" hidden>
           <p class="away-why">Or run fttune from the repository’s folder:</p>
           <ul class="away-ways" id="away-source-ways"></ul>
@@ -68,6 +69,7 @@
         <p class="menu-part" translate="no">fttune</p>
         <button type="button" role="menuitem" data-act="units">Units…</button>
         <button type="button" role="menuitem" data-act="prefs">Preferences…</button>
+        <button type="button" role="menuitem" data-act="report" title="What is connected to this computer’s USB and what failed, to fttuner’s developer">Send a report…</button>
       </div>
       <input type="file" id="tune-file" accept=".ftm" hidden>
       <input type="file" id="log-file" accept=".ftml" multiple hidden>
@@ -76,6 +78,7 @@
       <span class="state" id="conn-state"><span class="icon" aria-hidden="true"></span><span class="label">Connecting</span></span>
       <span class="facts" id="conn-facts"></span>
       <button class="ghost" id="tune-close" type="button" title="Put the file away and show the tune that is in the ECU" hidden>Back to the ECU’s tune</button>
+      <button class="ghost" id="report-open" type="button" aria-label="Send a report" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h11v7.5h-6L4.5 13v-2.5h-2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5v2.6M8 9v.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="roomy">Send a report</span></button>
     </div>
     <button class="unsaved" id="unsaved" type="button" title="Show what was changed" hidden></button>
     <button class="unsaved live" id="agent-on" type="button" title="An agent may change the ECU’s tune. Click for its limits, or to switch that off" aria-haspopup="dialog" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v2M4.5 3.5h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2ZM1 7.5v2M15 7.5v2M5.5 12.5v2M10.5 12.5v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="6" cy="7.5" r="1" fill="currentColor"/><circle cx="10" cy="7.5" r="1" fill="currentColor"/></svg><span class="roomy"> Agent on</span></button>

@@ -109,7 +109,7 @@ def _in_the_app():
     return " " + tr("In the fttuner app, that is Allow writing to the ECU, in its icon's menu.") if places.installed() else ""
 
 
-PAGE = 18                               # what the page needs of this program: it says so when it is given less
+PAGE = 19                               # what the page needs of this program: it says so when it is given less
 
 
 def _rows_of(blocks, title=""):

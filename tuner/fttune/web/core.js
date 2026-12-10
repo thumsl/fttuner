@@ -44,6 +44,7 @@ export const app = {
   signature: '',
   down: false,                  // the program behind this page stopped answering
   slow: false,                  // it had not answered yet a moment after the page was opened
+  reach: null,                  // whether the browser lets the page from the web reach this computer (connection.js)
   channels: new Map(),          // channel number -> description, for every channel of this map format
   view: 'tables',
   parameter: null,              // the table on screen
@@ -74,7 +75,7 @@ export const app = {
 /** What a person chose once (kept by the app, over restarts): see the Preferences. */
 export const prefs = () => (app.info && app.info.prefs) || { show_off: false, edit_off: false, agent_at_start: false, agent_level: 'normal', favourites: [], language: 'auto' };
 
-export const PAGE = 18;         // what this page needs of the program behind it (its /api/state says what it gives)
+export const PAGE = 19;        // what this page needs of the program behind it (its /api/state says what it gives)
 
 export const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 

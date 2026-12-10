@@ -12,6 +12,7 @@ import { shownAs } from './units.js';
 import { downloads, howToOpen, RELEASES, sayUpdate, system } from './update.js';
 import { differencesAsked } from './differences.js';
 import { tunePanelState } from './tune-panel.js';
+import { paintReportButton } from './report.js';
 
 export function liveIsFresh() {
   const frame = app.frame;
@@ -79,6 +80,7 @@ export function renderConnection() {
     facts.title = facts.textContent;
   }
   $('vitals').classList.toggle('stale', !liveIsFresh());
+  paintReportButton();
   renderAway();
 }
 
@@ -94,8 +96,8 @@ function askReach() {
   const look = (names) => {
     if (!names.length) return;
     navigator.permissions.query({ name: names[0] }).then((status) => {
-      reach = status.state;
-      status.onchange = () => { reach = status.state; renderAway(); };
+      reach = app.reach = status.state;               // (a report says it too: report.js)
+      status.onchange = () => { reach = app.reach = status.state; renderAway(); };
       renderAway();
     }, () => look(names.slice(1)));
   };

@@ -9,6 +9,7 @@ import { addLogFiles, logs, saveLog } from './logs.js';
 import { openSend, resumeSend } from './sending.js';
 import { openAgent, openChanges, openPrefs, openUnits, repaintOpen } from './dialogs.js';
 import { openDifferences } from './differences.js';
+import { openReport } from './report.js';
 
 // sure: "Discard all changes" was pressed once and asks to be pressed again;
 // saving: the changes are being written to the ECU's flash right now
@@ -68,7 +69,7 @@ export function paintMenu() {
   const tune = Boolean(info && info.map && (!live || info.unit_settings.known));
   const usable = { 'open-tune': true, 'open-log': true, 'save-log': app.view === 'logs' && Boolean(logs.file), save: tune, check: some && !live && !copy, keep: some && live, changes: changes > 0,
     undo: edit.can && edit.undo > 0, discard: some, 'close-tune': Boolean(info && info.viewing), send: Boolean(info && info.send),
-    differences: Boolean(compare && compare.can), agent: Boolean(agent && there), 'ecu-logs': there, prefs: true, units: true,
+    differences: Boolean(compare && compare.can), agent: Boolean(agent && there), 'ecu-logs': there, prefs: true, units: true, report: true,
     'demo-unplug': true, 'demo-plug': true, 'demo-cycle': true };
   for (const entry of $('menu-list').querySelectorAll('[data-act]')) {
     entry.disabled = !usable[entry.dataset.act];
@@ -236,6 +237,7 @@ export async function menuAct(what) {
   else if (what === 'changes') openChanges();
   else if (what === 'prefs') openPrefs();
   else if (what === 'units') openUnits();
+  else if (what === 'report') openReport('menu');
   else if (what === 'agent') openAgent(true);
   else if (what === 'send') openSend();
   else if (what === 'ecu-logs') window.location.hash = '#logs';       // the Logs view, whose list starts with the ECU's

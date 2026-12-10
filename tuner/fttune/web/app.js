@@ -23,6 +23,7 @@ import { wireSpot } from './search.js';
 import { wireSend } from './sending.js';
 import { closeDash, openDash, wireDash } from './dash.js';
 import { closeAutotune, openAutotune, paintAutotune, wireAutotune } from './autotune.js';
+import { wireReport } from './report.js';
 
 export function paint() {
   requestAnimationFrame(paint);
@@ -327,6 +328,7 @@ export async function start() {
   wireDash();
   wireAutotune();
   wireAway();
+  wireReport();
   $('picker-close').addEventListener('click', () => { $('picker').hidden = true; });
   $('picker-search').addEventListener('input', renderPicker);
   $('picker-list').addEventListener('change', pickerChanged);
